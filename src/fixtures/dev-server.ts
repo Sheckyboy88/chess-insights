@@ -54,10 +54,21 @@ export function mockPlayers(api: string): MockPlayer[] {
   ];
 }
 
+/** The same player with no picture in the profile. */
+const withoutPicture = (p: MockPlayer): MockPlayer =>
+  p.profile?.avatar ? { ...p, profile: { ...p.profile, avatar: undefined } } : p;
+
 const apis = new Map<string, MockApi>();
-/** The mock API for the development server, built once per address. */
+/**
+ * The mock API for the development server, built once per address.
+ *
+ * One fixture's profile names a picture on chess.com's image host, so that the tests see the
+ * page draw one. There is no such picture. The tests answer for that address themselves, but
+ * a browser in development would ask chess.com for it, so here the profiles go without:
+ * in development the page asks this machine for everything.
+ */
 export function devMockApi(api: string): MockApi {
   let a = apis.get(api);
-  if (!a) apis.set(api, (a = createMockApi(api, mockPlayers(api))));
+  if (!a) apis.set(api, (a = createMockApi(api, mockPlayers(api).map(withoutPicture))));
   return a;
 }

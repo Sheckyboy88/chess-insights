@@ -269,6 +269,19 @@ describe('the accounts the development server and the end-to-end tests know', ()
     expect(body(api(`/pub/player/${AWKWARD_USER}`))).toEqual(written.profile);
   });
 
+  it('names no picture the page would draw, so that a development browser asks chess.com for nothing', () => {
+    const api = devMockApi(API);
+    const withPicture = mockPlayers(API).filter((p) => p.profile?.avatar);
+    // The tests do see a picture: one fixture's profile names one on chess.com's image host.
+    expect(withPicture.map((p) => p.user)).toEqual(['synthetic-player-300-games']);
+    for (const p of mockPlayers(API)) {
+      const text = ok(api(`/pub/player/${p.user}`)).body;
+      // The page draws a picture only from an https address.
+      expect((JSON.parse(text) as { avatar?: string }).avatar ?? '').not.toMatch(/^https:/);
+      expect(text).not.toContain('chesscomfiles');
+    }
+  });
+
   it('is one mock per address, however often it is asked for', () => {
     expect(devMockApi('http://localhost:8000/mock-api/pub')).toBe(
       devMockApi('http://localhost:8000/mock-api/pub'),

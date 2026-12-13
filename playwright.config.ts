@@ -1,5 +1,5 @@
 import { defineConfig, devices } from '@playwright/test';
-import { NOWHERE, ORIGIN, PORT } from './tests/e2e/support/address.ts';
+import { DEV, DEV_PORT, NOWHERE, ORIGIN, PORT } from './tests/e2e/support/address.ts';
 
 // End-to-end tests: the build in dist/, in a real browser, beside the page as it was before
 // step 2. Build first (`npm run e2e` does). Nothing here talks to chess.com: every request
@@ -25,13 +25,25 @@ export default defineConfig({
     trace: 'off',
     launchOptions: { proxy: { server: NOWHERE, bypass: 'localhost,127.0.0.1' } },
   },
-  webServer: {
-    command: `node tools/static-server.ts ${PORT}`,
-    url: `${ORIGIN}/chess-insights/version.json`,
-    reuseExistingServer: !process.env.CI,
-    stdout: 'ignore',
-    stderr: 'pipe',
-  },
+  webServer: [
+    {
+      command: `node tools/static-server.ts ${PORT}`,
+      url: `${ORIGIN}/chess-insights/version.json`,
+      reuseExistingServer: !process.env.CI,
+      stdout: 'ignore',
+      stderr: 'pipe',
+    },
+    {
+      // The development server, as `npm run dev` starts it, on a port of its own.
+      command: `npx vite --host 127.0.0.1 --port ${DEV_PORT} --strictPort`,
+      url: DEV,
+      // Whatever the shell says, this server answers from the fixtures.
+      env: { LIVE_API: '' },
+      reuseExistingServer: !process.env.CI,
+      stdout: 'ignore',
+      stderr: 'pipe',
+    },
+  ],
   projects: [
     {
       name: 'chromium',

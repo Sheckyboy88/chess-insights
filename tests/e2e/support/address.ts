@@ -6,6 +6,9 @@ export const ORIGIN = `http://localhost:${PORT}`;
 export const NEW = `${ORIGIN}/chess-insights/`;
 /** The page as it was before step 2, byte for byte (tests/legacy/index.html). */
 export const OLD = `${ORIGIN}/before/`;
+/** Where the development server is started for the test of development mode (tests/e2e/dev.spec.ts). */
+export const DEV_PORT = 4174;
+export const DEV = `http://127.0.0.1:${DEV_PORT}/`;
 /** The address the site asks for games. In these tests a stand-in answers for it. */
 export const API = 'https://api.chess.com/pub';
 
