@@ -1,0 +1,566 @@
+What the analysis in the page of commit 086c8f4 makes of synthetic-player-3000-games.
+Written from that old code by `npm run goldens`. Never edit this file by hand.
+The clock is set to 2026-12-13T12:00:00.000Z.
+
+archive: 3,086 games in 51 months, 2022/05 to 2026/12
+archive as JSON, sha256: 6105f4fd864bbc515d2ce4c54aca352fed19477fd9d7226f40f2509e58e1747e
+read: 3,000 standard games, 86 variants left out, 0 not counted
+every record, sha256: dd07656e7fb4f306121cab953a89db3193dd34ed3edea2fef4e36e8186af4363
+kept: 3,000 games in 711 sittings
+every kept game with its place in a sitting, sha256: 293ac23c6358edbc9312a64c2ce82df210eb8f1a25ec131de5d355f3fe5408b4
+
+the first three games and the last three, as the site keeps them:
+  {"u":"https://www.chess.com/game/daily/800000004969594","t":1651907474,"s":1650642087,"c":"w","r":1,"m":"resigned","k":"daily","tc":"1/86400","ra":true,"me":1088,"op":1061,"e":"Italian-Game-Two-Knights-Modern-Bishops-Opening","p":"e4 e5 Nf3 Nc6 Bc4 Nf6 d3 Bc5","n":79,"ck":[67644,82494,85451,68021,85698,66591,73457,84044],"sn":0,"pv":-1,"lb":0}
+  {"u":"https://www.chess.com/game/live/900000016233084","t":1652212314,"s":1652211972,"c":"w","r":1,"m":"timeout","k":"blitz","tc":"180","ra":true,"me":956,"op":890,"e":"Kings-Pawn-Opening-Kings-Knight-McConnell-Defense","p":"e4 e5 Nf3 Qf6 Nc3 c6 Ne2 Bb4","n":39,"ck":[113.2,24.6,-1,100.8,-1,-1,24.6,0],"sn":1,"pv":-1,"lb":0}
+  {"u":"https://www.chess.com/game/live/900000016246812","t":1652212714,"s":1652212343,"c":"b","r":1,"m":"timeout","k":"blitz","tc":"180","ra":true,"me":981,"op":896,"e":"Grunfeld-Defense-Exchange-Variation","p":"d4 Nf6 c4 g6 Nc3 d5 cxd5 Nxd5","n":88,"ck":[145.3,97.4,58.9,158.6,106.2,52.2,3.9,0],"sn":2,"pv":1,"lb":0}
+  {"u":"https://www.chess.com/game/live/900005358466624","t":1796596700,"s":1796596583,"c":"b","r":0,"m":"resigned","k":"blitz","tc":"180+2","ra":true,"me":1492,"op":1541,"e":"Philidor-Defense-Exchange-Variation","p":"e4 e5 Nf3 d6 d4 exd4 Nxd4 Nf6","n":16,"ck":[-1,-1,-1,-1,-1,-1,129.6,148.9],"sn":1,"pv":-1,"lb":0}
+  {"u":"https://www.chess.com/game/live/900005358471953","t":1796597259,"s":1796596727,"c":"b","r":1,"m":"resigned","k":"blitz","tc":"180+2","ra":true,"me":1501,"op":1525,"e":"Italian-Game-Two-Knights-Modern-Bishops-Opening","p":"e4 e5 Nf3 Nc6 Bc4 Nf6 d3 Bc5","n":110,"ck":[160.5,119.5,85.6,173.3,132.5,107.4,48.6,16.4],"sn":2,"pv":0,"lb":1}
+  {"u":"https://www.chess.com/game/live/900005358492452","t":1796597843,"s":1796597281,"c":"b","r":0,"m":"resigned","k":"blitz","tc":"180+2","ra":true,"me":1493,"op":1502,"e":"French-Defense-Exchange-Variation","p":"e4 e6 d4 d5 exd5 exd5 Nf3 Nf6","n":97,"ck":[160.3,123.6,85.1,170.8,117.5,89.4,3.5,3.9],"sn":3,"pv":1,"lb":0}
+
+=== every game: {"cls":"all","tc":"all","per":"all","rated":false}, 3,000 games
+findings (weight, kind, sentence):
+   10.76  time    43% of your 5|0 losses are on time.
+   10.74  op      Best opening as Black: Ruy Lopez Opening, 64.0% in 68 games.
+    9.96  op      Best opening as White: Scotch Game, 68.0% in 133 games.
+    9.06  ses     Your score drops to 46.3% from the 6th game of a session, from 56.3% in the first.
+    8.11  op      Weakest opening as White: Van t Kruijs Opening, 45.5% in 33 games.
+    6.81  tilt    After two or more losses in a row you score 46.5%, against 53.3% right after a win.
+    6.44  len     Long games are your strength: you score 59.6% once a game passes move 60.
+    5.05  color   You score 55.6% with White but 50.5% with Black.
+    0.00  rating  Your blitz peak was 1540 in Jun 2026; you're at 1493 now.
+stats:
+  {
+    "all": {"n":3000,"w":1514,"d":160,"l":1326},
+    "col": {"w":{"n":1537,"w":813,"d":83,"l":641},"b":{"n":1463,"w":701,"d":77,"l":685}},
+    "len": [
+      {"n":441,"w":220,"d":20,"l":201},
+      {"n":780,"w":389,"d":47,"l":344},
+      {"n":793,"w":380,"d":43,"l":370},
+      {"n":730,"w":376,"d":43,"l":311},
+      {"n":256,"w":149,"d":7,"l":100}
+    ],
+    "ses": [
+      {"n":711,"w":378,"d":45,"l":288},
+      {"n":542,"w":292,"d":28,"l":222},
+      {"n":400,"w":198,"d":29,"l":173},
+      {"n":300,"w":146,"d":15,"l":139},
+      {"n":242,"w":121,"d":11,"l":110},
+      {"n":655,"w":289,"d":28,"l":338}
+    ],
+    "tilt": {
+      "start": {"n":711,"w":378,"d":45,"l":288},
+      "win": {"n":1058,"w":533,"d":62,"l":463},
+      "draw": {"n":120,"w":58,"d":5,"l":57},
+      "l1": {"n":604,"w":298,"d":26,"l":280},
+      "l2": {"n":214,"w":89,"d":14,"l":111},
+      "l3": {"n":143,"w":68,"d":4,"l":71}
+    },
+    "end": {
+      "0": {"checkmated":223,"resigned":545,"timeout":543,"abandoned":15},
+      "1": {"resigned":727,"timeout":411,"checkmated":343,"abandoned":33},
+      "0.5": {"agreed":145,"timevsinsufficient":2,"repetition":12,"stalemate":1}
+    },
+    "openings": {
+      "w": {
+        "rows": [
+          {"n":195,"w":100,"d":10,"l":85,"name":"Sicilian Defense","line":"e4 c5 Nf3"},
+          {"n":133,"w":79,"d":3,"l":51,"name":"French Defense","line":"e4 e6 d4 d5"},
+          {"n":133,"w":87,"d":7,"l":39,"name":"Scotch Game","line":"e4 e5 Nf3 Nc6 d4 exd4 Nxd4 Nf6"},
+          {"n":98,"w":47,"d":6,"l":45,"name":"Ruy Lopez Opening","line":"e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6"},
+          {"n":89,"w":42,"d":5,"l":42,"name":"Caro-Kann Defense","line":"e4 c6 d4 d5"},
+          {"n":70,"w":38,"d":4,"l":28,"name":"Italian Game","line":"e4 e5 Nf3 Nc6 Bc4 Nf6 d3 Bc5"},
+          {"n":66,"w":34,"d":2,"l":30,"name":"King's Pawn Opening","line":"e4 e5"},
+          {
+            "n": 64,
+            "w": 33,
+            "d": 3,
+            "l": 28,
+            "name": "Scandinavian Defense",
+            "line": "e4 d5 exd5 Qxd5 Nc3 Qa5 d4 Nf6"
+          },
+          {"n":56,"w":27,"d":2,"l":27,"name":"Bird's Opening","line":"f4 d5 Nf3 Nf6 e3 g6"},
+          {"n":52,"w":28,"d":4,"l":20,"name":"Petrov's Defense","line":"e4 e5 Nf3 Nf6 Nxe5 d6 Nf3 Nxe4"},
+          {"n":45,"w":22,"d":3,"l":20,"name":"Hungarian Opening","line":"g3 d5 Bg2 Nf6 Nf3 c6 O-O"},
+          {"n":37,"w":24,"d":1,"l":12,"name":"Giuoco Piano Game","line":"e4 e5 Nf3 Nc6 Bc4 Bc5 d3 Nf6"}
+        ],
+        "more": 13,
+        "best": {"n":133,"w":87,"d":7,"l":39,"name":"Scotch Game","line":"e4 e5 Nf3 Nc6 d4 exd4 Nxd4 Nf6"},
+        "worst": {"n":33,"w":14,"d":2,"l":17,"name":"Van t Kruijs Opening"},
+        "firsts": [
+          {"n":1147,"w":627,"d":61,"l":459,"mv":"e4"},
+          {"n":117,"w":57,"d":5,"l":55,"mv":"d4"},
+          {"n":56,"w":27,"d":2,"l":27,"mv":"f4"},
+          {"n":46,"w":23,"d":3,"l":20,"mv":"g3"},
+          {"n":33,"w":14,"d":2,"l":17,"mv":"e3"}
+        ],
+        "min": 15
+      },
+      "b": {
+        "rows": [
+          {"n":184,"w":89,"d":11,"l":84,"name":"Sicilian Defense","line":"e4 c5 Nf3"},
+          {"n":130,"w":59,"d":3,"l":68,"name":"Philidor Defense","line":"e4 e5 Nf3 d6 d4 exd4 Nxd4 Nf6"},
+          {"n":98,"w":48,"d":2,"l":48,"name":"French Defense","line":"e4 e6 d4 d5"},
+          {"n":80,"w":40,"d":5,"l":35,"name":"English Opening","line":"c4 e5 Nc3 Nf6 Nf3 Nc6"},
+          {"n":68,"w":41,"d":5,"l":22,"name":"Ruy Lopez Opening","line":"e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6"},
+          {"n":62,"w":31,"d":5,"l":26,"name":"Italian Game","line":"e4 e5 Nf3 Nc6 Bc4 Nf6 d3 Bc5"},
+          {"n":60,"w":25,"d":4,"l":31,"name":"Reti Opening","line":"Nf3 d5 c4 e6 g3 Nf6 cxd5"},
+          {"n":48,"w":23,"d":1,"l":24,"name":"King's Pawn Opening","line":"e4 e5"},
+          {
+            "n": 48,
+            "w": 24,
+            "d": 2,
+            "l": 22,
+            "name": "King's Indian Attack",
+            "line": "Nf3 d5 g3 Nf6 Bg2 e6 O-O Be7"
+          },
+          {"n":47,"w":23,"d":2,"l":22,"name":"Petrov's Defense","line":"e4 e5 Nf3 Nf6 Nxe5 d6 Nf3 Nxe4"},
+          {"n":45,"w":24,"d":1,"l":20,"name":"Hungarian Opening","line":"g3 d5 Bg2 Nf6 Nf3 c6 O-O"},
+          {"n":43,"w":22,"d":4,"l":17,"name":"Caro-Kann Defense","line":"e4 c6 d4 d5"}
+        ],
+        "more": 15,
+        "best": {"n":68,"w":41,"d":5,"l":22,"name":"Ruy Lopez Opening","line":"e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6"},
+        "worst": {"n":60,"w":25,"d":4,"l":31,"name":"Reti Opening","line":"Nf3 d5 c4 e6 g3 Nf6 cxd5"},
+        "firsts": [
+          {"n":885,"w":421,"d":48,"l":416,"mv":"e4"},
+          {"n":236,"w":120,"d":12,"l":104,"mv":"d4"},
+          {"n":109,"w":50,"d":6,"l":53,"mv":"Nf3"},
+          {"n":80,"w":40,"d":5,"l":35,"mv":"c4"},
+          {"n":45,"w":24,"d":1,"l":20,"mv":"g3"}
+        ],
+        "min": 15
+      }
+    },
+    "clock": {
+      "tc": "300",
+      "base": 300,
+      "thr": 30,
+      "n": 765,
+      "L": 353,
+      "W": 370,
+      "rows": [
+        {"res":1,"mv":10,"my":243.58627450980393,"op":242.13277310924389,"n":357},
+        {"res":1,"mv":20,"my":164.08089171974513,"op":165.73789808917198,"n":314},
+        {"res":1,"mv":30,"my":111.1894736842105,"op":113.03157894736833,"n":228},
+        {"res":0,"mv":10,"my":233.73709198813052,"op":249.47566765578654,"n":337},
+        {"res":0,"mv":20,"my":147.91129568106305,"op":173.06810631229237,"n":301},
+        {"res":0,"mv":30,"my":98.65142857142862,"op":113.05571428571423,"n":210}
+      ],
+      "lessT": 0.7563739376770539,
+      "under": 0.7223796033994334,
+      "onTime": 0.43059490084985835,
+      "wOnTime": 0.27297297297297296
+    },
+    "rating": {
+      "cls": "blitz",
+      "months": [
+        {"key":24268,"lo":956,"hi":1023,"close":1001,"n":7},
+        {"key":24269,"lo":968,"hi":1019,"close":978,"n":16},
+        {"key":24270,"lo":963,"hi":1032,"close":1025,"n":25},
+        {"key":24271,"lo":981,"hi":1058,"close":989,"n":16},
+        {"key":24272,"lo":1008,"hi":1058,"close":1037,"n":20},
+        {"key":24273,"lo":1037,"hi":1079,"close":1074,"n":33},
+        {"key":24274,"lo":1071,"hi":1097,"close":1087,"n":10},
+        {"key":24275,"lo":1074,"hi":1162,"close":1162,"n":16},
+        {"key":24276,"lo":1139,"hi":1163,"close":1163,"n":8},
+        {"key":24277,"lo":1145,"hi":1145,"close":1145,"n":1},
+        {"key":24278,"lo":1127,"hi":1127,"close":1127,"n":1},
+        {"key":24279,"lo":1119,"hi":1160,"close":1160,"n":13},
+        {"key":24280,"lo":1172,"hi":1197,"close":1197,"n":8},
+        {"key":24281,"lo":1222,"hi":1230,"close":1223,"n":4},
+        {"key":24282,"lo":1238,"hi":1238,"close":1238,"n":1},
+        {"key":24283,"lo":1217,"hi":1259,"close":1242,"n":13},
+        {"key":24285,"lo":1241,"hi":1292,"close":1243,"n":18},
+        {"key":24286,"lo":1211,"hi":1230,"close":1230,"n":6},
+        {"key":24287,"lo":1245,"hi":1302,"close":1245,"n":21},
+        {"key":24293,"lo":1272,"hi":1323,"close":1323,"n":16},
+        {"key":24294,"lo":1318,"hi":1369,"close":1345,"n":26},
+        {"key":24295,"lo":1333,"hi":1347,"close":1340,"n":3},
+        {"key":24296,"lo":1296,"hi":1354,"close":1296,"n":24},
+        {"key":24297,"lo":1284,"hi":1359,"close":1359,"n":15},
+        {"key":24298,"lo":1299,"hi":1354,"close":1299,"n":23},
+        {"key":24299,"lo":1286,"hi":1357,"close":1303,"n":29},
+        {"key":24300,"lo":1274,"hi":1306,"close":1297,"n":39},
+        {"key":24301,"lo":1297,"hi":1373,"close":1350,"n":34},
+        {"key":24302,"lo":1319,"hi":1363,"close":1357,"n":37},
+        {"key":24303,"lo":1341,"hi":1478,"close":1469,"n":58},
+        {"key":24304,"lo":1356,"hi":1483,"close":1385,"n":36},
+        {"key":24305,"lo":1342,"hi":1387,"close":1342,"n":22},
+        {"key":24306,"lo":1319,"hi":1400,"close":1400,"n":44},
+        {"key":24307,"lo":1364,"hi":1433,"close":1421,"n":38},
+        {"key":24308,"lo":1395,"hi":1412,"close":1403,"n":10},
+        {"key":24309,"lo":1412,"hi":1461,"close":1424,"n":26},
+        {"key":24310,"lo":1426,"hi":1475,"close":1446,"n":26},
+        {"key":24311,"lo":1422,"hi":1475,"close":1423,"n":32},
+        {"key":24312,"lo":1437,"hi":1496,"close":1445,"n":26},
+        {"key":24313,"lo":1409,"hi":1455,"close":1430,"n":22},
+        {"key":24314,"lo":1404,"hi":1440,"close":1407,"n":13},
+        {"key":24315,"lo":1376,"hi":1457,"close":1457,"n":20},
+        {"key":24316,"lo":1378,"hi":1502,"close":1442,"n":142},
+        {"key":24317,"lo":1396,"hi":1540,"close":1466,"n":129},
+        {"key":24318,"lo":1394,"hi":1484,"close":1417,"n":87},
+        {"key":24319,"lo":1288,"hi":1448,"close":1441,"n":144},
+        {"key":24320,"lo":1407,"hi":1526,"close":1452,"n":139},
+        {"key":24321,"lo":1375,"hi":1472,"close":1434,"n":111},
+        {"key":24322,"lo":1414,"hi":1540,"close":1493,"n":99},
+        {"key":24323,"lo":1492,"hi":1527,"close":1493,"n":13}
+      ],
+      "peak": {"v":1540,"t":1782069701},
+      "now": 1493,
+      "nowT": 1796597843,
+      "n": 1720,
+      "years": {"$":"Map","entries":[[2022,1162],[2023,1245],[2024,1303],[2025,1423],[2026,1493]]}
+    },
+    "clsN": {"daily":150,"blitz":1720,"rapid":593,"bullet":537},
+    "tcN": {
+      "60": 373,
+      "180": 382,
+      "300": 765,
+      "600": 412,
+      "1800": 56,
+      "900+10": 125,
+      "180+2": 353,
+      "300+5": 220,
+      "120+1": 92,
+      "60+1": 72
+    },
+    "nSess": 711
+  }
+
+=== rated rapid games: {"cls":"rapid","tc":"all","per":"all","rated":true}, 576 games
+findings (weight, kind, sentence):
+   16.07  op      Weakest opening as Black: Philidor Defense, 29.5% in 22 games.
+   15.51  ses     Your score drops to 43.6% from the 6th game of a session, from 60.9% in the first.
+   10.65  time    43% of your 10|0 losses are on time.
+   10.01  op      Weakest opening as White: Ruy Lopez Opening, 46.4% in 28 games.
+    9.31  color   You score 58.9% with White but 49.6% with Black.
+    7.13  op      Best opening as White: Sicilian Defense, 67.9% in 42 games.
+    0.00  rating  Your rapid peak was 1659 in Nov 2026; you're at 1612 now.
+stats:
+  {
+    "all": {"n":576,"w":299,"d":30,"l":247},
+    "col": {"w":{"n":302,"w":171,"d":14,"l":117},"b":{"n":274,"w":128,"d":16,"l":130}},
+    "len": [
+      {"n":89,"w":44,"d":2,"l":43},
+      {"n":149,"w":84,"d":9,"l":56},
+      {"n":138,"w":67,"d":8,"l":63},
+      {"n":153,"w":79,"d":9,"l":65},
+      {"n":47,"w":25,"d":2,"l":20}
+    ],
+    "ses": [
+      {"n":152,"w":87,"d":11,"l":54},
+      {"n":106,"w":61,"d":3,"l":42},
+      {"n":74,"w":38,"d":4,"l":32},
+      {"n":48,"w":26,"d":2,"l":20},
+      {"n":47,"w":26,"d":2,"l":19},
+      {"n":149,"w":61,"d":8,"l":80}
+    ],
+    "tilt": {
+      "start": {"n":152,"w":87,"d":11,"l":54},
+      "win": {"n":218,"w":109,"d":8,"l":101},
+      "draw": {"n":26,"w":14,"d":2,"l":10},
+      "l1": {"n":120,"w":58,"d":5,"l":57},
+      "l2": {"n":41,"w":19,"d":4,"l":18},
+      "l3": {"n":19,"w":12,"d":0,"l":7}
+    },
+    "end": {
+      "0": {"checkmated":37,"resigned":93,"timeout":115,"abandoned":2},
+      "1": {"checkmated":56,"timeout":79,"resigned":159,"abandoned":5},
+      "0.5": {"agreed":27,"timevsinsufficient":1,"repetition":2}
+    },
+    "openings": {
+      "w": {
+        "rows": [
+          {"n":42,"w":28,"d":1,"l":13,"name":"Sicilian Defense","line":"e4 c5"},
+          {"n":32,"w":17,"d":0,"l":15,"name":"French Defense","line":"e4 e6 d4 d5 exd5 exd5 Nf3 Nf6"},
+          {"n":28,"w":12,"d":2,"l":14,"name":"Ruy Lopez Opening","line":"e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6"},
+          {"n":24,"w":14,"d":1,"l":9,"name":"Scotch Game","line":"e4 e5 Nf3 Nc6 d4 exd4 Nxd4 Nf6"},
+          {"n":21,"w":10,"d":0,"l":11,"name":"Italian Game","line":"e4 e5 Nf3 Nc6 Bc4 Nf6 d3 Bc5"},
+          {"n":15,"w":10,"d":0,"l":5,"name":"King's Pawn Opening","line":"e4 e5"},
+          {"n":13,"w":8,"d":0,"l":5,"name":"Bird's Opening","line":"f4 d5 Nf3 Nf6 e3 g6"},
+          {"n":11,"w":6,"d":2,"l":3,"name":"Hungarian Opening","line":"g3 d5 Bg2 Nf6 Nf3 c6 O-O"},
+          {
+            "n": 11,
+            "w": 9,
+            "d": 0,
+            "l": 2,
+            "name": "Scandinavian Defense",
+            "line": "e4 d5 exd5 Qxd5 Nc3 Qa5 d4 Nf6"
+          },
+          {"n":11,"w":4,"d":0,"l":7,"name":"Petrov's Defense","line":"e4 e5 Nf3 Nf6 Nxe5 d6 Nf3 Nxe4"},
+          {"n":9,"w":7,"d":1,"l":1,"name":"Giuoco Piano Game","line":"e4 e5 Nf3 Nc6 Bc4 Bc5 d3 Nf6"},
+          {"n":8,"w":2,"d":1,"l":5,"name":"Caro-Kann Defense","line":"e4 c6 d4 d5 exd5 cxd5 Bd3 Nc6"}
+        ],
+        "more": 4,
+        "best": {"n":42,"w":28,"d":1,"l":13,"name":"Sicilian Defense","line":"e4 c5"},
+        "worst": {"n":28,"w":12,"d":2,"l":14,"name":"Ruy Lopez Opening","line":"e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6"},
+        "firsts": [
+          {"n":242,"w":139,"d":9,"l":94,"mv":"e4"},
+          {"n":13,"w":8,"d":0,"l":5,"mv":"f4"},
+          {"n":11,"w":6,"d":2,"l":3,"mv":"g3"},
+          {"n":10,"w":4,"d":1,"l":5,"mv":"d4"},
+          {"n":5,"w":1,"d":0,"l":4,"mv":"e3"}
+        ],
+        "min": 5
+      },
+      "b": {
+        "rows": [
+          {"n":27,"w":13,"d":1,"l":13,"name":"Sicilian Defense","line":"e4 c5"},
+          {"n":22,"w":6,"d":1,"l":15,"name":"Philidor Defense","line":"e4 e5 Nf3 d6 d4 exd4 Nxd4 Nf6"},
+          {"n":17,"w":8,"d":1,"l":8,"name":"French Defense","line":"e4 e6 d4 d5"},
+          {"n":14,"w":7,"d":2,"l":5,"name":"Ruy Lopez Opening","line":"e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6"},
+          {"n":11,"w":7,"d":0,"l":4,"name":"Englund Gambit","line":"d4 e5 dxe5 Nc6 Nf3 Qe7"},
+          {"n":11,"w":5,"d":0,"l":6,"name":"King's Pawn Opening","line":"e4 e5"},
+          {"n":10,"w":6,"d":1,"l":3,"name":"Italian Game","line":"e4 e5 Nf3 Nc6 Bc4 Nf6 d3 Bc5"},
+          {"n":9,"w":5,"d":0,"l":4,"name":"English Opening","line":"c4 e5 Nc3 Nf6 Nf3 Nc6 Nb1"},
+          {"n":8,"w":3,"d":1,"l":4,"name":"Petrov's Defense","line":"e4 e5 Nf3 Nf6 Nxe5 d6 Nf3 Nxe4"},
+          {"n":8,"w":1,"d":0,"l":7,"name":"Queen's Pawn Opening","line":"d4 d5 Nc3 e6 e4 dxe4 Nxe4"},
+          {"n":8,"w":5,"d":0,"l":3,"name":"King's Gambit Accepted","line":"e4 e5 f4 exf4 Nf3 g5 c4"},
+          {"n":8,"w":3,"d":2,"l":3,"name":"Caro-Kann Defense","line":"e4 c6 d4 d5 e5 Bf5 Nf3 e6"}
+        ],
+        "more": 9,
+        "best": {"n":27,"w":13,"d":1,"l":13,"name":"Sicilian Defense","line":"e4 c5"},
+        "worst": {"n":22,"w":6,"d":1,"l":15,"name":"Philidor Defense","line":"e4 e5 Nf3 d6 d4 exd4 Nxd4 Nf6"},
+        "firsts": [
+          {"n":156,"w":73,"d":12,"l":71,"mv":"e4"},
+          {"n":76,"w":38,"d":4,"l":34,"mv":"d4"},
+          {"n":9,"w":5,"d":0,"l":4,"mv":"c4"},
+          {"n":8,"w":3,"d":0,"l":5,"mv":"Nf3"},
+          {"n":7,"w":2,"d":0,"l":5,"mv":"g3"}
+        ],
+        "min": 5
+      }
+    },
+    "clock": {
+      "tc": "600",
+      "base": 600,
+      "thr": 60,
+      "n": 399,
+      "L": 169,
+      "W": 211,
+      "rows": [
+        {"res":1,"mv":10,"my":490.55270935960556,"op":490.7911330049263,"n":203},
+        {"res":1,"mv":20,"my":322.9227777777778,"op":330.2300000000001,"n":180},
+        {"res":1,"mv":30,"my":225.755737704918,"op":233.0475409836066,"n":122},
+        {"res":0,"mv":10,"my":474.8484848484851,"op":498.4448484848484,"n":165},
+        {"res":0,"mv":20,"my":314.5769230769231,"op":352.78321678321686,"n":143},
+        {"res":0,"mv":30,"my":210.20272727272723,"op":245.39909090909083,"n":110}
+      ],
+      "lessT": 0.7455621301775148,
+      "under": 0.7751479289940828,
+      "onTime": 0.4260355029585799,
+      "wOnTime": 0.26066350710900477
+    },
+    "rating": {
+      "cls": "rapid",
+      "months": [
+        {"key":24268,"lo":966,"hi":1059,"close":987,"n":20},
+        {"key":24269,"lo":984,"hi":1066,"close":1065,"n":35},
+        {"key":24270,"lo":999,"hi":1083,"close":999,"n":19},
+        {"key":24271,"lo":967,"hi":1014,"close":1014,"n":15},
+        {"key":24272,"lo":1027,"hi":1101,"close":1101,"n":22},
+        {"key":24273,"lo":1082,"hi":1162,"close":1162,"n":23},
+        {"key":24274,"lo":1170,"hi":1224,"close":1208,"n":32},
+        {"key":24275,"lo":1196,"hi":1236,"close":1225,"n":17},
+        {"key":24276,"lo":1242,"hi":1283,"close":1274,"n":18},
+        {"key":24277,"lo":1257,"hi":1299,"close":1299,"n":9},
+        {"key":24278,"lo":1261,"hi":1313,"close":1262,"n":24},
+        {"key":24279,"lo":1244,"hi":1296,"close":1296,"n":25},
+        {"key":24280,"lo":1266,"hi":1295,"close":1283,"n":17},
+        {"key":24281,"lo":1266,"hi":1293,"close":1285,"n":7},
+        {"key":24282,"lo":1302,"hi":1335,"close":1330,"n":19},
+        {"key":24283,"lo":1314,"hi":1340,"close":1326,"n":9},
+        {"key":24284,"lo":1312,"hi":1352,"close":1352,"n":14},
+        {"key":24285,"lo":1311,"hi":1350,"close":1311,"n":8},
+        {"key":24286,"lo":1299,"hi":1331,"close":1299,"n":8},
+        {"key":24294,"lo":1344,"hi":1383,"close":1383,"n":5},
+        {"key":24295,"lo":1395,"hi":1444,"close":1407,"n":15},
+        {"key":24296,"lo":1365,"hi":1390,"close":1365,"n":4},
+        {"key":24297,"lo":1386,"hi":1386,"close":1386,"n":1},
+        {"key":24298,"lo":1394,"hi":1402,"close":1394,"n":2},
+        {"key":24299,"lo":1368,"hi":1390,"close":1390,"n":9},
+        {"key":24300,"lo":1373,"hi":1409,"close":1409,"n":4},
+        {"key":24301,"lo":1392,"hi":1392,"close":1392,"n":1},
+        {"key":24302,"lo":1377,"hi":1443,"close":1425,"n":22},
+        {"key":24303,"lo":1424,"hi":1455,"close":1439,"n":7},
+        {"key":24304,"lo":1454,"hi":1515,"close":1500,"n":17},
+        {"key":24305,"lo":1513,"hi":1549,"close":1540,"n":13},
+        {"key":24306,"lo":1509,"hi":1523,"close":1509,"n":2},
+        {"key":24307,"lo":1522,"hi":1531,"close":1523,"n":3},
+        {"key":24310,"lo":1466,"hi":1499,"close":1474,"n":5},
+        {"key":24311,"lo":1477,"hi":1491,"close":1485,"n":4},
+        {"key":24313,"lo":1471,"hi":1507,"close":1480,"n":6},
+        {"key":24314,"lo":1467,"hi":1467,"close":1467,"n":1},
+        {"key":24315,"lo":1470,"hi":1479,"close":1470,"n":4},
+        {"key":24316,"lo":1472,"hi":1524,"close":1524,"n":14},
+        {"key":24317,"lo":1505,"hi":1542,"close":1515,"n":16},
+        {"key":24318,"lo":1482,"hi":1505,"close":1505,"n":6},
+        {"key":24319,"lo":1518,"hi":1572,"close":1571,"n":10},
+        {"key":24320,"lo":1523,"hi":1574,"close":1574,"n":21},
+        {"key":24321,"lo":1565,"hi":1628,"close":1628,"n":33},
+        {"key":24322,"lo":1612,"hi":1659,"close":1612,"n":10}
+      ],
+      "peak": {"v":1659,"t":1794860091},
+      "now": 1612,
+      "nowT": 1795867625,
+      "n": 576,
+      "years": {"$":"Map","entries":[[2022,1225],[2023,1299],[2024,1390],[2025,1485],[2026,1612]]}
+    },
+    "clsN": {"rapid":576},
+    "tcN": {"600":399,"1800":56,"900+10":121},
+    "nSess": 152
+  }
+
+=== the second most played live control, in the last 12 months: {"cls":"all","tc":"600","per":"12m","rated":false}, 96 games
+findings (weight, kind, sentence):
+   10.12  time    40% of your 10|0 losses are on time.
+    6.48  color   You score 56.5% with White but 50.0% with Black.
+    0.00  rating  Your rapid peak was 1659 in Nov 2026; you're at 1612 now.
+stats:
+  {
+    "all": {"n":96,"w":49,"d":5,"l":42},
+    "col": {"w":{"n":54,"w":29,"d":3,"l":22},"b":{"n":42,"w":20,"d":2,"l":20}},
+    "len": [
+      {"n":16,"w":5,"d":1,"l":10},
+      {"n":25,"w":15,"d":3,"l":7},
+      {"n":23,"w":11,"d":1,"l":11},
+      {"n":22,"w":13,"d":0,"l":9},
+      {"n":10,"w":5,"d":0,"l":5}
+    ],
+    "ses": [
+      {"n":29,"w":18,"d":2,"l":9},
+      {"n":17,"w":10,"d":0,"l":7},
+      {"n":12,"w":3,"d":1,"l":8},
+      {"n":9,"w":4,"d":0,"l":5},
+      {"n":8,"w":4,"d":0,"l":4},
+      {"n":21,"w":10,"d":2,"l":9}
+    ],
+    "tilt": {
+      "start": {"n":29,"w":18,"d":2,"l":9},
+      "win": {"n":36,"w":17,"d":1,"l":18},
+      "draw": {"n":6,"w":2,"d":1,"l":3},
+      "l1": {"n":18,"w":8,"d":1,"l":9},
+      "l2": {"n":6,"w":4,"d":0,"l":2},
+      "l3": {"n":1,"w":0,"d":0,"l":1}
+    },
+    "end": {
+      "0": {"timeout":17,"checkmated":6,"resigned":18,"abandoned":1},
+      "1": {"checkmated":9,"resigned":30,"timeout":9,"abandoned":1},
+      "0.5": {"agreed":5}
+    },
+    "openings": {
+      "w": {
+        "rows": [
+          {"n":8,"w":5,"d":1,"l":2,"name":"Scotch Game","line":"e4 e5 Nf3 Nc6 d4 exd4 Nxd4 Nf6"},
+          {"n":6,"w":3,"d":0,"l":3,"name":"Italian Game","line":"e4 e5 Nf3 Nc6 Bc4 Nf6 d3 Bc5"},
+          {"n":5,"w":1,"d":0,"l":4,"name":"French Defense","line":"e4 e6 d4 d5 exd5 exd5 Nf3 Nf6"}
+        ],
+        "more": 0,
+        "best": null,
+        "worst": null,
+        "firsts": [{"n":43,"w":22,"d":2,"l":19,"mv":"e4"}],
+        "min": 5
+      },
+      "b": {
+        "rows": [
+          {"n":5,"w":2,"d":0,"l":3,"name":"Sicilian Defense","line":"e4 c5"},
+          {"n":5,"w":1,"d":0,"l":4,"name":"Hungarian Opening","line":"g3 d5 Bg2 Nf6 Nf3 c6 O-O"}
+        ],
+        "more": 0,
+        "best": null,
+        "worst": null,
+        "firsts": [{"n":26,"w":13,"d":2,"l":11,"mv":"e4"},{"n":5,"w":1,"d":0,"l":4,"mv":"g3"}],
+        "min": 5
+      }
+    },
+    "clock": {
+      "tc": "600",
+      "base": 600,
+      "thr": 60,
+      "n": 96,
+      "L": 42,
+      "W": 49,
+      "rows": [
+        {"res":1,"mv":10,"my":492.8625,"op":496.5500000000001,"n":48},
+        {"res":1,"mv":20,"my":326.6886363636363,"op":325.33409090909095,"n":44},
+        {"res":1,"mv":30,"my":226.63448275862066,"op":237.31034482758628,"n":29},
+        {"res":0,"mv":10,"my":458.460975609756,"op":486.6195121951219,"n":41},
+        {"res":0,"mv":20,"my":296.3121212121212,"op":347.07575757575756,"n":33},
+        {"res":0,"mv":30,"my":210.30799999999996,"op":245.43600000000004,"n":25}
+      ],
+      "lessT": 0.6904761904761905,
+      "under": 0.7380952380952381,
+      "onTime": 0.40476190476190477,
+      "wOnTime": 0.1836734693877551
+    },
+    "rating": {
+      "cls": "rapid",
+      "months": [
+        {"key":24313,"lo":1499,"hi":1507,"close":1499,"n":3},
+        {"key":24314,"lo":1467,"hi":1467,"close":1467,"n":1},
+        {"key":24316,"lo":1472,"hi":1524,"close":1524,"n":14},
+        {"key":24317,"lo":1505,"hi":1542,"close":1515,"n":13},
+        {"key":24318,"lo":1482,"hi":1515,"close":1505,"n":8},
+        {"key":24319,"lo":1534,"hi":1542,"close":1542,"n":2},
+        {"key":24320,"lo":1523,"hi":1559,"close":1536,"n":15},
+        {"key":24321,"lo":1575,"hi":1628,"close":1628,"n":31},
+        {"key":24322,"lo":1612,"hi":1659,"close":1612,"n":9}
+      ],
+      "peak": {"v":1659,"t":1794860091},
+      "now": 1612,
+      "nowT": 1795867625,
+      "n": 96,
+      "years": {"$":"Map","entries":[[2026,1612]]}
+    },
+    "clsN": {"rapid":96},
+    "tcN": {"600":96},
+    "nSess": 29
+  }
+
+=== other selections: class, control, period, rated only | games | fingerprint of the stats | headline
+  all    all       all  any   |  3,000 | b0bfc827ea5e5de9 | 43% of your 5|0 losses are on time.
+  all    all       all  rated |  2,930 | 2d06fcb7640484e3 | Best opening as Black: Ruy Lopez Opening, 64.2% in 67 games.
+  all    all       12m  any   |  1,536 | 7c11300fdacee5a7 | Best opening as Black: Ruy Lopez Opening, 63.5% in 37 games.
+  all    all       12m  rated |  1,497 | 65185dde0740db0f | Best opening as Black: Ruy Lopez Opening, 63.5% in 37 games.
+  all    all       3m   any   |    506 | 1576383c3a5ed531 | After two or more losses in a row you score 44.3%, against 56.4% right after a win.
+  all    all       3m   rated |    497 | 6f3bd4e42d2bf839 | After two or more losses in a row you score 45.8%, against 57.1% right after a win.
+  bullet all       all  any   |    537 | 70abfaaa91452c3b | After two or more losses in a row you score 35.8%, against 56.7% right after a win.
+  bullet all       all  rated |    521 | 846628d7327e7a7b | After two or more losses in a row you score 36.3%, against 57.7% right after a win.
+  bullet all       12m  any   |    391 | 72d9061b9af59c49 | After two or more losses in a row you score 33.8%, against 55.9% right after a win.
+  bullet all       12m  rated |    376 | d6324f9480aec881 | After two or more losses in a row you score 34.4%, against 57.0% right after a win.
+  bullet all       3m   any   |    122 | dfdd31f402ef9a47 | 49% of your 1|0 losses are on time.
+  bullet all       3m   rated |    117 | ac4bcc2b0dfe6fad | 50% of your 1|0 losses are on time.
+  blitz  all       all  any   |  1,720 | 3be1b6838a8ca49d | Best opening as Black: Ruy Lopez Opening, 64.0% in 43 games.
+  blitz  all       all  rated |  1,685 | 68bba1e26e7e2e51 | Best opening as Black: Ruy Lopez Opening, 64.0% in 43 games.
+  blitz  all       12m  any   |    951 | 62c53769da9029a3 | Best opening as Black: Ruy Lopez Opening, 64.3% in 28 games.
+  blitz  all       12m  rated |    933 | 69aa220fdc6e98b8 | Best opening as Black: Ruy Lopez Opening, 64.3% in 28 games.
+  blitz  all       3m   any   |    314 | 0305e1d2f824a8ee | 32% of your 5|0 losses are on time.
+  blitz  all       3m   rated |    310 | 73490bde0a740f82 | 31% of your 5|0 losses are on time.
+  rapid  all       all  any   |    593 | dfa1917a7b03620b | Weakest opening as Black: Philidor Defense, 29.5% in 22 games.
+  rapid  all       all  rated |    576 | 19f87aeca5170985 | Weakest opening as Black: Philidor Defense, 29.5% in 22 games.
+  rapid  all       12m  any   |    130 | ef409af2f052241c | 40% of your 10|0 losses are on time.
+  rapid  all       12m  rated |    125 | 0315314e8a2ef399 | 41% of your 10|0 losses are on time.
+  rapid  all       3m   any   |     51 | 181a690fefa7c0e8 | You score 55.9% across 51 games.
+  rapid  all       3m   rated |     51 | 181a690fefa7c0e8 | You score 55.9% across 51 games.
+  daily  all       all  any   |    150 | e7babff04c811353 | You score 63.8% with White but 59.3% with Black.
+  daily  all       all  rated |    148 | 2f84d41b97ffd11b | You score 63.2% with White but 58.8% with Black.
+  daily  all       12m  any   |     64 | 834dcae7a7e89836 | You score 60.9% across 64 games.
+  daily  all       12m  rated |     63 | 2b5e444bfa9db3f7 | You score 60.3% across 63 games.
+  daily  all       3m   any   |     19 | 39cbdf57d1980c61 | You score 60.5% across 19 games.
+  daily  all       3m   rated |     19 | 39cbdf57d1980c61 | You score 60.5% across 19 games.
+  all    all       2022 any   |    359 | abca5b4a04588e25 | Your score drops to 43.7% from the 6th game of a session, from 61.0% in the first.
+  all    all       2023 any   |    292 | 16132accf9298cb1 | Your score drops to 45.2% from the 6th game of a session, from 62.5% in the first.
+  all    all       2024 any   |    212 | 35fc797adf786a71 | Your score drops to 50.8% from the 6th game of a session, from 58.0% in the first.
+  all    all       2025 any   |    618 | b474b6c60ab597d5 | Best opening as White: Scotch Game, 84.8% in 33 games.
+  all    all       2026 any   |  1,519 | 5aadf19cdd4ffd7a | Best opening as Black: Ruy Lopez Opening, 63.5% in 37 games.
+  all    1/259200  all  any   |     44 | e12c3c837c657101 | You score 70.5% across 44 games.
+  all    1/86400   all  any   |    106 | 11a8522b5b91229b | You score 60.9% with White but 55.0% with Black.
+  all    120+1     all  any   |     92 | a5ceaaf1623e7d72 | 42% of your 2|1 losses are on time.
+  all    180       all  any   |    382 | 02e53700c9f59759 | 39% of your 3|0 losses are on time.
+  all    180+2     all  any   |    353 | 00fe84bb1abda26a | 42% of your 3|2 losses are on time.
+  all    1800      all  any   |     56 | 722c310f254ddb14 | In your 30|0 losses you're down to 12:42 by move 20, while your opponent still has 16:22.
+  all    300       all  any   |    765 | 5827a02792e05aa7 | Best opening as White: French Defense, 69.2% in 39 games.
+  all    300+5     all  any   |    220 | cf0f25f41853c887 | After two or more losses in a row you score 37.2%, against 54.4% right after a win.
+  all    60        all  any   |    373 | fe252d7b19cb8ba0 | After two or more losses in a row you score 26.9%, against 55.1% right after a win.
+  all    60+1      all  any   |     72 | d2cd8f996bdfa469 | 48% of your 1|1 losses are on time.
+  all    600       all  any   |    412 | d30d7b86889da688 | Your score drops to 45.5% from the 6th game of a session, from 58.0% in the first.
+  all    900+10    all  any   |    125 | 4cd0bfc4b6ea455a | Your score drops to 45.0% from the 6th game of a session, from 62.9% in the first.

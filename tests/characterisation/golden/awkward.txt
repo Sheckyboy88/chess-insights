@@ -1,0 +1,286 @@
+What the analysis in the page of commit 086c8f4 makes of synthetic-awkward-archive-1.
+Written from that old code by `npm run goldens`. Never edit this file by hand.
+The clock is set to 2026-12-13T12:00:00.000Z.
+
+archive: 76 games in 3 months, 2026/10 to 2026/12
+archive as JSON, sha256: d7580948328ee4be3ef61df7ebdac8c7938c4b40f30d360fbce9f8365976cde2
+read: 71 standard games, 2 variants left out, 3 not counted
+every record, sha256: 74cc38f2d082b209af7984e1fe462bb1e1f157278b50fe4e162100bed307e5c5
+kept: 70 games in 6 sittings
+every kept game with its place in a sitting, sha256: ec240e7169ae8f94f03ac029676e0abdaffcc1d4ee019dafde98204a5ae0c529
+
+the first three games and the last three, as the site keeps them:
+  {"u":"https://www.chess.com/game/daily/810000000000074","t":0,"s":1795006306,"c":"w","r":0,"m":"resigned","k":"daily","tc":"1/86400","ra":true,"me":1056,"op":1228,"e":"Nimzowitsch-Larsen-Attack-Modern-Variation","p":"b3 e5 Bb2 Nc6 e3 Nf6 Na3 d5","n":58,"ck":[85424,85504,-1,84327,81458,-1,83440,82456],"sn":0,"pv":-1,"lb":0}
+  {"u":"https://www.chess.com/game/live/910000000000000","t":1794596730,"s":1794596430,"c":"w","r":1,"m":"resigned","k":"blitz","tc":"300","ra":true,"me":1208,"op":1190,"e":"Italian-Game-Two-Knights-Modern-Bishops-Opening","p":"e4 e5 Nf3 Nc6 Bc4 Nf6 d3 Bc5","n":44,"ck":[266.1,220.9,-1,234.3,38.9,-1,204.4,18.3],"sn":1,"pv":-1,"lb":0}
+  {"u":"https://www.chess.com/game/live/910000000000001","t":1794598883,"s":1794598530,"c":"b","r":0,"m":"resigned","k":"blitz","tc":"300","ra":true,"me":1200,"op":1227,"e":"Four-Knights-Game-Spanish-Variation","p":"e4 e5 Nf3 Nc6 Nc3 Nf6 Bb5 Bb4","n":55,"ck":[273.8,232.5,-1,260.2,209.4,-1,201.2,151.9],"sn":2,"pv":1,"lb":0}
+  {"u":"https://www.chess.com/game/daily/810000000000071","t":1795692016,"s":1795004416,"c":"b","r":1,"m":"resigned","k":"daily","tc":"1/86400","ra":true,"me":1080,"op":1237,"e":"Queens-Pawn-Opening-Chigorin-Variation","p":"d4 d5 Nc3 e6 e4 dxe4 Nxe4 Bd6","n":75,"ck":[77560,84751,72807,77031,59328,85336,74550,70211],"sn":0,"pv":-1,"lb":0}
+  {"u":"https://www.chess.com/game/daily/810000000000073","t":1795700476,"s":1795005676,"c":"b","r":0,"m":"resigned","k":"daily","tc":"1/0","ra":true,"me":1064,"op":1191,"e":"Old-Benoni-Defense","p":"d4 c5 d5 e5 c4 Nf6 Nf3 e4","n":47,"ck":[60,60,-1,60,60,-1,60,60],"sn":0,"pv":-1,"lb":0}
+  {"u":"https://www.chess.com/game/daily/810000000000072","t":1796992246,"s":1795005046,"c":"w","r":0,"m":"resigned","k":"daily","tc":"1/259200","ra":true,"me":1072,"op":1214,"e":"Grunfeld-Defense-Exchange-Variation","p":"d4 Nf6 c4 g6 Nc3 d5 cxd5 Nxd5","n":86,"ck":[248795,207608,251119,226864,190908,221434,186076,248301],"sn":0,"pv":-1,"lb":0}
+
+=== every game: {"cls":"all","tc":"all","per":"all","rated":false}, 70 games
+findings (weight, kind, sentence):
+    8.39  color   You score 43.2% with White but 34.8% with Black.
+    0.00  rating  Your blitz peak was 1208 in Nov 2026; you're at 1072 now.
+stats:
+  {
+    "all": {"n":70,"w":24,"d":7,"l":39},
+    "col": {"w":{"n":37,"w":14,"d":4,"l":19},"b":{"n":33,"w":10,"d":3,"l":20}},
+    "len": [
+      {"n":10,"w":2,"d":1,"l":7},
+      {"n":25,"w":9,"d":1,"l":15},
+      {"n":19,"w":7,"d":2,"l":10},
+      {"n":13,"w":4,"d":3,"l":6},
+      {"n":1,"w":1,"d":0,"l":0}
+    ],
+    "ses": [
+      {"n":6,"w":3,"d":1,"l":2},
+      {"n":6,"w":1,"d":1,"l":4},
+      {"n":5,"w":2,"d":2,"l":1},
+      {"n":5,"w":2,"d":1,"l":2},
+      {"n":5,"w":2,"d":1,"l":2},
+      {"n":39,"w":13,"d":1,"l":25}
+    ],
+    "tilt": {
+      "start": {"n":6,"w":3,"d":1,"l":2},
+      "win": {"n":21,"w":1,"d":1,"l":19},
+      "draw": {"n":6,"w":2,"d":4,"l":0},
+      "l1": {"n":20,"w":9,"d":0,"l":11},
+      "l2": {"n":11,"w":7,"d":1,"l":3},
+      "l3": {"n":2,"w":1,"d":0,"l":1}
+    },
+    "end": {
+      "0": {"resigned":33,"timeout":3,"checkmated":1,"abandoned":1,"lose":1},
+      "1": {"resigned":19,"timeout":2,"checkmated":1,"bughousepartnerlose":1,"":1},
+      "0.5": {"agreed":2,"stalemate":1,"repetition":1,"insufficient":1,"50move":1,"timevsinsufficient":1}
+    },
+    "openings": {
+      "w": {
+        "rows": [{"n":5,"w":5,"d":0,"l":0,"name":"Italian Game","line":"e4 e5 Nf3 Nc6 Bc4 Nf6 d3 Bc5"}],
+        "more": 0,
+        "best": null,
+        "worst": null,
+        "firsts": [{"n":20,"w":9,"d":3,"l":8,"mv":"e4"},{"n":11,"w":2,"d":1,"l":8,"mv":"d4"}],
+        "min": 5
+      },
+      "b": {
+        "rows": [],
+        "more": 0,
+        "best": null,
+        "worst": null,
+        "firsts": [{"n":22,"w":5,"d":3,"l":14,"mv":"e4"},{"n":8,"w":5,"d":0,"l":3,"mv":"d4"}],
+        "min": 5
+      }
+    },
+    "clock": {
+      "tc": "300",
+      "base": 300,
+      "thr": 30,
+      "n": 55,
+      "L": 30,
+      "W": 18,
+      "rows": [
+        {"res":1,"mv":10,"my":240.11764705882348,"op":253.61764705882354,"n":17},
+        {"res":1,"mv":20,"my":147.05333333333334,"op":161.40666666666667,"n":15},
+        {"res":1,"mv":30,"my":93.24444444444444,"op":142.77777777777777,"n":9},
+        {"res":0,"mv":10,"my":248.85652173913041,"op":245.3347826086956,"n":23},
+        {"res":0,"mv":20,"my":166.40476190476187,"op":158.87142857142857,"n":21},
+        {"res":0,"mv":30,"my":107.10714285714288,"op":81.05,"n":14}
+      ],
+      "lessT": 0.4074074074074074,
+      "under": 0.2857142857142857,
+      "onTime": 0.06666666666666667,
+      "wOnTime": 0.1111111111111111
+    },
+    "rating": {
+      "cls": "blitz",
+      "months": [{"key":24322,"lo":1072,"hi":1208,"close":1072,"n":57}],
+      "peak": {"v":1208,"t":1794596730},
+      "now": 1072,
+      "nowT": 1794914416,
+      "n": 57,
+      "years": {"$":"Map","entries":[[2026,1072]]}
+    },
+    "clsN": {"daily":4,"blitz":58,"rapid":4,"bullet":3,"":1},
+    "tcN": {"10":1,"60":1,"150":1,"300":55,"600":2,"900+10":2,"60+1":1,"180+2":2},
+    "nSess": 6
+  }
+
+=== rated rapid games: {"cls":"rapid","tc":"all","per":"all","rated":true}, 4 games
+findings (weight, kind, sentence):
+    0.00  base    You score 50.0% across 4 games.
+stats:
+  {
+    "all": {"n":4,"w":2,"d":0,"l":2},
+    "col": {"w":{"n":2,"w":0,"d":0,"l":2},"b":{"n":2,"w":2,"d":0,"l":0}},
+    "len": [
+      {"n":0,"w":0,"d":0,"l":0},
+      {"n":2,"w":1,"d":0,"l":1},
+      {"n":2,"w":1,"d":0,"l":1},
+      {"n":0,"w":0,"d":0,"l":0},
+      {"n":0,"w":0,"d":0,"l":0}
+    ],
+    "ses": [
+      {"n":1,"w":1,"d":0,"l":0},
+      {"n":1,"w":0,"d":0,"l":1},
+      {"n":1,"w":1,"d":0,"l":0},
+      {"n":1,"w":0,"d":0,"l":1},
+      {"n":0,"w":0,"d":0,"l":0},
+      {"n":0,"w":0,"d":0,"l":0}
+    ],
+    "tilt": {
+      "start": {"n":1,"w":1,"d":0,"l":0},
+      "win": {"n":2,"w":0,"d":0,"l":2},
+      "draw": {"n":0,"w":0,"d":0,"l":0},
+      "l1": {"n":1,"w":1,"d":0,"l":0},
+      "l2": {"n":0,"w":0,"d":0,"l":0},
+      "l3": {"n":0,"w":0,"d":0,"l":0}
+    },
+    "end": {"0":{"resigned":2},"1":{"resigned":2},"0.5":{}},
+    "openings": {
+      "w": {"rows":[],"more":0,"best":null,"worst":null,"firsts":[],"min":5},
+      "b": {"rows":[],"more":0,"best":null,"worst":null,"firsts":[],"min":5}
+    },
+    "clock": {
+      "tc": "600",
+      "base": 600,
+      "thr": 60,
+      "n": 2,
+      "L": 1,
+      "W": 1,
+      "rows": [
+        {"res":1,"mv":10,"my":433.9,"op":406.8,"n":1},
+        {"res":1,"mv":20,"my":99.3,"op":163.1,"n":1},
+        {"res":0,"mv":10,"my":498.8,"op":407.1,"n":1},
+        {"res":0,"mv":20,"my":302.9,"op":181.3,"n":1}
+      ],
+      "lessT": 0,
+      "under": 0,
+      "onTime": 0,
+      "wOnTime": 0
+    },
+    "rating": {
+      "cls": "rapid",
+      "months": [{"key":24322,"lo":1160,"hi":1168,"close":1160,"n":4}],
+      "peak": {"v":1168,"t":1794709889},
+      "now": 1160,
+      "nowT": 1794711254,
+      "n": 4,
+      "years": {"$":"Map","entries":[[2026,1160]]}
+    },
+    "clsN": {"rapid":4},
+    "tcN": {"600":2,"900+10":2},
+    "nSess": 1
+  }
+
+=== the second most played live control, in the last 12 months: {"cls":"all","tc":"600","per":"12m","rated":false}, 2 games
+findings (weight, kind, sentence):
+    0.00  base    You score 50.0% across 2 games.
+stats:
+  {
+    "all": {"n":2,"w":1,"d":0,"l":1},
+    "col": {"w":{"n":1,"w":0,"d":0,"l":1},"b":{"n":1,"w":1,"d":0,"l":0}},
+    "len": [
+      {"n":0,"w":0,"d":0,"l":0},
+      {"n":2,"w":1,"d":0,"l":1},
+      {"n":0,"w":0,"d":0,"l":0},
+      {"n":0,"w":0,"d":0,"l":0},
+      {"n":0,"w":0,"d":0,"l":0}
+    ],
+    "ses": [
+      {"n":1,"w":1,"d":0,"l":0},
+      {"n":1,"w":0,"d":0,"l":1},
+      {"n":0,"w":0,"d":0,"l":0},
+      {"n":0,"w":0,"d":0,"l":0},
+      {"n":0,"w":0,"d":0,"l":0},
+      {"n":0,"w":0,"d":0,"l":0}
+    ],
+    "tilt": {
+      "start": {"n":1,"w":1,"d":0,"l":0},
+      "win": {"n":1,"w":0,"d":0,"l":1},
+      "draw": {"n":0,"w":0,"d":0,"l":0},
+      "l1": {"n":0,"w":0,"d":0,"l":0},
+      "l2": {"n":0,"w":0,"d":0,"l":0},
+      "l3": {"n":0,"w":0,"d":0,"l":0}
+    },
+    "end": {"0":{"resigned":1},"1":{"resigned":1},"0.5":{}},
+    "openings": {
+      "w": {"rows":[],"more":0,"best":null,"worst":null,"firsts":[],"min":5},
+      "b": {"rows":[],"more":0,"best":null,"worst":null,"firsts":[],"min":5}
+    },
+    "clock": {
+      "tc": "600",
+      "base": 600,
+      "thr": 60,
+      "n": 2,
+      "L": 1,
+      "W": 1,
+      "rows": [
+        {"res":1,"mv":10,"my":433.9,"op":406.8,"n":1},
+        {"res":1,"mv":20,"my":99.3,"op":163.1,"n":1},
+        {"res":0,"mv":10,"my":498.8,"op":407.1,"n":1},
+        {"res":0,"mv":20,"my":302.9,"op":181.3,"n":1}
+      ],
+      "lessT": 0,
+      "under": 0,
+      "onTime": 0,
+      "wOnTime": 0
+    },
+    "rating": {
+      "cls": "rapid",
+      "months": [{"key":24322,"lo":1160,"hi":1168,"close":1160,"n":2}],
+      "peak": {"v":1168,"t":1794709889},
+      "now": 1160,
+      "nowT": 1794710291,
+      "n": 2,
+      "years": {"$":"Map","entries":[[2026,1160]]}
+    },
+    "clsN": {"rapid":2},
+    "tcN": {"600":2},
+    "nSess": 1
+  }
+
+=== other selections: class, control, period, rated only | games | fingerprint of the stats | headline
+  all    all       all  any   |     70 | 8a7a47924e128874 | You score 43.2% with White but 34.8% with Black.
+  all    all       all  rated |     68 | affdcc86fc3d14a8 | You score 44.4% with White but 32.8% with Black.
+  all    all       12m  any   |     69 | 8b82e348f00c32f4 | You score 44.4% with White but 34.8% with Black.
+  all    all       12m  rated |     67 | abac2033db3faeec | You score 45.7% with White but 32.8% with Black.
+  all    all       3m   any   |     69 | 8b82e348f00c32f4 | You score 44.4% with White but 34.8% with Black.
+  all    all       3m   rated |     67 | abac2033db3faeec | You score 45.7% with White but 32.8% with Black.
+  bullet all       all  any   |      3 | adbee165aca193b9 | You score 33.3% across 3 games.
+  bullet all       all  rated |      3 | adbee165aca193b9 | You score 33.3% across 3 games.
+  bullet all       12m  any   |      3 | adbee165aca193b9 | You score 33.3% across 3 games.
+  bullet all       12m  rated |      3 | adbee165aca193b9 | You score 33.3% across 3 games.
+  bullet all       3m   any   |      3 | adbee165aca193b9 | You score 33.3% across 3 games.
+  bullet all       3m   rated |      3 | adbee165aca193b9 | You score 33.3% across 3 games.
+  blitz  all       all  any   |     58 | aaf156299cf1ab34 | You score 40.5% across 58 games.
+  blitz  all       all  rated |     56 | 4156f8ed358b7ba6 | You score 40.2% across 56 games.
+  blitz  all       12m  any   |     58 | aaf156299cf1ab34 | You score 40.5% across 58 games.
+  blitz  all       12m  rated |     56 | 4156f8ed358b7ba6 | You score 40.2% across 56 games.
+  blitz  all       3m   any   |     58 | aaf156299cf1ab34 | You score 40.5% across 58 games.
+  blitz  all       3m   rated |     56 | 4156f8ed358b7ba6 | You score 40.2% across 56 games.
+  rapid  all       all  any   |      4 | e53d1709c6d1ec30 | You score 50.0% across 4 games.
+  rapid  all       all  rated |      4 | e53d1709c6d1ec30 | You score 50.0% across 4 games.
+  rapid  all       12m  any   |      4 | e53d1709c6d1ec30 | You score 50.0% across 4 games.
+  rapid  all       12m  rated |      4 | e53d1709c6d1ec30 | You score 50.0% across 4 games.
+  rapid  all       3m   any   |      4 | e53d1709c6d1ec30 | You score 50.0% across 4 games.
+  rapid  all       3m   rated |      4 | e53d1709c6d1ec30 | You score 50.0% across 4 games.
+  daily  all       all  any   |      4 | fb1244877385383f | You score 25.0% across 4 games.
+  daily  all       all  rated |      4 | fb1244877385383f | You score 25.0% across 4 games.
+  daily  all       12m  any   |      3 | 23a699bd45f6f164 | You score 33.3% across 3 games.
+  daily  all       12m  rated |      3 | 23a699bd45f6f164 | You score 33.3% across 3 games.
+  daily  all       3m   any   |      3 | 23a699bd45f6f164 | You score 33.3% across 3 games.
+  daily  all       3m   rated |      3 | 23a699bd45f6f164 | You score 33.3% across 3 games.
+  all    all       1970 any   |      1 | f109aa645887291c | You score 0.0% across 1 games.
+  all    all       2026 any   |     69 | 8b82e348f00c32f4 | You score 44.4% with White but 34.8% with Black.
+  all              all  any   |      1 | 9f949f539bde2dcb | You score 0.0% across 1 games.
+  all    1/0       all  any   |      1 | ed5f6f8bc1cf694d | You score 0.0% across 1 games.
+  all    1/259200  all  any   |      1 | 88493e63fe6b0718 | You score 0.0% across 1 games.
+  all    1/86400   all  any   |      2 | 5f2b5a646a86c56d | You score 50.0% across 2 games.
+  all    10        all  any   |      1 | 42da1a918abccd6b | You score 0.0% across 1 games.
+  all    150       all  any   |      1 | a96eddbe421841d9 | You score 100.0% across 1 games.
+  all    180+2     all  any   |      2 | fb34ac66a7333727 | You score 50.0% across 2 games.
+  all    300       all  any   |     55 | e5030fa82bbfe246 | You score 39.1% across 55 games.
+  all    60        all  any   |      1 | eab0950f98c25ff1 | You score 100.0% across 1 games.
+  all    60+1      all  any   |      1 | 774f597ade429bdd | You score 0.0% across 1 games.
+  all    600       all  any   |      2 | 222f828a00402515 | You score 50.0% across 2 games.
+  all    900+10    all  any   |      2 | 9a138e2b88442192 | You score 50.0% across 2 games.
