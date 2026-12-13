@@ -10,7 +10,7 @@ Last updated on 13 December 2026 by step 1.
 - Update your own row in your step's pull request. Set it to "in review" when you open the pull request and to "merged" in the last commit before you merge.
 - This file changes on `main` only when a pull request merges. So `main` shows merged work, and work in flight shows on its branch and in the open pull requests.
 - The private steps (8, 12 and 13) are listed by number and state only. Their briefs and what they produce are not in this repository. The next pull request to merge brings their state up to date.
-- Steps that run in parallel all edit this file. Merge `main` into your branch before your last commit, and leave the other steps' rows as `main` has them.
+- Steps that run in parallel all edit this file. Merge `main` into your branch before your last commit, and leave the other steps' rows as `main` has them. The private steps' rows are the exception, as the line above says.
 - Put a question for the owner in the "Open questions" column and in your update to the owner. Keep working unless the question is one of the decision points below.
 
 ## Steps
@@ -21,7 +21,7 @@ In the order the playbook runs them.
 
 | Step | What | State | Pull request | Open questions |
 |---|---|---|---|---|
-| 1 | Write the brief into the repository | in review | [#1](https://github.com/Sheckyboy88/chess-insights/pull/1) | None |
+| 1 | Write the brief into the repository | merged | [#1](https://github.com/Sheckyboy88/chess-insights/pull/1) | None |
 | 8 | Private | in progress | | |
 
 ### Then one after another, each merged before the next begins
@@ -72,7 +72,7 @@ The places where the playbook stops work until the owner answers. The full wordi
 | B | Art direction | Step 9b. It does not start until the owner picks one. | Not reached |
 | C | Hosting | The move in step 11. Prepare everything else meanwhile. | Not reached |
 | D | Stored summaries | Step 10, part 3 (instant share pages). Build the other parts of step 10 meanwhile. | Not reached |
-| E | Charging | In step 12: collecting any email address, and any billing. | Not reached |
+| E | Charging | Collecting any email address in step 12's demand test, and any billing. | Not reached |
 | F | Launch | Publishing. Step 13 only produces drafts. | Not reached |
 
 Record each answer here with its date, and add it to the decisions log in `CLAUDE.md`. For A, E and F, record only that the owner answered, the date, and whatever already ships on the site.
@@ -104,15 +104,15 @@ These are item 5 of "Evidence from the review" in the playbook. Close each one i
   - [ ] Terms
 - [ ] **Caching.** GitHub Pages sends `cache-control: max-age=600` for everything, including the 7 MB engine. Fits: step 11, on the new host.
 
-### Also found, and in no step's brief
+### Also found by step 1
 
-Step 1 and its reviewer found these in the evidence and in the code. No step's brief mentions them, so they are listed here to keep them from being lost.
+Step 1 and its reviewers found these in the evidence and in the code. No step's brief mentions the first four. Step 11's brief covers the fifth, but Lichess becomes a source in step 3. They are listed here to keep them from being lost.
 
 - [ ] The engine card says ten losses take "about a minute". The reviewer measured 12 seconds. Fits: step 6.
 - [ ] A move that turned a forced mate into +3.2 was labelled a blunder. Fits: step 6.
 - [ ] The engine check shows no board and no better move. Step 6 keeps single-game detail to a link out, which answers the board. Decide there whether a better move belongs on this site. Fits: step 6.
 - [ ] 21% of text on the phone report is under 13px. Fits: step 9b.
-- [ ] The not-affiliated statement names chess.com only. The copy in the hero is hidden once a report loads, so a report carries the statement in the footer alone. Fits: step 3, when Lichess becomes a source, and step 11 at the latest.
+- [ ] The not-affiliated statement names chess.com only. The copy in the hero is hidden as soon as a username is submitted, so a report carries the statement in the footer alone. Fits: step 3, when Lichess becomes a source, and step 11 at the latest.
 
 ## Notes for step 2
 

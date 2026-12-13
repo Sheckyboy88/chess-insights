@@ -4,7 +4,7 @@ This is the owner's run-book for rebuilding this site, written on 13 December 20
 
 Before you read it:
 
-- Do not edit, reflow or reformat this file, and keep formatters and linters away from it. When the plan changes, record the change in [ROADMAP.md](ROADMAP.md) and in the decisions log in [CLAUDE.md](../CLAUDE.md).
+- Do not edit, reflow or reformat this file, and keep formatters and linters away from it. The one exception is correcting a copying error against the owner's original message. When the plan changes, record the change in [ROADMAP.md](ROADMAP.md) and in the decisions log in [CLAUDE.md](../CLAUDE.md).
 - The run-book has a third part that is private. It holds steps 8, 12 and 13, and it is not in this repository. Never commit it, or anything those steps produce, except pages that ship on the site.
 - Line numbers in the evidence refer to `index.html` at commit `086c8f4`, the version that was reviewed.
 - In item 6 of the working method, "here" means the project chat where the owner posted the run-book.

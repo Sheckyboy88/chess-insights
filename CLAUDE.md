@@ -5,7 +5,7 @@ Read by every session that works on this repository. The reasoning is in [docs/P
 ## Start every session
 
 1. Read this file, then `docs/PLAYBOOK.md`, then `docs/ROADMAP.md`.
-2. List the open pull requests. The roadmap on `main` shows only merged work, so work in flight is found there.
+2. List the open pull requests. The roadmap on `main` shows only merged work, so the open pull requests are where work in flight shows.
 3. Find your step on the roadmap. Do that step and nothing else.
 4. Read `docs/PRODUCT.md` before you write anything a visitor will read or see.
 
@@ -47,7 +47,7 @@ The full working method is Part 1 of the playbook. In short:
 - When a step asks for a plan, write the plan into the pull request, have the independent reviewer challenge it, explain it to the owner in plain words in your update, and carry on.
 - Prove the step. Run its tests, attach screenshots at 1440px, 390px and in dark mode for anything a visitor can see, and say plainly what you could not verify.
 - Before a merge, have a reviewer that did not write the code check the pull request. Fix what it finds.
-- Merge once CI is green, the step's "done when" checks pass and the reviewer finds nothing blocking. (There is no CI until step 2 adds it.) If you cannot merge, tell the owner which pull request to merge and carry on from that branch.
+- Merge once CI is green, the step's "done when" checks pass and the reviewer finds nothing blocking. (There is no CI until step 2 adds it.) Squash the merge, so `main` carries one commit per step. If you cannot merge, tell the owner which pull request to merge and carry on from that branch.
 - After every merge, load the live site and confirm it works. If it is broken, revert first and fix second.
 - After each step, post a short update to the owner: what changed for a visitor, the pull request, what you verified and how, what you could not verify, and anything you need from them. Keep working while you wait for answers.
 - Keep the roadmap true. In your pull request, set your step to "in review" when you open it and to "merged" in the last commit before you merge. Tick any defect you closed. Merge `main` into your branch before that last commit, because steps that run in parallel all edit the roadmap and the decisions log.
@@ -94,7 +94,7 @@ The whole site is `index.html` (1,051 lines, about 26 KB compressed) plus the en
 | Part of `index.html` | Lines | What it holds |
 |---|---|---|
 | Head tags | 4 to 14 | Title, description and social tags, an inline SVG icon, and the links that load Inter and Space Grotesk from Google Fonts. |
-| `<style>` | 15 to 169 | The stylesheet. Most colours are custom properties, with a dark set under `prefers-color-scheme: dark`. Twenty colour values are hard-coded, the white labels on the result bars among them, and the scripts write 23 inline `style` attributes. |
+| `<style>` | 15 to 169 | The stylesheet. Most colours are custom properties, with a dark set under `prefers-color-scheme: dark`. Hex and rgba colours are written directly in twenty places (eight distinct values), the white labels on the result bars among them, and the app script writes 23 inline `style` attributes. |
 | Markup | 172 to 226 | Hero with the username form, the "What you'll find out" list, the status area, the empty report shell, and the footer that explains how each number is worked out. |
 | `<script id="core">` | 228 to 541 | `window.CI`: the analysis code. No DOM and no network. |
 | `<script id="app">` | 543 to 1049 | Network, cache, rendering, engine and event handlers. |
@@ -131,10 +131,11 @@ The review's findings about this code are in the playbook under "Evidence from t
 
 Oldest first. One line each: date, decision, reason, who decided.
 
-- 2026-12-13. The direction is set: the career retrospective for online chess players, the promise, and the seven rules above. Whole histories and never one game at a time, because single-game review already belongs to chess.com and Lichess, and several free dashboards already claim "whole history". (Owner.)
+- 2026-12-13. The direction is set: the career retrospective for online chess players, the promise, and the seven rules above. Whole histories and never one game at a time, because single-game review already belongs to chess.com and Lichess. Several free dashboards already claim "whole history", so we win on proof, career and comparison. (Owner.)
 - 2026-12-13. The working title stays "Chess Insights", held in one place in the code. (Owner. Stands until decision A.)
 - 2026-12-13. Development and CI run on fixtures and a mock API. chess.com refuses game archives to cloud machines and we do not work around that. (Owner.)
 - 2026-12-13. Visitors' game data stays in their browser. (Owner. Stands until decision D.)
 - 2026-12-13. `docs/PLAYBOOK.md` holds Parts 1 and 2 of the run-book word for word, and the third part stays out of this public repository. (Owner.) To keep it word for word, nobody edits or reformats it afterwards, except to correct a copying error. (Step 1.)
 - 2026-12-13. Documents follow the owner's British spelling. Site copy keeps the American spelling it has today (analyze, color, and "Defense" as chess.com spells opening names). (Step 1 default. The owner can overrule it.)
+- 2026-12-13. Steps are squash-merged, so `main` carries one commit per step and undoing a broken step is one revert. (Step 1 default. The owner can overrule it.)
 - 2026-12-13. A pull request that changes nothing a visitor can see says so and shows that the site's files are unchanged, in place of screenshots. Tests still run once they exist. This reads rule 7 together with item 3 of the working method, which asks for screenshots "for anything a visitor can see". (Step 1 default. The owner can overrule it.)

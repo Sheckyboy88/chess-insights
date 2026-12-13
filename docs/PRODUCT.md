@@ -20,7 +20,7 @@ Looking at the whole history is not enough of a difference by itself either, bec
 
 The audience comes because they feel stuck and want to know why. A wrong answer is worse than no answer, because it sends a player off to repair something that was never broken.
 
-Today's site fails this test. The reviewer ran its analysis on simulated players who have no strengths or weaknesses at all, whose results come only from the rating gap and White's first-move edge. Whatever the site reports about openings, game length, streaks, sessions or clocks in such a history is false by construction. On histories of 500 to 2,000 games, 98 to 100 percent of reports contained a false finding.
+Today's site gives wrong answers, and the review measured how often. The reviewer ran its analysis on simulated players who have no strengths or weaknesses at all, whose results come only from the rating gap and White's first-move edge. Whatever the site reports about openings, game length, streaks, sessions or clocks in such a history is false by construction. On histories of 500 to 2,000 games, 98 to 100 percent of reports contained a false finding.
 
 | Games in the history | Reports with a false finding | False findings per report | Headline is false |
 |---|---|---|---|
@@ -81,7 +81,7 @@ Each rule is here because breaking it would break the promise or put the product
 
 5. **Access.** WCAG 2.2 AA, usable by keyboard and by screen reader, designed for phones first. Our assumption, to be tested: most visitors arrive on a phone, from a link that someone posted. Today, at 390px, the first screen shows no finding, the report runs to 12.4 screens, 21% of the text is under 13px, and several colour pairs miss the contrast minimum of 4.5 to 1.
 
-6. **Independence.** We are not affiliated with chess.com or Lichess, we say so plainly, and we never reuse their feature names or their look. A visitor must never take this for an official product of either site, and neither site should have cause to think we are passing ourselves off as one. Today the site says it is not affiliated with chess.com, in a note on the home page and in the footer. The note is hidden once a report loads, so a report says it in the footer alone. Lichess is not named yet.
+6. **Independence.** We are not affiliated with chess.com or Lichess, we say so plainly, and we never reuse their feature names or their look. A visitor must never take this for an official product of either site, and neither site should have cause to think we are passing ourselves off as one. Today the site says it is not affiliated with chess.com, in a note on the home page and in the footer. The note is hidden as soon as a username is submitted, so a report says it in the footer alone. Lichess is not named yet.
 
 7. **Proof of work.** Every pull request shows passing tests and screenshots at 1440px, 390px and in dark mode. This project is built across many sessions that share no memory. Nobody can check the work by trusting its author, so each change carries its own evidence, including a plain statement of what could not be verified.
 
