@@ -154,4 +154,4 @@ footer ul{padding-left:20px}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 /* Added in step 2 for the sample report. Everything above this line is the old page's stylesheet, word for word. */
 .note.sample a{color:#fff;font-weight:600}
-.sample-note{margin:0 0 18px}
+.sample-note{margin:20px 0 0}
