@@ -28,7 +28,7 @@ In the order the playbook runs them.
 
 | Step | What | State | Pull request | Open questions |
 |---|---|---|---|---|
-| 2 | Build the safety net and a real project structure | in review | [#2](https://github.com/Sheckyboy88/chess-insights/pull/2) | The owner has one click to make: see "The switch to GitHub Actions" in the pull request |
+| 2 | Build the safety net and a real project structure | in review | [#2](https://github.com/Sheckyboy88/chess-insights/pull/2) | For the owner: open your own report on the live site and say what it showed and how long it took. No cloud machine can load a real archive, so nothing else checks the site against one. |
 | 3 | Rebuild how games get in | not started | | |
 | 4 | Build the evidence engine | not started | | |
 | 4b | Red-team the evidence engine | not started | | |
@@ -90,8 +90,8 @@ These are item 5 of "Evidence from the review" in the playbook. Close each one i
 - [ ] **Card heights.** Paired cards stretch to equal height and leave blank space. Fits: step 9b.
 - [ ] **Score wording.** "Score (wins + half of draws)" needs plain words. Fits: step 4, which rewrites the headline and the findings, or step 9b.
 - [ ] **Loading announcements.** The loading status is announced to screen readers again on every repaint. Fits: step 3, which rebuilds loading.
-- [ ] **Unescaped value.** The tile label built from `R.cls` (about line 755 of `index.html` at `086c8f4`) is the one remote value written to the page without escaping. Fits: step 2, when the interface code moves.
-- [ ] **Privacy claim.** The home page says nothing is sent to any server except chess.com, while the page loads Google Fonts and can fall back to unpkg for the engine. Fits: step 11 at the latest, which self-hosts the fonts. Rule 3 is broken on the live site until this closes, so sooner is better. Step 2 could bundle the same two fonts with the build, which would stop the requests to Google without changing how the page looks. Dropping the unpkg fallback is a change in behaviour, because it is what lets the engine load when the page is opened from disk, so decide that one on purpose.
+- [x] **Unescaped value.** The tile label built from `R.cls` (about line 755 of `index.html` at `086c8f4`) was the one remote value written to the page without escaping. Closed in step 2 ([#2](https://github.com/Sheckyboy88/chess-insights/pull/2)): `src/ui/report-html.ts` escapes it, and a unit test holds it there.
+- [x] **Privacy claim.** The home page says nothing is sent to any server except chess.com, while the page loaded Google Fonts and could fall back to unpkg for the engine. Closed in step 2 ([#2](https://github.com/Sheckyboy88/chess-insights/pull/2)): the build serves the same two fonts itself, and the engine has no fallback. The price was decided on purpose: the page no longer opens from a file on disk. One loose end is listed under "Also found by step 2" (the avatar).
 - [ ] **Missing site basics.** Fits: step 11.
   - [ ] Preview image
   - [ ] Canonical URL
@@ -114,12 +114,47 @@ Step 1 and its reviewers found these in the evidence and in the code. No step's 
 - [ ] 21% of text on the phone report is under 13px. Fits: step 9b.
 - [ ] The not-affiliated statement names chess.com only. The copy in the hero is hidden as soon as a username is submitted, so a report carries the statement in the footer alone. Fits: step 3, when Lichess becomes a source, and step 11 at the latest.
 
-## Notes for step 2
+### Also found by step 2
 
-Left by step 1. Delete each note once it is dealt with.
+Step 2 moved the code without changing what it does, so it kept every defect it found. Each one below is pinned by a test, named here, so that the step that fixes it has to change that test and say so. How to do that honestly is in [tests/README.md](../tests/README.md).
 
-- **Pages source.** GitHub Pages serves the repository root from `main`. If the deploy moves to GitHub Actions, the owner has to change the Pages source by hand in the repository settings. On 13 December 2026 a cloud session could not reach the Pages settings through the GitHub API. Tell the owner exactly where to click, as the step says. Work out the order before you merge: if the new layout reaches `main` while Pages still serves the branch root, the live site would serve source files. Confirm the safe order and give it to the owner with the clicks.
-- **Screenshots in pull requests.** The GitHub API offers no way to attach an image to a pull request. One way round it: commit the Playwright screenshots as baselines, so the "Files changed" tab of each pull request shows every image with its before and after.
-- **The name in one place.** The visible name is in four places in `index.html` (lines 6, 8, 175 and 212). Two of them are the `<title>` and `og:title` tags, which link previews read without running any script, so the one constant has to be applied at build time. The name is also inside two storage keys: the IndexedDB database `chess-insights` and the `localStorage` key `ci-users`. Leave the storage keys as they are, or migrate them, because renaming them orphans every returning visitor's cache.
-- **Documents on the live site.** Because Pages serves the repository root, `CLAUDE.md` and `docs/` are reachable on the live site. They are public in the repository anyway. Once the site is built and deployed from a build folder, they no longer will be.
-- **README.** `README.md` describes the one-file site and how to publish it from the branch root. Bring it up to date when the layout changes.
+Loading. Fits: step 3, which rebuilds it.
+
+- [ ] A second username typed while the first is loading shows "Stopped. Enter a username to start again." over the second lookup's own line, until its first answer arrives. (`page-trouble.test.ts`, "says "Stopped" over the second name".)
+- [ ] After a username fails, "Try again" loads the last username that worked, not the one that failed. (`page-trouble.test.ts`, "keeps the old report and its filters hidden".)
+- [ ] One game that cannot be read loses its whole month. The report opens without that month, says only that the month could not be loaded, and asks for it again on every visit. (`page-trouble.test.ts`, "when a month holds".)
+- [ ] A stored month with no list of games in it fails the whole load with the browser's own error text. (`page-cache.test.ts`, "fails the whole load on a stored month".)
+- [ ] When the browser's `ci-users` entry is not a list of names, every load fails with the browser's own error text, and when it is the text `null` the page stops as it opens. Anything else on the same origin could write that entry. (`page-cache.test.ts`, "when what is stored under its name is not a list of names".)
+- [ ] The page hands each month to the cache and does not wait for the write, so a visitor who leaves the moment the report appears can lose the last month written. (`tests/unit/data/cache.test.ts`.)
+- [ ] "1 months came from this browser's cache." (`tests/unit/ui/small-parts.test.ts`.)
+
+The engine check. Fits: step 6.
+
+- [ ] A check that is still running when the filters change paints its result into the card of the new selection: losses of every game type under a heading of rapid games. (`page-engine.test.ts`, "paints the result into the card of the new selection".)
+- [ ] A check that is still running when another player's report arrives paints the first player's losses into the second player's report. (`page-engine.test.ts`, "paints one player's losses".)
+- [ ] Changing the selection brings the button back while a check runs, and a second check then shares the engine with the first. (`page-engine.test.ts`, "does the same when a second check is started".)
+- [ ] A loss whose opponent is missing from the archive stops the whole check with the browser's own error text. (`page-engine.test.ts`, "stops on a loss with no opponent".)
+- [ ] "Try again" after a check has stopped checks ten losses, whatever number was chosen before. (`page-engine.test.ts`, "check ten losses after "Try again"".)
+- [ ] An evaluation that rounds to nothing keeps its sign: four hundredths of a pawn is shown as "+0.0". (`tests/unit/ui/engine-html.test.ts`.)
+
+Elsewhere.
+
+- [ ] The privacy sentence names "chess.com's public API". The page also asks for the player's avatar at the address their chess.com profile gives, which is chess.com's image host. It sends no referrer. Either the sentence should say so or the page should stop drawing the remote picture. Fits: step 9b, which rewrites the copy, or step 3. (`page-load.test.ts`, "shows an avatar only from an https address".)
+- [ ] A browser that cannot start the engine from the site's own copy now gets "The engine could not start in this browser" where the old page would have tried a second copy on unpkg.com. Nobody has measured how often the first copy fails. Fits: step 6, which rebuilds the engine at scale. (`page-engine.test.ts`, the two tests named "changed on purpose".)
+
+## Notes for step 3
+
+Left by step 2. Delete each note once it is dealt with.
+
+- **The request pattern is pinned.** The page tests compare every request and its timing with the old page: profile, list of archives, then every month newest first with four in flight, attempts 0.7 seconds apart and doubling. Step 3 replaces that on purpose. Retire or narrow those comparisons in the same pull request and list them there, as "When a step changes behaviour on purpose" in `tests/README.md` describes.
+- **The cache format is shared with the old page.** Database `chess-insights` version 1, store `months`, value `{ s: 3, g, v }`. `tests/e2e/releases.spec.ts` checks that each release reads what the other wrote. A new format needs a new format number, so that an older page ignores it, and a decision about returning visitors' cached months.
+- **Nothing has been checked against a real archive.** The fixtures follow the fields the old page read. `src/fixtures/README.md` lists what is assumed: among other things whether daily games carry clock comments, and how chess.com writes a game with no opening. Ask the owner to save one month of his own archive from his browser, and compare.
+- **Three seconds.** Rule 4 is not met and step 2 did not try. On the 20,000-game fixture the report arrives only when every month has been downloaded and read. The fixture and its mock account are there to measure against: `?u=synthetic-player-20000-games` in `npm run dev`.
+- **The mock API can fail in the ways chess.com can.** One 429 and then an answer, a dropped connection, two months that never arrive, a refused list of archives. Use these accounts, and add to them, before trusting a new loader.
+
+## Notes for step 4
+
+Left by step 2.
+
+- **A career with nothing planted in it still gets findings.** `src/fixtures/README.md` has a table of what today's analysis says about each fixture and about a career where no effect was planted. Today's thresholds report differences that are chance. The fixtures keep the truth beside every game (`truth` in the generator), so a new evidence rule can be scored against it: how often it finds what was planted, and how often it finds something in nothing.
+- **The golden files pin today's numbers.** When step 4 changes a number on purpose, retire the golden comparison for it as `tests/README.md` describes. Do not rewrite a golden file from the new code.
