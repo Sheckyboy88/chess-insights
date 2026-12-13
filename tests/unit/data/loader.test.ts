@@ -1,68 +1,15 @@
 // Loading a player: what is asked for and in what order, what is kept, and what comes back.
 
 import { describe, expect, it } from 'vitest';
-import type { ArchiveGame, Profile } from '../../../src/core/types.ts';
 import { noCache, SCHEMA, type CachedMonth, type MonthCache } from '../../../src/data/cache.ts';
 import { loadMoves, loadPlayer, type LoaderDeps, type Progress } from '../../../src/data/loader.ts';
 import type { MockPlayer } from '../../../src/fixtures/mock-api.ts';
 import { FIXTURE_NOW } from '../../../src/fixtures/standard.ts';
 import { API, standardPlayer } from '../../support/archives.ts';
+import { account, game, memoryCache, PLAYER, USER } from '../../support/hand-account.ts';
 import { mockNet, reply, scripted, type Scripted } from '../../support/net.ts';
 
-const USER = 'someone';
-const PLAYER = `${API}/player/${USER}`;
 const NOW = Date.UTC(2026, 11, 13, 12);
-
-/** A cache in memory that writes down what was asked of it. */
-function memoryCache(
-  held: Record<string, CachedMonth> = {},
-): MonthCache & { asked: string[][]; puts: string[] } {
-  const store = new Map(Object.entries(held));
-  const asked: string[][] = [];
-  const puts: string[] = [];
-  return {
-    asked,
-    puts,
-    getMany: (keys) => {
-      asked.push([...keys]);
-      return Promise.resolve(new Map(keys.filter((k) => store.has(k)).map((k) => [k, store.get(k)!])));
-    },
-    put: (key, value) => {
-      puts.push(key);
-      store.set(key, value);
-      return Promise.resolve();
-    },
-    drop: () => Promise.resolve(),
-  };
-}
-
-const game = (n: number, month: string, over: Partial<ArchiveGame> = {}): ArchiveGame => ({
-  url: `https://www.chess.com/game/live/${n}`,
-  pgn: `[UTCDate "${month.replace('/', '.')}.05"]\n[UTCTime "10:00:00"]\n\n1. e4 e5 2. Nf3 Nc6 1-0`,
-  tcn: 'mC0Kgv5Q',
-  end_time: Date.UTC(+month.slice(0, 4), +month.slice(5) - 1, 5, 10, 10) / 1000 + n,
-  time_class: 'blitz',
-  time_control: '300',
-  rated: true,
-  rules: 'chess',
-  white: { username: 'Someone', rating: 1200, result: 'win' },
-  black: { username: `opponent-${n}`, rating: 1190, result: 'resigned' },
-  ...over,
-});
-
-/** An account written out by hand: months and their games. */
-function account(
-  months: Record<string, ArchiveGame[]>,
-  profile: Profile = { username: 'Someone' },
-): Scripted {
-  return scripted((url) => {
-    if (url === PLAYER) return reply(200, profile);
-    if (url === `${PLAYER}/games/archives`)
-      return reply(200, { archives: Object.keys(months).map((m) => `${PLAYER}/games/${m}`) });
-    const m = url.slice(`${PLAYER}/games/`.length);
-    return m in months ? reply(200, { games: months[m] }) : reply(404);
-  });
-}
 
 const deps = (s: Scripted, cache: MonthCache = noCache, clock: () => number = () => 0): LoaderDeps => ({
   net: s.net,
