@@ -284,6 +284,16 @@ const SPECS: Spec[] = [
   { what: 'the fifty-move rule', gap: 30, result: 0.5, termination: '50move' },
   { what: 'time against insufficient material', gap: 30, result: 0.5, termination: 'timevsinsufficient' },
 
+  // ----- the most recent live loss -----
+  {
+    what: 'a loss with no opponent object, at a control of its own: the engine check cannot say who won',
+    gap: 30,
+    color: 'w',
+    result: 0,
+    timeControl: '420',
+    edit: (g) => delete g.black,
+  },
+
   // ----- daily games -----
   { what: 'a daily game', gap: 90000, timeClass: 'daily', timeControl: '1/86400', result: 1 },
   {

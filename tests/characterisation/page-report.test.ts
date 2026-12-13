@@ -1,0 +1,212 @@
+// The old page and the new page, side by side: everything a visitor can do with a report
+// once it is on the screen. See tests/support/twin.ts.
+
+import { describe, expect, it } from 'vitest';
+import { Twin, ui, SITE, type Side } from '../support/twin.ts';
+
+const U300 = 'synthetic-player-300-games';
+const U3000 = 'synthetic-player-3000-games';
+const AWKWARD = 'synthetic-awkward-archive-1';
+
+const options = (t: Twin, selector: string): string[] =>
+  [...t.old.doc.querySelectorAll<HTMLOptionElement>(`${selector} option`)].map((o) => o.value);
+const chips = (t: Twin): string[] =>
+  [...t.old.doc.querySelectorAll<HTMLElement>('#filters [data-cls]')].map((b) => b.dataset.cls!);
+
+/** Go through every control of the filter bar: each class, and within it each control and each period. */
+async function walk(t: Twin): Promise<{ steps: number; empty: number }> {
+  let steps = 0;
+  let empty = 0;
+  const did = (): void => {
+    steps++;
+    if (t.has('#body > .empty')) empty++;
+  };
+  for (const cls of chips(t)) {
+    await t.act(`class ${cls}`, (s) => ui.click(s, `[data-cls="${cls}"]`));
+    did();
+    for (const tc of options(t, '#f-tc')) {
+      await t.act(`class ${cls}, control ${tc}`, (s) => ui.choose(s, '#f-tc', tc));
+      did();
+    }
+    for (const per of options(t, '#f-per')) {
+      await t.act(`class ${cls}, period ${per}`, (s) => ui.choose(s, '#f-per', per));
+      did();
+      if (per === '3m' || per === '12m') {
+        await t.act(`class ${cls}, period ${per}, rated only`, (s) => ui.check(s, '#f-rated', true));
+        did();
+        await t.act(`class ${cls}, period ${per}, rated or not`, (s) => ui.check(s, '#f-rated', false));
+        did();
+      }
+    }
+    // Leave the last control and the last period chosen, so that the next class starts from them.
+  }
+  return { steps, empty };
+}
+
+describe('the filters', () => {
+  it.each([[U300], [U3000], [AWKWARD]])('give the same report at every setting, for %s', async (user) => {
+    const t = await Twin.open({ url: `${SITE}?u=${user}` });
+    await t.finish();
+    const { steps, empty } = await walk(t);
+    expect(steps).toBeGreaterThan(40);
+    // Some settings leave no games at all, and the page has to say so.
+    expect(empty).toBeGreaterThan(0);
+    expect(t.old.net.log.length).toBeLessThan(60);
+    await t.close();
+  });
+
+  it('forget a time control that the chosen class does not have', async () => {
+    const t = await Twin.open({ url: `${SITE}?u=${U3000}` });
+    await t.finish();
+    await t.act('choosing 10 minutes', (s) => ui.choose(s, '#f-tc', '600'));
+    expect(t.text('#c-clock .desc')).toContain('10|0');
+    await t.act('choosing bullet', (s) => ui.click(s, '[data-cls="bullet"]'));
+    expect(t.old.doc.querySelector<HTMLSelectElement>('#f-tc')!.value).toBe('all');
+    expect(options(t, '#f-tc')).not.toContain('600');
+    await t.act('choosing rapid', (s) => ui.click(s, '[data-cls="rapid"]'));
+    await t.act('choosing 10 minutes again', (s) => ui.choose(s, '#f-tc', '600'));
+    await t.act('choosing every class', (s) => ui.click(s, '[data-cls="all"]'));
+    expect(t.old.doc.querySelector<HTMLSelectElement>('#f-tc')!.value).toBe('600');
+    await t.close();
+  });
+
+  it('say so when nothing matches, and recover', async () => {
+    const t = await Twin.open({ url: `${SITE}?u=${U300}` });
+    await t.finish();
+    await t.act('choosing daily', (s) => ui.click(s, '[data-cls="daily"]'));
+    await t.act('choosing the last three months', (s) => ui.choose(s, '#f-per', '3m'));
+    await t.act('rated only', (s) => ui.check(s, '#f-rated', true));
+    if (!t.has('#body > .empty')) {
+      // Whatever the fixture holds, a time control from another class leaves nothing.
+      await t.act('choosing all time', (s) => ui.choose(s, '#f-per', 'all'));
+    }
+    await t.act('choosing every class', (s) => ui.click(s, '[data-cls="all"]'));
+    await t.act('choosing all time', (s) => ui.choose(s, '#f-per', 'all'));
+    await t.act('rated or not', (s) => ui.check(s, '#f-rated', false));
+    expect(t.has('#headline')).toBe(true);
+    await t.close();
+  });
+
+  it('ignore a change to a control that is not a filter', async () => {
+    const t = await Twin.open({ url: `${SITE}?u=${U300}` });
+    await t.finish();
+    await t.act('choosing 20 losses for the engine', (s) => ui.choose(s, '#eng-n', '20'));
+    await t.act('typing in the username box', (s) => {
+      const box = s.doc.querySelector<HTMLInputElement>('#user')!;
+      box.value = 'someone';
+      box.dispatchEvent(new s.window.Event('change', { bubbles: true }));
+    });
+    await t.close();
+  });
+});
+
+describe('the rating chart', () => {
+  it.each([
+    [{ body: 1440, chart: 1100 }],
+    [{ body: 390, chart: 340 }],
+    [{ body: 820, chart: 760 }],
+    [{ body: 240, chart: 120 }],
+  ])('is drawn the same at %j', async (screen) => {
+    const t = await Twin.open({ url: `${SITE}?u=${U3000}`, screen });
+    await t.finish();
+    expect(t.old.doc.querySelector('#rchart svg')!.getAttribute('viewBox')).toBe(
+      `0 0 ${screen.chart} ${Math.round(Math.max(200, Math.min(320, screen.chart * 0.38)))}`,
+    );
+    await t.close();
+  });
+
+  it('is drawn again when the window changes width, and only then', async () => {
+    const t = await Twin.open({ url: `${SITE}?u=${U3000}`, screen: { body: 1440, chart: 1100 } });
+    await t.finish();
+    const before = t.old.writes.length;
+    await t.act('the first report of a size', (s) => ui.resize(s, { body: 1440, chart: 1100 }));
+    expect(t.old.writes.length).toBe(before + 1);
+    await t.act('the same width again', (s) => ui.resize(s, { body: 1440, chart: 1100 }));
+    expect(t.old.writes.length).toBe(before + 1);
+    await t.act('a phone held upright', (s) => ui.resize(s, { body: 390, chart: 340 }));
+    expect(t.old.writes.length).toBe(before + 2);
+    await t.act('a phone on its side', (s) => ui.resize(s, { body: 844, chart: 790 }));
+    await t.act('a chart box that reports no width', (s) => ui.resize(s, { body: 500, chart: 0 }));
+    expect(t.old.doc.querySelector('#rchart svg')!.getAttribute('viewBox')).toBe('0 0 600 228');
+    await t.close();
+  });
+
+  it('is left alone by a change of width when the selection has no rating', async () => {
+    const t = await Twin.open({ url: `${SITE}?u=${U300}`, screen: { body: 1000, chart: 900 } });
+    await t.finish();
+    await t.act('choosing a class and a period with no games', (s) => {
+      ui.click(s, '[data-cls="daily"]');
+      ui.choose(s, '#f-per', '3m');
+      ui.check(s, '#f-rated', true);
+    });
+    await t.act('a narrower window', (s) => ui.resize(s, { body: 700, chart: 600 }));
+    await t.close();
+  });
+
+  it('says the same about the month under the pointer', async () => {
+    const t = await Twin.open({ url: `${SITE}?u=${U3000}`, screen: { body: 1440, chart: 1100 } });
+    await t.finish();
+    const tip = (s: Side): HTMLElement => s.doc.querySelector<HTMLElement>('#rtip')!;
+    const seen = new Set<string>();
+    for (const x of [0, 24, 68, 69, 150, 400, 574.5, 800, 1000, 1107, 1108, 1124, 1500, -40]) {
+      await t.act(`the pointer at ${x}`, (s) => ui.point(s, x));
+      expect(tip(t.old).style.opacity).toBe('1');
+      seen.add(tip(t.old).textContent ?? '');
+    }
+    expect(seen.size).toBeGreaterThan(6);
+    expect([...seen][3]).toMatch(/^[A-Z][a-z]{2} 20\d\d: ended \d+ \(range \d+–\d+, [\d,]+ games\)$/);
+    await t.act('the pointer leaves', (s) => ui.unpoint(s));
+    expect(tip(t.old).style.opacity).toBe('0');
+    await t.act('the pointer comes back after a resize', (s) => {
+      ui.resize(s, { body: 390, chart: 340 });
+      ui.point(s, 200);
+    });
+    await t.close();
+  });
+});
+
+describe('copying the link', () => {
+  it('copies the address of the report and says so for two and a half seconds', async () => {
+    const t = await Twin.open({ url: `${SITE}?u=${U300}&utm=x#top`, clipboard: 'ok' });
+    await t.finish();
+    await t.act('pressing copy', (s) => ui.click(s, '#copy'));
+    expect(t.old.copied).toEqual([`${SITE}?u=${U300}&utm=x#top`]);
+    expect(t.text('#copy')).toBe('Link copied');
+    await t.wait(2499);
+    expect(t.text('#copy')).toBe('Link copied');
+    await t.wait(1);
+    expect(t.text('#copy')).toBe('Copy link to this report');
+    await t.close();
+  });
+
+  it('shows the address instead when the browser refuses', async () => {
+    const t = await Twin.open({ url: `${SITE}?u=${U300}`, clipboard: 'refuses' });
+    await t.finish();
+    await t.act('pressing copy', (s) => ui.click(s, '#copy'));
+    expect(t.text('#copy')).toBe(`${SITE}?u=${U300}`);
+    await t.finish();
+    expect(t.text('#copy')).toBe('Copy link to this report');
+    await t.close();
+  });
+
+  it('shows the address instead when the browser has no clipboard', async () => {
+    const t = await Twin.open({ url: `${SITE}?u=${U300}`, clipboard: 'missing' });
+    await t.finish();
+    await t.act('pressing copy', (s) => ui.click(s, '#copy'));
+    expect(t.text('#copy')).toBe(`${SITE}?u=${U300}`);
+    await t.act('pressing copy again before the two and a half seconds are up', (s) => ui.click(s, '#copy'));
+    await t.finish();
+    expect(t.text('#copy')).toBe('Copy link to this report');
+    await t.close();
+  });
+
+  it('copies the link of the report on the screen, not of a name typed since', async () => {
+    const t = await Twin.open({ url: `${SITE}?u=${U300}`, clipboard: 'ok' });
+    await t.finish();
+    await t.act('typing a name that is refused', (s) => ui.submit(s, 'x'));
+    await t.act('pressing copy', (s) => ui.click(s, '#copy'));
+    expect(t.old.copied).toEqual([`${SITE}?u=${U300}`]);
+    await t.finish();
+    await t.close();
+  });
+});

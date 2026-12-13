@@ -27,20 +27,34 @@ export class HttpError extends Error {
   }
 }
 
+/** The two timer functions `sleep` is built on. Tests pass a clock of their own. */
+export interface Timers {
+  setTimeout: (fn: () => void, ms: number) => unknown;
+  clearTimeout: (id: unknown) => void;
+}
+
+/** A `sleep` on the given timers: wait, and give up with an AbortError if the signal fires first. */
+export const makeSleep =
+  (timers: Timers): Net['sleep'] =>
+  (ms, sig) =>
+    new Promise((res, rej) => {
+      const t = timers.setTimeout(res, ms);
+      if (sig)
+        sig.addEventListener(
+          'abort',
+          () => {
+            timers.clearTimeout(t);
+            rej(new DOMException('Aborted', 'AbortError'));
+          },
+          { once: true },
+        );
+    });
+
 /** Wait, and give up with an AbortError if the signal fires first. */
-export const sleep = (ms: number, sig?: AbortSignal): Promise<void> =>
-  new Promise((res, rej) => {
-    const t = setTimeout(res, ms);
-    if (sig)
-      sig.addEventListener(
-        'abort',
-        () => {
-          clearTimeout(t);
-          rej(new DOMException('Aborted', 'AbortError'));
-        },
-        { once: true },
-      );
-  });
+export const sleep = makeSleep({
+  setTimeout: (fn, ms) => setTimeout(fn, ms),
+  clearTimeout: (id) => clearTimeout(id as ReturnType<typeof setTimeout>),
+});
 
 /**
  * GET a URL and read it as JSON.

@@ -143,6 +143,8 @@ describe('the archive written by hand', () => {
     expect(read(/^a daily game with no end time/).t).toBe(0);
     expect(game(/^no White player object/).white).toBeUndefined();
     expect(read(/^no White player object/).c).toBe('b');
+    expect(game(/^a loss with no opponent object/).black).toBeUndefined();
+    expect(read(/^a loss with no opponent object/)).toMatchObject({ c: 'w', r: 0, op: 0, tc: '420' });
   });
 
   it('has result codes the site does not know, variants, and games that are not counted', () => {

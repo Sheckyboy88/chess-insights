@@ -2,34 +2,34 @@ What the analysis in the page of commit 086c8f4 makes of synthetic-awkward-archi
 Written from that old code by `npm run goldens`. Never edit this file by hand.
 The clock is set to 2026-12-13T12:00:00.000Z.
 
-archive: 76 games in 3 months, 2026/10 to 2026/12
-archive as JSON, sha256: d7580948328ee4be3ef61df7ebdac8c7938c4b40f30d360fbce9f8365976cde2
-read: 71 standard games, 2 variants left out, 3 not counted
-every record, sha256: 74cc38f2d082b209af7984e1fe462bb1e1f157278b50fe4e162100bed307e5c5
-kept: 70 games in 6 sittings
-every kept game with its place in a sitting, sha256: ec240e7169ae8f94f03ac029676e0abdaffcc1d4ee019dafde98204a5ae0c529
+archive: 77 games in 3 months, 2026/10 to 2026/12
+archive as JSON, sha256: 4282e88918d158257c5931d37f75ab7640f1ca30e98f57f39df67cd449484d09
+read: 72 standard games, 2 variants left out, 3 not counted
+every record, sha256: d2aa61abfdd04023c9caac902d43c4e0c79af91227cdfebedffdab8cefe8a528
+kept: 71 games in 6 sittings
+every kept game with its place in a sitting, sha256: d6ff33d5661c106d94e26c3b58eb5c930b8d9266b7d836ea0efe0374fb4d7830
 
 the first three games and the last three, as the site keeps them:
-  {"u":"https://www.chess.com/game/daily/810000000000074","t":0,"s":1795006306,"c":"w","r":0,"m":"resigned","k":"daily","tc":"1/86400","ra":true,"me":1056,"op":1228,"e":"Nimzowitsch-Larsen-Attack-Modern-Variation","p":"b3 e5 Bb2 Nc6 e3 Nf6 Na3 d5","n":58,"ck":[85424,85504,-1,84327,81458,-1,83440,82456],"sn":0,"pv":-1,"lb":0}
+  {"u":"https://www.chess.com/game/daily/810000000000075","t":0,"s":1795006799,"c":"b","r":1,"m":"resigned","k":"daily","tc":"1/86400","ra":true,"me":1064,"op":1205,"e":"Italian-Game-Two-Knights-Modern-Bishops-Opening","p":"e4 e5 Nf3 Nc6 Bc4 Nf6 d3 Bc5","n":69,"ck":[84771,85666,19959,76809,85682,85813,83893,70202],"sn":0,"pv":-1,"lb":0}
   {"u":"https://www.chess.com/game/live/910000000000000","t":1794596730,"s":1794596430,"c":"w","r":1,"m":"resigned","k":"blitz","tc":"300","ra":true,"me":1208,"op":1190,"e":"Italian-Game-Two-Knights-Modern-Bishops-Opening","p":"e4 e5 Nf3 Nc6 Bc4 Nf6 d3 Bc5","n":44,"ck":[266.1,220.9,-1,234.3,38.9,-1,204.4,18.3],"sn":1,"pv":-1,"lb":0}
   {"u":"https://www.chess.com/game/live/910000000000001","t":1794598883,"s":1794598530,"c":"b","r":0,"m":"resigned","k":"blitz","tc":"300","ra":true,"me":1200,"op":1227,"e":"Four-Knights-Game-Spanish-Variation","p":"e4 e5 Nf3 Nc6 Nc3 Nf6 Bb5 Bb4","n":55,"ck":[273.8,232.5,-1,260.2,209.4,-1,201.2,151.9],"sn":2,"pv":1,"lb":0}
-  {"u":"https://www.chess.com/game/daily/810000000000071","t":1795692016,"s":1795004416,"c":"b","r":1,"m":"resigned","k":"daily","tc":"1/86400","ra":true,"me":1080,"op":1237,"e":"Queens-Pawn-Opening-Chigorin-Variation","p":"d4 d5 Nc3 e6 e4 dxe4 Nxe4 Bd6","n":75,"ck":[77560,84751,72807,77031,59328,85336,74550,70211],"sn":0,"pv":-1,"lb":0}
-  {"u":"https://www.chess.com/game/daily/810000000000073","t":1795700476,"s":1795005676,"c":"b","r":0,"m":"resigned","k":"daily","tc":"1/0","ra":true,"me":1064,"op":1191,"e":"Old-Benoni-Defense","p":"d4 c5 d5 e5 c4 Nf6 Nf3 e4","n":47,"ck":[60,60,-1,60,60,-1,60,60],"sn":0,"pv":-1,"lb":0}
-  {"u":"https://www.chess.com/game/daily/810000000000072","t":1796992246,"s":1795005046,"c":"w","r":0,"m":"resigned","k":"daily","tc":"1/259200","ra":true,"me":1072,"op":1214,"e":"Grunfeld-Defense-Exchange-Variation","p":"d4 Nf6 c4 g6 Nc3 d5 cxd5 Nxd5","n":86,"ck":[248795,207608,251119,226864,190908,221434,186076,248301],"sn":0,"pv":-1,"lb":0}
+  {"u":"https://www.chess.com/game/daily/810000000000072","t":1795696109,"s":1795004909,"c":"w","r":1,"m":"resigned","k":"daily","tc":"1/86400","ra":true,"me":1072,"op":1214,"e":"Grunfeld-Defense-Exchange-Variation","p":"d4 Nf6 c4 g6 Nc3 d5 cxd5 Nxd5","n":86,"ck":[82781,68455,83589,75153,62646,73264,60966,82609],"sn":0,"pv":-1,"lb":0}
+  {"u":"https://www.chess.com/game/daily/810000000000074","t":1795704569,"s":1795006169,"c":"w","r":0,"m":"resigned","k":"daily","tc":"1/0","ra":true,"me":1056,"op":1228,"e":"Nimzowitsch-Larsen-Attack-Modern-Variation","p":"b3 e5 Bb2 Nc6 e3 Nf6 Na3 d5","n":58,"ck":[60,60,-1,60,60,-1,60,60],"sn":0,"pv":-1,"lb":0}
+  {"u":"https://www.chess.com/game/daily/810000000000073","t":1796996339,"s":1795005539,"c":"b","r":0,"m":"resigned","k":"daily","tc":"1/259200","ra":true,"me":1064,"op":1191,"e":"Old-Benoni-Defense","p":"d4 c5 d5 e5 c4 Nf6 Nf3 e4","n":47,"ck":[227205,225806,-1,233025,256129,-1,247780,193691],"sn":0,"pv":-1,"lb":0}
 
-=== every game: {"cls":"all","tc":"all","per":"all","rated":false}, 70 games
+=== every game: {"cls":"all","tc":"all","per":"all","rated":false}, 71 games
 findings (weight, kind, sentence):
-    8.39  color   You score 43.2% with White but 34.8% with Black.
-    0.00  rating  Your blitz peak was 1208 in Nov 2026; you're at 1072 now.
+    9.89  color   You score 44.7% with White but 34.8% with Black.
+    0.00  rating  Your blitz peak was 1208 in Nov 2026; you're at 1064 now.
 stats:
   {
-    "all": {"n":70,"w":24,"d":7,"l":39},
-    "col": {"w":{"n":37,"w":14,"d":4,"l":19},"b":{"n":33,"w":10,"d":3,"l":20}},
+    "all": {"n":71,"w":25,"d":7,"l":39},
+    "col": {"w":{"n":38,"w":15,"d":4,"l":19},"b":{"n":33,"w":10,"d":3,"l":20}},
     "len": [
       {"n":10,"w":2,"d":1,"l":7},
       {"n":25,"w":9,"d":1,"l":15},
-      {"n":19,"w":7,"d":2,"l":10},
-      {"n":13,"w":4,"d":3,"l":6},
+      {"n":20,"w":7,"d":2,"l":11},
+      {"n":13,"w":5,"d":3,"l":5},
       {"n":1,"w":1,"d":0,"l":0}
     ],
     "ses": [
@@ -38,19 +38,19 @@ stats:
       {"n":5,"w":2,"d":2,"l":1},
       {"n":5,"w":2,"d":1,"l":2},
       {"n":5,"w":2,"d":1,"l":2},
-      {"n":39,"w":13,"d":1,"l":25}
+      {"n":40,"w":13,"d":1,"l":26}
     ],
     "tilt": {
       "start": {"n":6,"w":3,"d":1,"l":2},
       "win": {"n":21,"w":1,"d":1,"l":19},
-      "draw": {"n":6,"w":2,"d":4,"l":0},
+      "draw": {"n":7,"w":2,"d":4,"l":1},
       "l1": {"n":20,"w":9,"d":0,"l":11},
       "l2": {"n":11,"w":7,"d":1,"l":3},
       "l3": {"n":2,"w":1,"d":0,"l":1}
     },
     "end": {
       "0": {"resigned":33,"timeout":3,"checkmated":1,"abandoned":1,"lose":1},
-      "1": {"resigned":19,"timeout":2,"checkmated":1,"bughousepartnerlose":1,"":1},
+      "1": {"resigned":20,"timeout":2,"checkmated":1,"bughousepartnerlose":1,"":1},
       "0.5": {"agreed":2,"stalemate":1,"repetition":1,"insufficient":1,"50move":1,"timevsinsufficient":1}
     },
     "openings": {
@@ -59,15 +59,15 @@ stats:
         "more": 0,
         "best": null,
         "worst": null,
-        "firsts": [{"n":20,"w":9,"d":3,"l":8,"mv":"e4"},{"n":11,"w":2,"d":1,"l":8,"mv":"d4"}],
+        "firsts": [{"n":20,"w":9,"d":3,"l":8,"mv":"e4"},{"n":12,"w":3,"d":1,"l":8,"mv":"d4"}],
         "min": 5
       },
       "b": {
-        "rows": [],
+        "rows": [{"n":5,"w":1,"d":2,"l":2,"name":"Italian Game","line":"e4 e5 Nf3 Nc6 Bc4 Nf6 d3 Bc5"}],
         "more": 0,
         "best": null,
         "worst": null,
-        "firsts": [{"n":22,"w":5,"d":3,"l":14,"mv":"e4"},{"n":8,"w":5,"d":0,"l":3,"mv":"d4"}],
+        "firsts": [{"n":23,"w":6,"d":3,"l":14,"mv":"e4"},{"n":7,"w":4,"d":0,"l":3,"mv":"d4"}],
         "min": 5
       }
     },
@@ -93,15 +93,15 @@ stats:
     },
     "rating": {
       "cls": "blitz",
-      "months": [{"key":24322,"lo":1072,"hi":1208,"close":1072,"n":57}],
+      "months": [{"key":24322,"lo":1064,"hi":1208,"close":1064,"n":58}],
       "peak": {"v":1208,"t":1794596730},
-      "now": 1072,
-      "nowT": 1794914416,
-      "n": 57,
-      "years": {"$":"Map","entries":[[2026,1072]]}
+      "now": 1064,
+      "nowT": 1794914909,
+      "n": 58,
+      "years": {"$":"Map","entries":[[2026,1064]]}
     },
-    "clsN": {"daily":4,"blitz":58,"rapid":4,"bullet":3,"":1},
-    "tcN": {"10":1,"60":1,"150":1,"300":55,"600":2,"900+10":2,"60+1":1,"180+2":2},
+    "clsN": {"daily":4,"blitz":59,"rapid":4,"bullet":3,"":1},
+    "tcN": {"10":1,"60":1,"150":1,"300":55,"420":1,"600":2,"900+10":2,"60+1":1,"180+2":2},
     "nSess": 6
   }
 
@@ -240,46 +240,47 @@ stats:
   }
 
 === other selections: class, control, period, rated only | games | fingerprint of the stats | headline
-  all    all       all  any   |     70 | 8a7a47924e128874 | You score 43.2% with White but 34.8% with Black.
-  all    all       all  rated |     68 | affdcc86fc3d14a8 | You score 44.4% with White but 32.8% with Black.
-  all    all       12m  any   |     69 | 8b82e348f00c32f4 | You score 44.4% with White but 34.8% with Black.
-  all    all       12m  rated |     67 | abac2033db3faeec | You score 45.7% with White but 32.8% with Black.
-  all    all       3m   any   |     69 | 8b82e348f00c32f4 | You score 44.4% with White but 34.8% with Black.
-  all    all       3m   rated |     67 | abac2033db3faeec | You score 45.7% with White but 32.8% with Black.
+  all    all       all  any   |     71 | 47be820a338bf76c | You score 44.7% with White but 34.8% with Black.
+  all    all       all  rated |     69 | e273c65289641136 | You score 45.9% with White but 32.8% with Black.
+  all    all       12m  any   |     70 | 71039d63e45ada3c | You score 44.7% with White but 32.8% with Black.
+  all    all       12m  rated |     68 | 4d05e85980b15a7c | You score 45.9% with White but 30.6% with Black.
+  all    all       3m   any   |     70 | 71039d63e45ada3c | You score 44.7% with White but 32.8% with Black.
+  all    all       3m   rated |     68 | 4d05e85980b15a7c | You score 45.9% with White but 30.6% with Black.
   bullet all       all  any   |      3 | adbee165aca193b9 | You score 33.3% across 3 games.
   bullet all       all  rated |      3 | adbee165aca193b9 | You score 33.3% across 3 games.
   bullet all       12m  any   |      3 | adbee165aca193b9 | You score 33.3% across 3 games.
   bullet all       12m  rated |      3 | adbee165aca193b9 | You score 33.3% across 3 games.
   bullet all       3m   any   |      3 | adbee165aca193b9 | You score 33.3% across 3 games.
   bullet all       3m   rated |      3 | adbee165aca193b9 | You score 33.3% across 3 games.
-  blitz  all       all  any   |     58 | aaf156299cf1ab34 | You score 40.5% across 58 games.
-  blitz  all       all  rated |     56 | 4156f8ed358b7ba6 | You score 40.2% across 56 games.
-  blitz  all       12m  any   |     58 | aaf156299cf1ab34 | You score 40.5% across 58 games.
-  blitz  all       12m  rated |     56 | 4156f8ed358b7ba6 | You score 40.2% across 56 games.
-  blitz  all       3m   any   |     58 | aaf156299cf1ab34 | You score 40.5% across 58 games.
-  blitz  all       3m   rated |     56 | 4156f8ed358b7ba6 | You score 40.2% across 56 games.
+  blitz  all       all  any   |     59 | 14188491991a76c9 | You score 39.8% across 59 games.
+  blitz  all       all  rated |     57 | e00cbb21324cc7a5 | You score 39.5% across 57 games.
+  blitz  all       12m  any   |     59 | 14188491991a76c9 | You score 39.8% across 59 games.
+  blitz  all       12m  rated |     57 | e00cbb21324cc7a5 | You score 39.5% across 57 games.
+  blitz  all       3m   any   |     59 | 14188491991a76c9 | You score 39.8% across 59 games.
+  blitz  all       3m   rated |     57 | e00cbb21324cc7a5 | You score 39.5% across 57 games.
   rapid  all       all  any   |      4 | e53d1709c6d1ec30 | You score 50.0% across 4 games.
   rapid  all       all  rated |      4 | e53d1709c6d1ec30 | You score 50.0% across 4 games.
   rapid  all       12m  any   |      4 | e53d1709c6d1ec30 | You score 50.0% across 4 games.
   rapid  all       12m  rated |      4 | e53d1709c6d1ec30 | You score 50.0% across 4 games.
   rapid  all       3m   any   |      4 | e53d1709c6d1ec30 | You score 50.0% across 4 games.
   rapid  all       3m   rated |      4 | e53d1709c6d1ec30 | You score 50.0% across 4 games.
-  daily  all       all  any   |      4 | fb1244877385383f | You score 25.0% across 4 games.
-  daily  all       all  rated |      4 | fb1244877385383f | You score 25.0% across 4 games.
-  daily  all       12m  any   |      3 | 23a699bd45f6f164 | You score 33.3% across 3 games.
-  daily  all       12m  rated |      3 | 23a699bd45f6f164 | You score 33.3% across 3 games.
-  daily  all       3m   any   |      3 | 23a699bd45f6f164 | You score 33.3% across 3 games.
-  daily  all       3m   rated |      3 | 23a699bd45f6f164 | You score 33.3% across 3 games.
-  all    all       1970 any   |      1 | f109aa645887291c | You score 0.0% across 1 games.
-  all    all       2026 any   |     69 | 8b82e348f00c32f4 | You score 44.4% with White but 34.8% with Black.
+  daily  all       all  any   |      4 | 035f6fc2a1100be2 | You score 50.0% across 4 games.
+  daily  all       all  rated |      4 | 035f6fc2a1100be2 | You score 50.0% across 4 games.
+  daily  all       12m  any   |      3 | c45ab56cbb63caf9 | You score 33.3% across 3 games.
+  daily  all       12m  rated |      3 | c45ab56cbb63caf9 | You score 33.3% across 3 games.
+  daily  all       3m   any   |      3 | c45ab56cbb63caf9 | You score 33.3% across 3 games.
+  daily  all       3m   rated |      3 | c45ab56cbb63caf9 | You score 33.3% across 3 games.
+  all    all       1970 any   |      1 | 280791b5b0288f31 | You score 100.0% across 1 games.
+  all    all       2026 any   |     70 | 71039d63e45ada3c | You score 44.7% with White but 32.8% with Black.
   all              all  any   |      1 | 9f949f539bde2dcb | You score 0.0% across 1 games.
-  all    1/0       all  any   |      1 | ed5f6f8bc1cf694d | You score 0.0% across 1 games.
-  all    1/259200  all  any   |      1 | 88493e63fe6b0718 | You score 0.0% across 1 games.
-  all    1/86400   all  any   |      2 | 5f2b5a646a86c56d | You score 50.0% across 2 games.
+  all    1/0       all  any   |      1 | f7348a1a013b74df | You score 0.0% across 1 games.
+  all    1/259200  all  any   |      1 | 504a1b2590bc98cb | You score 0.0% across 1 games.
+  all    1/86400   all  any   |      2 | 93390a8e076fdce8 | You score 100.0% across 2 games.
   all    10        all  any   |      1 | 42da1a918abccd6b | You score 0.0% across 1 games.
   all    150       all  any   |      1 | a96eddbe421841d9 | You score 100.0% across 1 games.
   all    180+2     all  any   |      2 | fb34ac66a7333727 | You score 50.0% across 2 games.
   all    300       all  any   |     55 | e5030fa82bbfe246 | You score 39.1% across 55 games.
+  all    420       all  any   |      1 | 4bc644b4e692cd47 | You score 0.0% across 1 games.
   all    60        all  any   |      1 | eab0950f98c25ff1 | You score 100.0% across 1 games.
   all    60+1      all  any   |      1 | 774f597ade429bdd | You score 0.0% across 1 games.
   all    600       all  any   |      2 | 222f828a00402515 | You score 50.0% across 2 games.

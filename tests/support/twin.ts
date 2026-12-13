@@ -1,0 +1,514 @@
+// The old page and the new one, side by side.
+//
+// The old page is tests/legacy/index.html, run as it is: jsdom parses it and runs its two
+// scripts. The new page is index.html with src/ui/app.ts started on it, and the code that
+// runs in a worker in the browser (src/worker/host.ts) wired to it in the same process.
+// Each has a browser of its own made from tests/support/browser.ts, and a clock of its own.
+//
+// A test does the same thing to both, moves both clocks on together, and at every moment
+// at which anything happens it compares them: the page, what was written to it and in what
+// order, every request and when it was made, what was logged, copied and stored.
+
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { JSDOM, VirtualConsole, type DOMWindow } from 'jsdom';
+import { expect } from 'vitest';
+import { makeSleep } from '../../src/data/api.ts';
+import { idbCache, noCache } from '../../src/data/cache.ts';
+import { createEngine, ENGINE_FILE } from '../../src/engine/engine.ts';
+import { mockPlayers } from '../../src/fixtures/dev-server.ts';
+import { createMockApi, type MockPlayer } from '../../src/fixtures/mock-api.ts';
+import { sampleFetch } from '../../src/fixtures/sample.ts';
+import { FIXTURE_NOW } from '../../src/fixtures/standard.ts';
+import { startApp, type AppEnv, type Connect } from '../../src/ui/app.ts';
+import { firstPaint } from '../../src/ui/first-paint.ts';
+import { createHost, type HostDeps } from '../../src/worker/host.ts';
+import { fillPage } from '../../tools/page.ts';
+import { API } from './archives.ts';
+import {
+  closeStorage,
+  dumpCache,
+  EngineRoom,
+  idbGlobals,
+  instrument,
+  Network,
+  newProfile,
+  openClipboard,
+  openStorage,
+  type ClipboardMode,
+  type EngineMode,
+  type NetOptions,
+  type Profile,
+  type Screen,
+  type Write,
+} from './browser.ts';
+import { line } from './canon.ts';
+import { settle, VirtualClock } from './clock.ts';
+import { legacyHtml } from './legacy.ts';
+
+export const SITE = 'https://sheckyboy88.github.io/chess-insights/';
+const PAGE_PATH = fileURLToPath(new URL('../../index.html', import.meta.url));
+
+export interface Visit {
+  /** The address the page is opened at. */
+  url?: string;
+  /** The visitor's clock when the page opens, in milliseconds. */
+  now?: number;
+  /** The accounts the API knows. Each page gets a mock of its own, so each counts its own requests. */
+  players?: () => MockPlayer[];
+  net?: Omit<NetOptions, 'mock'>;
+  engine?: EngineMode;
+  clipboard?: ClipboardMode;
+  screen?: Screen;
+}
+
+export interface Side {
+  kind: 'old' | 'new';
+  window: DOMWindow;
+  doc: Document;
+  clock: VirtualClock;
+  net: Network;
+  engine: EngineRoom;
+  profile: Profile;
+  screen: Screen;
+  /** Every write to the parts of the page that change, in order. */
+  writes: Write[];
+  /** What the page logged. */
+  logs: string[];
+  /** Errors that nothing caught, by kind. */
+  errors: string[];
+  /** What the page put on the clipboard. */
+  copied: string[];
+  /**
+   * The new page only: how it looked after the few lines the build writes into the HTML
+   * had run and before the app started. A visitor on a slow connection sees this first.
+   */
+  firstPaint?: Snapshot;
+  /** Tell the page its width may have changed. */
+  resized(): void;
+  /** Close the tab: storage goes back to the profile. */
+  leave(): void;
+}
+
+const kindOf = (e: unknown): string =>
+  (e as { name?: string } | null)?.name ?? (e === null ? 'null' : typeof e);
+
+interface Opened {
+  clock: VirtualClock;
+  net: Network;
+  engine: EngineRoom;
+  screen: Screen;
+  writes: Write[];
+  logs: string[];
+  errors: string[];
+  copied: string[];
+  console: VirtualConsole;
+}
+
+function open(v: Visit): Opened {
+  const clock = new VirtualClock(v.now ?? FIXTURE_NOW);
+  const errors: string[] = [];
+  const logs: string[] = [];
+  const vc = new VirtualConsole();
+  // An error thrown by a script or an event handler, which a browser would print and carry on.
+  vc.on('jsdomError', (e: Error & { cause?: unknown; detail?: unknown }) => {
+    errors.push(kindOf(e.cause ?? e.detail ?? e));
+  });
+  for (const level of ['log', 'info', 'warn', 'error'] as const)
+    vc.on(level, (...args: unknown[]) => logs.push(`${level}: ${args.map(String).join(' ')}`));
+  return {
+    clock,
+    net: new Network(
+      clock,
+      { ...v.net, mock: createMockApi(API, (v.players ?? (() => mockPlayers(API)))()) },
+      API,
+    ),
+    engine: new EngineRoom(clock, v.engine ?? 'ok'),
+    screen: { ...(v.screen ?? { body: 0, chart: 0 }) },
+    writes: [],
+    logs,
+    errors,
+    copied: [],
+    console: vc,
+  };
+}
+
+/** The frozen page, with its own scripts running. */
+export function openOld(v: Visit, profile: Profile): Side {
+  const o = open(v);
+  const { clock } = o;
+  const resizers: (() => void)[] = [];
+  const dom = new JSDOM(legacyHtml(), {
+    url: v.url ?? SITE,
+    runScripts: 'dangerously',
+    virtualConsole: o.console,
+    beforeParse(window) {
+      const w = window as unknown as Record<string, unknown>;
+      instrument(window, clock, o.screen, o.writes);
+      // The clock. The class is made inside the page, so that its dates are the page's own.
+      w.__now = clock.now;
+      window.eval(
+        `(() => { const now = window.__now; const Real = Date;
+          class ClockDate extends Real {
+            constructor(...a) { if (a.length) super(...a); else super(now()); }
+            static now() { return now(); }
+          }
+          window.Date = ClockDate; delete window.__now; })()`,
+      );
+      w.setTimeout = (fn: () => void, ms?: number) => clock.setTimeout(fn, ms);
+      w.clearTimeout = (id: unknown) => clock.clearTimeout(id);
+      w.fetch = o.net.fetch;
+      if (profile.trouble.indexedDB !== 'missing') {
+        const g = idbGlobals(profile);
+        w.indexedDB = g.indexedDB;
+        w.IDBKeyRange = g.IDBKeyRange;
+      }
+      w.ResizeObserver = class {
+        private cb: (entries: unknown[], self: unknown) => void;
+        constructor(cb: (entries: unknown[], self: unknown) => void) {
+          this.cb = cb;
+        }
+        observe(): void {
+          resizers.push(() => this.cb([], this));
+        }
+        unobserve(): void {
+          // Nothing to stop.
+        }
+        disconnect(): void {
+          // Nothing to stop.
+        }
+      };
+      w.Worker = function (address: unknown) {
+        return o.engine.make(address);
+      };
+      // The old page starts its second copy of the engine from a blob address.
+      (window.URL as unknown as { createObjectURL: () => string }).createObjectURL = () =>
+        `blob:${window.location.origin}/engine-from-a-cdn`;
+      openClipboard(window, v.clipboard ?? 'missing', o.copied);
+      openStorage(window, profile);
+    },
+  });
+  const window = dom.window;
+  return {
+    kind: 'old',
+    window,
+    doc: window.document,
+    ...o,
+    profile,
+    resized: () => resizers.forEach((f) => f()),
+    leave: () => {
+      closeStorage(window, profile);
+      window.close();
+    },
+  };
+}
+
+/** The new page: index.html as the build fills it in, and the app started on it. */
+export function openNew(v: Visit, profile: Profile): Side {
+  const o = open(v);
+  const { clock } = o;
+  // The few lines the build inlines are left out here and run below, as the same function call.
+  const dom = new JSDOM(fillPage(readFileSync(PAGE_PATH, 'utf8'), ''), {
+    url: v.url ?? SITE,
+    virtualConsole: o.console,
+  });
+  const window = dom.window;
+  const doc = window.document;
+  instrument(window, clock, o.screen, o.writes);
+  openClipboard(window, v.clipboard ?? 'missing', o.copied);
+  openStorage(window, profile);
+
+  const timers = { setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout };
+  const sleep = makeSleep(timers);
+  const cache = idbCache(() => idbGlobals(profile));
+  // What a worker is to the page: messages are copied as postMessage copies them, and
+  // each arrives in a turn of its own.
+  const connect =
+    (deps: (now: number) => HostDeps): Connect =>
+    (listen) => {
+      const host = createHost(deps, (m) => {
+        const copy = structuredClone(m);
+        clock.setTimeout(() => listen(copy), 0);
+      });
+      return (m) => {
+        const copy = structuredClone(m);
+        clock.setTimeout(() => host(copy), 0);
+      };
+    };
+  const resizers: (() => void)[] = [];
+  const env: AppEnv = {
+    doc,
+    location: window.location,
+    history: window.history,
+    storage: () => window.localStorage,
+    clipboard: () => window.navigator.clipboard,
+    now: clock.now,
+    setTimeout: clock.setTimeout,
+    onResize: (fn) => resizers.push(fn),
+    log: (text) => o.logs.push(`info: ${text}`),
+    loader: connect(() => ({ net: { fetch: o.net.fetch, sleep }, cache, api: API, clock: clock.now })),
+    sampleLoader: connect((now) => ({
+      net: { fetch: sampleFetch(API, now, (fn) => clock.setTimeout(fn, 0)), sleep },
+      cache: noCache,
+      api: API,
+      clock: clock.now,
+    })),
+    engine: createEngine({
+      make: () => o.engine.make(new window.URL(ENGINE_FILE, window.location.href)),
+      ...timers,
+    }),
+  };
+  // src/boot.ts, which the build writes into the page. A browser carries on if it throws.
+  try {
+    firstPaint(doc, window.location.search, () => window.localStorage);
+  } catch {
+    // The app below meets the same trouble and reports it.
+  }
+  const side: Side = {
+    kind: 'new',
+    window,
+    doc,
+    ...o,
+    profile,
+    resized: () => resizers.forEach((f) => f()),
+    leave: () => {
+      closeStorage(window, profile);
+      window.close();
+    },
+  };
+  side.firstPaint = snapshot(side);
+  // The app paints the same things again when it starts. From here on, every write is the app's.
+  o.writes.length = 0;
+  // src/main.ts. A script that throws stops there, and the page stays as it is.
+  try {
+    startApp(env);
+  } catch (e) {
+    o.errors.push(kindOf(e));
+  }
+  return side;
+}
+
+// ---------- looking at a page ----------
+
+export interface Snapshot {
+  url: string;
+  title: string;
+  /** The body, an element to a line, without scripts and without what only the new page has. */
+  body: string[];
+  /** Every form control and what it holds. */
+  controls: string[];
+  storage: [string, string][] | 'blocked';
+}
+
+/** What only the new page has: the link to the sample report and the note above one. */
+const NEW_ONLY = '.note.sample, #sample-note';
+
+export function snapshot(s: Side): Snapshot {
+  const body = s.doc.body.cloneNode(true) as HTMLElement;
+  for (const el of body.querySelectorAll(`script, ${NEW_ONLY}`)) {
+    const before = el.previousSibling;
+    if (before?.nodeType === 3 && !before.textContent?.trim()) before.remove();
+    el.remove();
+  }
+  let storage: Snapshot['storage'];
+  try {
+    const ls = s.window.localStorage;
+    storage = Array.from({ length: ls.length }, (_, i): [string, string] => {
+      const k = ls.key(i)!;
+      return [k, ls.getItem(k)!];
+    }).sort();
+  } catch {
+    storage = 'blocked';
+  }
+  return {
+    url: s.window.location.href,
+    title: s.doc.title,
+    body: body.innerHTML.trimEnd().split(/(?<=>)(?=<)/),
+    controls: [...s.doc.querySelectorAll<HTMLInputElement | HTMLSelectElement>('input, select')].map(
+      (el) =>
+        `${el.id}: ${el instanceof s.window.HTMLInputElement && el.type === 'checkbox' ? String(el.checked) : el.value}`,
+    ),
+    storage,
+  };
+}
+
+// ---------- doing things to a page ----------
+
+const find = <T extends Element>(s: Side, selector: string): T => {
+  const el = s.doc.querySelector<T>(selector);
+  if (!el) throw new Error(`The ${s.kind} page has nothing that matches ${selector}.`);
+  return el;
+};
+
+/** The page's own PointerEvent class. jsdom has one, and its types do not say so. */
+const pointerEvent = (s: Side): typeof PointerEvent =>
+  (s.window as unknown as { PointerEvent: typeof PointerEvent }).PointerEvent;
+
+/** What a visitor can do. Each takes the page to do it on. */
+export const ui = {
+  /** Type into the username box and press the button. */
+  submit: (s: Side, text: string): void => {
+    find<HTMLInputElement>(s, '#user').value = text;
+    find<HTMLButtonElement>(s, '#go button').click();
+  },
+  click: (s: Side, selector: string): void => find<HTMLElement>(s, selector).click(),
+  /** Pick a value in a select. */
+  choose: (s: Side, selector: string, value: string): void => {
+    const el = find<HTMLSelectElement>(s, selector);
+    el.value = value;
+    el.dispatchEvent(new s.window.Event('change', { bubbles: true }));
+  },
+  check: (s: Side, selector: string, on: boolean): void => {
+    const el = find<HTMLInputElement>(s, selector);
+    el.checked = on;
+    el.dispatchEvent(new s.window.Event('change', { bubbles: true }));
+  },
+  /** Move the pointer over the rating chart, `x` pixels from the left edge of the window. */
+  point: (s: Side, x: number): void => {
+    find(s, '#rhit').dispatchEvent(new (pointerEvent(s))('pointermove', { clientX: x, bubbles: true }));
+  },
+  unpoint: (s: Side): void => {
+    find(s, '#rhit').dispatchEvent(new (pointerEvent(s))('pointerleave'));
+  },
+  /** Change the window's size. */
+  resize: (s: Side, screen: Screen): void => {
+    Object.assign(s.screen, screen);
+    s.resized();
+  },
+};
+
+// ---------- the two together ----------
+
+export class Twin {
+  readonly old: Side;
+  readonly neu: Side;
+  private visit: Visit;
+  private seen = { writes: 0, requests: 0, logs: 0, errors: 0, copied: 0, heard: 0 };
+  /** How many times the two were compared. */
+  compared = 0;
+
+  private constructor(visit: Visit, old: Side, neu: Side) {
+    this.visit = visit;
+    this.old = old;
+    this.neu = neu;
+  }
+
+  /** Open both pages. `profiles` carries storage over from an earlier visit. */
+  static async open(
+    visit: Visit = {},
+    profiles: { old: Profile; neu: Profile } = { old: newProfile(), neu: newProfile() },
+  ): Promise<Twin> {
+    const old = openOld(visit, profiles.old);
+    await old.clock.advanceTo(old.clock.time);
+    const neu = openNew(visit, profiles.neu);
+    await neu.clock.advanceTo(neu.clock.time);
+    const t = new Twin(visit, old, neu);
+    t.compare('on opening');
+    return t;
+  }
+
+  get profiles(): { old: Profile; neu: Profile } {
+    return { old: this.old.profile, neu: this.neu.profile };
+  }
+
+  /** Milliseconds since the pages opened. */
+  get elapsed(): number {
+    return this.old.clock.time - (this.visit.now ?? FIXTURE_NOW);
+  }
+
+  /** Fail unless the two pages are the same in everything a visitor, the network or the disk could tell. */
+  compare(what: string): void {
+    const { old, neu, seen } = this;
+    const at = `${what} (+${this.elapsed} ms)`;
+    expect(neu.clock.time, `${at}: the clocks`).toBe(old.clock.time);
+    expect(snapshot(neu), `${at}: the page`).toEqual(snapshot(old));
+    expect(neu.writes.slice(seen.writes), `${at}: what was written to the page, in order`).toEqual(
+      old.writes.slice(seen.writes),
+    );
+    expect(neu.net.log.slice(seen.requests), `${at}: the requests, in order`).toEqual(
+      old.net.log.slice(seen.requests),
+    );
+    expect(neu.logs.slice(seen.logs), `${at}: the console`).toEqual(old.logs.slice(seen.logs));
+    expect(neu.errors.slice(seen.errors), `${at}: uncaught errors`).toEqual(old.errors.slice(seen.errors));
+    expect(neu.copied.slice(seen.copied), `${at}: the clipboard`).toEqual(old.copied.slice(seen.copied));
+    // The engine is started differently on purpose (see the engine tests), so what the two
+    // say to it is only the same when it works at the first attempt.
+    if ((this.visit.engine ?? 'ok') === 'ok')
+      expect(neu.engine.heard.slice(seen.heard), `${at}: what the engine was told`).toEqual(
+        old.engine.heard.slice(seen.heard),
+      );
+    this.seen = {
+      writes: old.writes.length,
+      requests: old.net.log.length,
+      logs: old.logs.length,
+      errors: old.errors.length,
+      copied: old.copied.length,
+      heard: old.engine.heard.length,
+    };
+    this.compared++;
+  }
+
+  /** Do the same thing to both pages, let each do what follows at once, and compare. */
+  async act(what: string, f: (side: Side) => void): Promise<void> {
+    for (const side of [this.old, this.neu]) {
+      f(side);
+      await side.clock.advanceTo(side.clock.time);
+    }
+    this.compare(what);
+  }
+
+  /** Let time pass on both pages, comparing them at every moment at which either does anything. */
+  async wait(ms: number, what = 'while waiting'): Promise<void> {
+    const until = this.old.clock.time + ms;
+    for (;;) {
+      const next = Math.min(this.old.clock.nextAt ?? Infinity, this.neu.clock.nextAt ?? Infinity);
+      if (next > until) break;
+      await this.old.clock.advanceTo(next);
+      await this.neu.clock.advanceTo(next);
+      this.compare(what);
+    }
+    await this.old.clock.advanceTo(until);
+    await this.neu.clock.advanceTo(until);
+  }
+
+  /** Let time pass until neither page is waiting for anything. Returns how long that took. */
+  async finish(what = 'while finishing', limit = 30 * 60_000): Promise<number> {
+    const from = this.old.clock.time;
+    for (;;) {
+      const next = Math.min(this.old.clock.nextAt ?? Infinity, this.neu.clock.nextAt ?? Infinity);
+      if (next === Infinity) break;
+      if (next - from > limit) throw new Error(`Still busy ${limit} ms later: ${what}.`);
+      await this.wait(next - this.old.clock.time, what);
+    }
+    await settle();
+    return this.old.clock.time - from;
+  }
+
+  /** The text of the first element that matches, on the old page. Tests use it to check that a scenario got where it meant to. */
+  text(selector: string): string {
+    return this.old.doc.querySelector(selector)?.textContent ?? '';
+  }
+
+  has(selector: string): boolean {
+    return !!this.old.doc.querySelector(selector);
+  }
+
+  /** The status area's text on the old page, or '' when it is hidden. */
+  get status(): string {
+    const el = this.old.doc.querySelector<HTMLElement>('#status')!;
+    return el.hidden ? '' : (el.textContent ?? '');
+  }
+
+  /** Compare once more, compare what each left on disk, and close both tabs. */
+  async close(expectErrors = false): Promise<void> {
+    this.compare('at the end');
+    const [o, n] = [await dumpCache(this.old.profile), await dumpCache(this.neu.profile)];
+    expect(
+      n.map(([k, v]) => [k, line(v)]),
+      'the cache each page left behind',
+    ).toEqual(o.map(([k, v]) => [k, line(v)]));
+    if (!expectErrors) expect(this.old.errors, 'errors nothing caught').toEqual([]);
+    this.old.leave();
+    this.neu.leave();
+  }
+}

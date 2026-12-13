@@ -1,8 +1,7 @@
 import { execSync } from 'node:child_process';
 import { build, defineConfig, type Plugin } from 'vite';
-import { SITE_NAME } from './src/config/site.ts';
 import type * as DevServer from './src/fixtures/dev-server.ts';
-import { heroBoardHtml } from './src/ui/hero-board.ts';
+import { fillPage } from './tools/page.ts';
 
 /** Where the development server answers in place of api.chess.com. */
 const MOCK_API = '/mock-api/pub';
@@ -38,11 +37,7 @@ function page(): Plugin {
     transformIndexHtml: {
       order: 'pre',
       async handler(html) {
-        const code = await (boot ??= buildBoot());
-        return html
-          .replaceAll('%SITE_NAME%', SITE_NAME)
-          .replace('%HERO_BOARD%', () => heroBoardHtml())
-          .replace('%BOOT_SCRIPT%', () => code);
+        return fillPage(html, await (boot ??= buildBoot()));
       },
     },
   };
