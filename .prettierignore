@@ -1,0 +1,20 @@
+# The owner's text, word for word. Never reformat it.
+docs/
+CLAUDE.md
+README.md
+# Today's page, frozen byte for byte, and the engine build.
+/index.html
+/engine/
+# Copied from today's page and compared with it by a test.
+src/styles.css
+src/fonts.css
+src/index.html
+src/fonts/
+public/
+# Generated.
+src/fixtures/pool.data.ts
+tests/characterisation/golden/
+tests/e2e/support/google-fonts.css
+tests/screenshots/
+dist/
+package-lock.json
