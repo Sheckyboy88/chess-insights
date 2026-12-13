@@ -1,0 +1,341 @@
+// What `npm run build` wrote into dist/: the files GitHub Pages will serve.
+// These tests read the build. They fail with a plain message when there is none.
+
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join, relative, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
+import { JSDOM } from 'jsdom';
+import ts from 'typescript';
+import { describe, expect, it } from 'vitest';
+import { fillPage } from '../../tools/page.ts';
+import { sha256 } from '../support/legacy.ts';
+
+const ROOT = fileURLToPath(new URL('../../', import.meta.url));
+const DIST = ROOT + 'dist/';
+if (!existsSync(DIST + 'index.html'))
+  throw new Error('There is no build to test. Run `npm run build` first.');
+
+const read = (path: string): string => readFileSync(DIST + path, 'utf8');
+const source = (path: string): string => readFileSync(ROOT + path, 'utf8');
+const gzip = (path: string): number => gzipSync(readFileSync(DIST + path), { level: 9 }).length;
+const files = readdirSync(DIST, { recursive: true, withFileTypes: true })
+  .filter((e) => e.isFile())
+  .map((e) => relative(DIST, join(e.parentPath, e.name)).split(sep).join('/'))
+  .sort();
+/** The one built file whose name starts and ends like this, hash aside. */
+const asset = (stem: string, ext: string): string => {
+  const found = files.filter((f) => new RegExp(`^assets/${stem}-[A-Za-z0-9_-]{8}\\.${ext}$`).test(f));
+  if (found.length !== 1) throw new Error(`Expected one assets/${stem}-*.${ext}, found ${found.length}.`);
+  return found[0];
+};
+const MAIN = asset('index', 'js');
+const LOADER = asset('loader\\.worker', 'js');
+const SAMPLE = asset('sample\\.worker', 'js');
+const STYLES = asset('index', 'css');
+const SCRIPTS = [MAIN, LOADER, SAMPLE];
+const html = read('index.html');
+const doc = new JSDOM(html).window.document;
+const boot = doc.querySelector('body script:not([src])')?.textContent ?? '';
+
+describe('the files', () => {
+  it('are the page, its styles, three scripts, the fonts, the engine, the licences and a version stamp', () => {
+    expect(files.filter((f) => !f.endsWith('.woff2'))).toEqual(
+      [
+        MAIN,
+        STYLES,
+        LOADER,
+        SAMPLE,
+        'engine/Copying.txt',
+        'engine/README.md',
+        'engine/stockfish-18-lite-single.js',
+        'engine/stockfish-18-lite-single.wasm',
+        'index.html',
+        'licenses/Inter-OFL.txt',
+        'licenses/SpaceGrotesk-OFL.txt',
+        'version.json',
+      ].sort(),
+    );
+    expect(files.filter((f) => f.endsWith('.woff2'))).toHaveLength(10);
+  });
+
+  it('include the engine as the old site served it, byte for byte, with its licence', () => {
+    // The hashes of the two files at commit 086c8f4.
+    expect(sha256(readFileSync(DIST + 'engine/stockfish-18-lite-single.js'))).toBe(
+      '5243fd9b276cab7dfe3ad1d43ab9ead73568fac76468c614242977a210c4a391',
+    );
+    expect(sha256(readFileSync(DIST + 'engine/stockfish-18-lite-single.wasm'))).toBe(
+      'a8fbc05ec6920b56d7485826dcb02c5ffd2826bcbf751cf973046f237a9096f1',
+    );
+    expect(read('engine/Copying.txt')).toContain('GNU GENERAL PUBLIC LICENSE');
+    expect(read('engine/README.md')).toContain('https://github.com/nmrugg/stockfish.js');
+  });
+
+  it('include the fonts unchanged', () => {
+    for (const f of files.filter((x) => x.endsWith('.woff2'))) {
+      const name = f.replace(/^assets\/(.+)-[A-Za-z0-9_-]{8}\.woff2$/, '$1.woff2');
+      expect(sha256(readFileSync(DIST + f)), f).toBe(sha256(readFileSync(`${ROOT}src/fonts/${name}`)));
+    }
+  });
+
+  it('say which commit they were built from', () => {
+    const version = JSON.parse(read('version.json')) as { commit: string };
+    expect(Object.keys(version)).toEqual(['commit']);
+    expect(version.commit).toMatch(/^[0-9a-f]{40}$/);
+  });
+
+  it('have no source map and nothing left over from development', () => {
+    expect(files.filter((f) => f.endsWith('.map'))).toEqual([]);
+    for (const f of [...SCRIPTS, 'index.html']) {
+      expect(read(f), f).not.toMatch(/sourceMappingURL|mock-api|localhost:8000|import\.meta\.env|__vite/);
+    }
+  });
+});
+
+describe('the page', () => {
+  it('is the page in the repository with its blanks filled in', () => {
+    const body = (text: string): string => {
+      const d = new JSDOM(text).window.document;
+      for (const s of d.querySelectorAll('script')) s.remove();
+      return d.body.innerHTML.trim();
+    };
+    expect(body(html)).toBe(body(fillPage(source('index.html'), '')));
+    expect(html).not.toMatch(/%[A-Z_]+%/);
+  });
+
+  it('loads one stylesheet and one script, both its own, by addresses that work wherever the site lives', () => {
+    const loaded = [
+      ...doc.querySelectorAll('link[rel="stylesheet"], script[src], link[rel="modulepreload"]'),
+    ].map((el) => `${el.tagName.toLowerCase()} ${el.getAttribute('href') ?? el.getAttribute('src') ?? ''}`);
+    expect(loaded.sort()).toEqual([`link ./${STYLES}`, `script ./${MAIN}`]);
+    expect(doc.querySelector('script[src]')!.getAttribute('type')).toBe('module');
+    // Nothing else that a browser would fetch, apart from the icon, which is written into the page.
+    const others = [...doc.querySelectorAll('[src], link[href]')]
+      .map((el) => el.getAttribute('href') ?? el.getAttribute('src') ?? '')
+      .filter((a) => !a.startsWith('./assets/'));
+    expect(others).toHaveLength(1);
+    expect(others[0]).toMatch(/^data:image\/svg\+xml,/);
+  });
+
+  it('carries the few lines that paint a link in its loading state before the script arrives', () => {
+    expect(doc.querySelectorAll('script:not([src])')).toHaveLength(1);
+    expect(boot.length).toBeGreaterThan(500);
+    expect(boot.length).toBeLessThan(3000);
+    expect(boot).toContain('Looking up');
+    expect(boot).toContain('Building the sample report');
+    expect(boot).toContain('ci-users');
+    // It reads the address and the list of names, and asks nobody for anything.
+    expect(boot).not.toMatch(/fetch|XMLHttpRequest|import|Worker|indexedDB|setItem/);
+  });
+});
+
+describe('the stylesheet', () => {
+  it('is the fonts and then the stylesheet as written, with only the font addresses changed', () => {
+    const built = read(STYLES).replace(
+      /url\(\.\/([a-z-]+)-[A-Za-z0-9_-]{8}\.woff2\)/g,
+      'url(./fonts/$1.woff2)',
+    );
+    const written =
+      source('src/fonts.css') + source('src/styles.css').replace('@import "./fonts.css";\n', '');
+    expect(built).toBe(written);
+  });
+
+  it('names fonts that are in the build', () => {
+    const named = [...read(STYLES).matchAll(/url\(\.\/([^)]+)\)/g)].map((m) => `assets/${m[1]}`);
+    expect(named).toHaveLength(27);
+    for (const f of named) expect(files, f).toContain(f);
+  });
+});
+
+describe('what the scripts can reach', () => {
+  const calls = (path: string, what: RegExp): number => (read(path).match(what) ?? []).length;
+  /** A call to the browser's own fetch, not to a function of that name on something else. */
+  const FETCH = /(?<![.\w$])fetch\(/g;
+
+  it('only the worker that loads real accounts can use the network, and it asks in one place', () => {
+    expect(calls(MAIN, FETCH)).toBe(0);
+    expect(calls(SAMPLE, FETCH)).toBe(0);
+    expect(calls(LOADER, FETCH)).toBe(1);
+    expect(boot.match(FETCH)).toBeNull();
+    for (const f of SCRIPTS)
+      expect(read(f), f).not.toMatch(
+        /XMLHttpRequest|WebSocket|sendBeacon|EventSource|importScripts|\.src\s*=/,
+      );
+  });
+
+  it('only that worker touches the cache, and only the page touches the list of names', () => {
+    expect(calls(LOADER, /indexedDB/g)).toBeGreaterThan(0);
+    expect(calls(MAIN, /indexedDB/g)).toBe(0);
+    expect(calls(SAMPLE, /indexedDB|localStorage/g)).toBe(0);
+    expect(calls(LOADER, /localStorage/g)).toBe(0);
+  });
+
+  it('the page starts workers and the engine from files of the site only', () => {
+    const started = [...read(MAIN).matchAll(/new Worker\(/g)];
+    expect(started).toHaveLength(3);
+    expect(read(MAIN)).toContain(LOADER.replace('assets/', ''));
+    expect(read(MAIN)).toContain(SAMPLE.replace('assets/', ''));
+    expect(read(MAIN)).toContain('engine/stockfish-18-lite-single.js');
+    expect(read(MAIN)).not.toMatch(/createObjectURL|Blob\(/);
+  });
+
+  it('the addresses written in them are chess.com, and example addresses inside the sample', () => {
+    const hosts = (path: string): string[] =>
+      [...new Set([...read(path).matchAll(/https?:\\?\/\\?\/([A-Za-z0-9.-]+)/g)].map((m) => m[1]))].sort();
+    expect(hosts(MAIN)).toEqual(['www']);
+    expect(read(MAIN)).toContain(String.raw`https:\/\/www\.chess\.com\/`);
+    expect(hosts(LOADER)).toEqual(['api.chess.com']);
+    // The sample writes addresses into its made-up archive. It has no way to ask for them.
+    expect(hosts(SAMPLE)).toEqual([
+      'api.chess.com',
+      'images.chesscomfiles.com',
+      'localhost',
+      'www.chess.com',
+    ]);
+    expect(hosts(STYLES)).toEqual([]);
+  });
+});
+
+describe('the browsers the scripts run in', () => {
+  // The old page ran wherever ResizeObserver exists: Chrome 64, Firefox 69, Safari 13.1.
+  // The compiler holds the source to the ES2018 library (tsconfig.app.json). These tests
+  // hold the built scripts to ES2018 syntax, and to regular expressions those browsers read.
+  const K = ts.SyntaxKind;
+  const tooNew = (path: string, code: string, module: boolean): string[] => {
+    const found: string[] = [];
+    const file = ts.createSourceFile(path, code, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+    const at = (n: ts.Node): string =>
+      code.slice(n.getStart(file), n.getStart(file) + 60).replace(/\s+/g, ' ');
+    const visit = (n: ts.Node): void => {
+      if (n.kind === K.QuestionDotToken) found.push(`optional chaining: ${at(n.parent)}`);
+      else if (
+        n.kind === K.QuestionQuestionToken ||
+        n.kind === K.QuestionQuestionEqualsToken ||
+        n.kind === K.BarBarEqualsToken ||
+        n.kind === K.AmpersandAmpersandEqualsToken
+      )
+        found.push(`a newer operator: ${at(n.parent)}`);
+      else if (n.kind === K.BigIntLiteral) found.push(`a BigInt: ${at(n)}`);
+      else if (n.kind === K.PrivateIdentifier) found.push(`a private name: ${at(n)}`);
+      else if (n.kind === K.ClassStaticBlockDeclaration || n.kind === K.PropertyDeclaration)
+        found.push(`a class field: ${at(n)}`);
+      else if (ts.isCatchClause(n) && !n.variableDeclaration) found.push(`a catch with no name: ${at(n)}`);
+      else if (ts.isNumericLiteral(n) && n.getText(file).includes('_'))
+        found.push(`a number with separators: ${at(n)}`);
+      else if (ts.isCallExpression(n) && n.expression.kind === K.ImportKeyword)
+        found.push(`import(): ${at(n)}`);
+      else if (ts.isMetaProperty(n) && !module) found.push(`import.meta in a classic script: ${at(n)}`);
+      else if (ts.isAwaitExpression(n)) {
+        let p: ts.Node | undefined = n.parent;
+        while (p && !ts.isFunctionLike(p)) p = p.parent;
+        if (!p) found.push(`await outside a function: ${at(n)}`);
+      } else if (n.kind === K.RegularExpressionLiteral) {
+        const text = n.getText(file);
+        const flags = text.slice(text.lastIndexOf('/') + 1);
+        // Look-behind needs Safari 16.4. Named groups, \p{} and the s flag need Firefox 78.
+        if (/\(\?<[=!]/.test(text)) found.push(`look-behind: ${text}`);
+        if (/\(\?<[A-Za-z]/.test(text)) found.push(`a named group: ${text}`);
+        if (/\\[pP]\{/.test(text)) found.push(`a Unicode property: ${text}`);
+        if (/[sdv]/.test(flags)) found.push(`a newer flag: ${text}`);
+      }
+      ts.forEachChild(n, visit);
+    };
+    visit(file);
+    const errors = (file as unknown as { parseDiagnostics: ts.Diagnostic[] }).parseDiagnostics;
+    if (errors.length)
+      found.push(`it does not parse: ${ts.flattenDiagnosticMessageText(errors[0].messageText, ' ')}`);
+    return found;
+  };
+
+  it('finds what it is looking for', () => {
+    const sample = `class A { #x = 1; static { } y = 2 }
+      const a = b?.c ?? d; a ||= 1; a &&= 2; a ??= 3; const big = 10n; const n = 1_000;
+      try { f() } catch { }
+      const r = [/(?<=a)b/, /(?<name>a)/, /\\p{L}/u, /a/s];
+      import('x'); import.meta.url; await g();`;
+    const found = tooNew('sample.js', sample, false);
+    for (const what of [
+      'optional chaining',
+      'a newer operator',
+      'a BigInt',
+      'a private name',
+      'a class field',
+      'a catch with no name',
+      'a number with separators',
+      'import()',
+      'import.meta in a classic script',
+      'await outside a function',
+      'look-behind',
+      'a named group',
+      'a Unicode property',
+      'a newer flag',
+    ])
+      expect(
+        found.some((f) => f.startsWith(what)),
+        what,
+      ).toBe(true);
+    expect(
+      tooNew(
+        'fine.js',
+        'const {a, ...rest} = {...x}; async function f() { for await (const y of z) y; }',
+        false,
+      ),
+    ).toEqual([]);
+  });
+
+  it.each([
+    [MAIN, true],
+    [LOADER, false],
+    [SAMPLE, false],
+  ])('%s uses nothing newer than ES2018', (path, module) => {
+    expect(tooNew(path, read(path), module)).toEqual([]);
+  });
+
+  it('the lines written into the page use nothing newer either', () => {
+    expect(tooNew('boot.js', boot, false)).toEqual([]);
+  });
+
+  it('the workers are classic scripts, because module workers need Safari 15 and Firefox 114', () => {
+    for (const f of [LOADER, SAMPLE]) {
+      expect(read(f).trimStart().startsWith('(function(){'), f).toBe(true);
+      expect(read(f), f).not.toMatch(/^\s*(import|export)\s/m);
+    }
+    expect(read(MAIN)).not.toMatch(/type:\s*["'`]module["'`]/);
+  });
+
+  it('they call no browser function newer than those browsers', () => {
+    // The compiler cannot hold the source to an old DOM, so these are looked for by name.
+    const newer =
+      /\b(structuredClone|queueMicrotask|requestIdleCallback|replaceChildren|AbortSignal\.(timeout|any)|globalThis|BroadcastChannel|navigator\.locks|scheduler\.)\b/;
+    for (const f of SCRIPTS) expect(newer.exec(read(f))?.[0] ?? null, f).toBeNull();
+    expect(newer.exec(boot)).toBeNull();
+  });
+});
+
+describe('the weight of a first visit', () => {
+  it('is the page, its styles, its script and the loading worker: under 32 KB compressed', () => {
+    const parts = {
+      page: gzip('index.html'),
+      styles: gzip(STYLES),
+      script: gzip(MAIN),
+      worker: gzip(LOADER),
+    };
+    const total = Object.values(parts).reduce((a, b) => a + b, 0);
+    // The old page was one file of about 26 KB compressed. Keeping the scripts' names costs about 2 KB.
+    expect(total, JSON.stringify(parts)).toBeLessThan(32_000);
+    expect(total).toBeGreaterThan(20_000);
+  });
+
+  it('the sample report costs one more file, fetched only when it is asked for: under 230 KB compressed', () => {
+    expect(gzip(SAMPLE)).toBeLessThan(230_000);
+    // The page does not fetch it up front.
+    expect(html).not.toContain(SAMPLE);
+  });
+
+  it('the two fonts a visitor reading English needs are 71 KB, as they were from Google', () => {
+    const latin = files.filter((f) => /assets\/(inter|space-grotesk)-latin-[A-Za-z0-9_-]{8}\.woff2/.test(f));
+    expect(latin).toHaveLength(2);
+    const bytes = latin.reduce((a, f) => a + readFileSync(DIST + f).length, 0);
+    expect(bytes).toBe(48368 + 22288);
+  });
+});

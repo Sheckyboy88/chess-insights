@@ -2,6 +2,7 @@
 // the fonts, the head, the name, and the addresses the page is allowed to know.
 
 import { readdirSync, readFileSync } from 'node:fs';
+import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { describe, expect, it } from 'vitest';
@@ -15,7 +16,7 @@ const read = (path: string): string => readFileSync(ROOT + path, 'utf8');
 const under = (dir: string): string[] =>
   readdirSync(ROOT + dir, { recursive: true, withFileTypes: true })
     .filter((e) => e.isFile())
-    .map((e) => `${e.parentPath.slice(ROOT.length)}/${e.name}`)
+    .map((e) => relative(ROOT, join(e.parentPath, e.name)).split(sep).join('/'))
     .sort();
 
 const page = (): string => fillPage(read('index.html'), '');

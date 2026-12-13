@@ -1,7 +1,11 @@
 {
   "extends": "./tsconfig.base.json",
   "compilerOptions": {
-    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    // The site runs where ResizeObserver does (Chrome 64, Firefox 69, Safari 13.1), as the old
+    // page did. Naming the ES2018 library here makes the compiler refuse a newer built-in,
+    // such as Array.prototype.at. "ES2022.Error" is for `new Error(text, { cause })`: older
+    // browsers ignore the second argument.
+    "lib": ["ES2018", "ES2022.Error", "DOM", "DOM.Iterable"],
     "types": ["vite/client"]
   },
   "include": ["src"],

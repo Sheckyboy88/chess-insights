@@ -16,12 +16,13 @@
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.app.json && tsc -p tsconfig.worker.json",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:build": "vitest run --config vitest.build.config.ts",
     "e2e": "playwright test",
     "screenshots": "playwright test --project=screenshots",
     "fixtures:pool": "node tools/build-pool.ts",
     "goldens": "vitest run tests/characterisation -u",
     "audit:mutations": "node tools/mutation-audit.ts",
-    "check": "npm run lint && npm run typecheck && npm run test && npm run build && npm run e2e"
+    "check": "npm run lint && npm run typecheck && npm run test && npm run build && npm run test:build && npm run e2e"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

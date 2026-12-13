@@ -1,7 +1,8 @@
 {
   "extends": "./tsconfig.base.json",
   "compilerOptions": {
-    "lib": ["ES2022", "WebWorker"],
+    // The same floor as tsconfig.app.json, for the same reason.
+    "lib": ["ES2018", "ES2022.Error", "WebWorker"],
     "types": ["vite/client"]
   },
   "include": ["src/worker"]

@@ -22,7 +22,7 @@ function page(): Plugin {
         write: false,
         target: TARGET,
         modulePreload: false,
-        rolldownOptions: { input: 'src/boot.ts', output: { format: 'iife' } },
+        rolldownOptions: { input: 'src/boot.ts', output: { format: 'iife', minify: MINIFY } },
       },
     });
     const first = Array.isArray(out) ? out[0] : out;
@@ -105,6 +105,14 @@ function mockApiServer(): Plugin {
  */
 const TARGET = ['es2018', 'chrome64', 'edge79', 'firefox69', 'safari13.1'];
 
+/**
+ * The scripts are made smaller but their names are kept. Where the old page showed the
+ * browser's own error text (a list of archives that is not a list, say), that text names a
+ * variable, and the same text is still shown. Renaming would change it. Keeping the names
+ * costs about 2 KB compressed on a first visit, and makes a stack trace readable.
+ */
+const MINIFY = { compress: true, mangle: false };
+
 export default defineConfig(({ command }) => ({
   // The site lives under /chess-insights/ on GitHub Pages, and may move: relative addresses work anywhere.
   base: './',
@@ -125,9 +133,10 @@ export default defineConfig(({ command }) => ({
     // Fonts stay files: inlined, the Latin fonts alone would add 90 KB to the stylesheet.
     assetsInlineLimit: 0,
     modulePreload: { polyfill: false },
+    rolldownOptions: { output: { minify: MINIFY } },
   },
   // Classic workers: module workers would cut off Safari before 15 and Firefox before 114.
-  worker: { format: 'iife' as const },
+  worker: { format: 'iife' as const, rolldownOptions: { output: { minify: MINIFY } } },
   server: { port: 8000, strictPort: true },
   preview: { port: 8000, strictPort: true },
 }));
