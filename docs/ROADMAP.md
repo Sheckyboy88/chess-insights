@@ -2,7 +2,7 @@
 
 The status board for the run-book in [PLAYBOOK.md](PLAYBOOK.md). Read it at the start of every session, after [CLAUDE.md](../CLAUDE.md) and the playbook.
 
-Last updated on 13 December 2026 by step 1.
+Last updated on 13 December 2026 by step 2.
 
 ## How to keep this file true
 
@@ -28,7 +28,7 @@ In the order the playbook runs them.
 
 | Step | What | State | Pull request | Open questions |
 |---|---|---|---|---|
-| 2 | Build the safety net and a real project structure | not started | | See the notes for step 2 below |
+| 2 | Build the safety net and a real project structure | in review | [#2](https://github.com/Sheckyboy88/chess-insights/pull/2) | The owner has one click to make: see "The switch to GitHub Actions" in the pull request |
 | 3 | Rebuild how games get in | not started | | |
 | 4 | Build the evidence engine | not started | | |
 | 4b | Red-team the evidence engine | not started | | |
