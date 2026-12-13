@@ -1,0 +1,34 @@
+# Skeleton, pushed first to prove two things before the real workflow is written:
+# that a cloud session may add a workflow file, and that a job can read where
+# GitHub Pages publishes from. The full workflow replaces this file in the same pull request.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pages-source:
+    name: Read the Pages source
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: read
+    steps:
+      - name: Ask GitHub where Pages publishes from
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if out=$(gh api "repos/${{ github.repository }}/pages" --jq '"build_type=" + .build_type + " branch=" + (.source.branch // "-") + " path=" + (.source.path // "-") + " url=" + .html_url'); then
+            echo "::notice title=Pages source::$out"
+          else
+            echo "::warning title=Pages source::could not read the Pages settings with this token"
+          fi
+      - name: Reach the live site from the runner
+        run: |
+          code=$(curl -sS -o /dev/null -w '%{http_code}' https://sheckyboy88.github.io/chess-insights/)
+          echo "::notice title=Live site::HTTP $code"
