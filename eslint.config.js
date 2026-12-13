@@ -8,6 +8,7 @@ export default defineConfig(
     'dist/',
     'node_modules/',
     'test-results/',
+    'test-results-live/',
     'playwright-report/',
     // The frozen page and the engine build: not ours to lint.
     'tests/legacy/',
