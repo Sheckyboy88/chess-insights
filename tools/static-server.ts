@@ -50,6 +50,11 @@ function resolve(pathname: string): string | null {
   return null;
 }
 
+if (!existsSync(join(ROOT, 'dist', 'index.html'))) {
+  console.error('There is no build in dist/. Run `npm run build` first.');
+  process.exit(1);
+}
+
 const server = createServer((req, res) => {
   const { pathname } = new URL(req.url ?? '/', 'http://localhost');
   // GitHub Pages sends a folder asked for without its slash to the folder.

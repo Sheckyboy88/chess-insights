@@ -8,3 +8,5 @@ coverage/
 *.local
 .DS_Store
 .scratch/
+# Written by `npm run screenshots`. A pull request shows them; the repository does not keep them.
+tests/screenshots/
