@@ -1,0 +1,356 @@
+// The page: state, drawing and events. It takes its surroundings as arguments, so the
+// same code runs in the browser and, in tests, beside the page it replaced.
+
+import { blunders } from '../core/engine-math.ts';
+import { defaultFilters, filterGames } from '../core/filters.ts';
+import { sessions } from '../core/sessions.ts';
+import { base } from '../core/timecontrol.ts';
+import type { Filters, Profile, SessionGame, Stats } from '../core/types.ts';
+import { monthOf } from '../data/months.ts';
+import type { FromWorker, ToWorker } from '../data/protocol.ts';
+import type { Engine } from '../engine/engine.ts';
+import { engineErrorHtml, enginePhaseHtml, engineResultHtml, type CheckedGame } from './engine-html.ts';
+import { filtersView } from './filters-html.ts';
+import { acceptUsername, linkTarget, paintLoading, paintRecent, showStatus } from './first-paint.ts';
+import { ratingChart } from './rating-chart.ts';
+import { rememberUser } from './recent.ts';
+import { engineLosses, reportView } from './report-html.ts';
+import { sampleBannerHtml, sampleLoadingHtml, sampleLookupHtml } from './sample-html.ts';
+import { loadErrorHtml, loadingHtml, lookingUpHtml, stoppedHtml } from './status-html.ts';
+import { whoHtml } from './who-html.ts';
+
+/** A connection to a worker: hand it a listener, get back a way to send. */
+export type Connect = (listen: (m: FromWorker) => void) => (m: ToWorker) => void;
+
+export interface AppEnv {
+  doc: Document;
+  location: Pick<Location, 'href' | 'search'>;
+  history: Pick<History, 'replaceState'>;
+  /** localStorage. A function, because touching it can throw where storage is blocked. */
+  storage: () => Storage;
+  /** navigator.clipboard, or undefined where there is none. */
+  clipboard: () => Pick<Clipboard, 'writeText'> | undefined;
+  /** The current time in milliseconds. */
+  now: () => number;
+  setTimeout: (fn: () => void, ms: number) => unknown;
+  /** Calls back when the page's width may have changed. */
+  onResize: (fn: () => void) => void;
+  log: (line: string) => void;
+  /** The worker that loads real accounts. It is started with the page. */
+  loader: Connect;
+  /** The worker that writes the sample. It is started the first time the sample is asked for. */
+  sampleLoader: Connect;
+  engine: Engine;
+}
+
+/** The username the sample's games are filed under. It has a space, so it can never be a real one. */
+export const SAMPLE_USER = 'sample player';
+
+interface State {
+  /** The player whose report is showing: the last load that finished. '' for the sample. */
+  user: string;
+  profile: Profile | null;
+  games: SessionGame[];
+  variants: number;
+  failed: string[];
+  f: Filters;
+  S: Stats | null;
+  /** Whether the report showing is the sample. */
+  sample: boolean;
+}
+
+export function startApp(env: AppEnv): void {
+  const { doc } = env;
+  const $ = <T extends Element = HTMLElement>(s: string): T | null => doc.querySelector<T>(s);
+  const state: State = {
+    user: '',
+    profile: null,
+    games: [],
+    variants: 0,
+    failed: [],
+    f: defaultFilters(),
+    S: null,
+    sample: false,
+  };
+  const store: Pick<Storage, 'getItem' | 'setItem'> = {
+    getItem: (k) => env.storage().getItem(k),
+    setItem: (k, v) => env.storage().setItem(k, v),
+  };
+
+  // ---------- loading ----------
+  /** The load in progress or last finished: its id, who it is for, and where its messages go. */
+  let load: { id: number; user: string; sample: boolean; send: (m: ToWorker) => void } | null = null;
+  let seq = 0;
+  let engineSeq = 0;
+  const waitingMoves = new Map<
+    number,
+    { res: (m: FromWorker & { type: 'moves' }) => void; rej: (e: Error) => void }
+  >();
+
+  const onMessage = (m: FromWorker): void => {
+    if (m.type === 'moves' || m.type === 'moves-error') {
+      const w = waitingMoves.get(m.id);
+      waitingMoves.delete(m.id);
+      if (w) {
+        if (m.type === 'moves') w.res(m);
+        else w.rej(new Error(m.message));
+      }
+      return;
+    }
+    // A load that was stopped says so even after another has started, as it always has.
+    if (m.type === 'stopped') {
+      showStatus(doc, stoppedHtml());
+      return;
+    }
+    if (!load || m.id !== load.id) return;
+    if (m.type === 'progress')
+      showStatus(doc, load.sample ? sampleLoadingHtml({ ...m }) : loadingHtml({ ...m }));
+    else if (m.type === 'error') showStatus(doc, loadErrorHtml(m.message));
+    else {
+      try {
+        finish(load.user, load.sample, m);
+      } catch (e) {
+        showStatus(doc, loadErrorHtml((e as Error).message || String(e)));
+      }
+    }
+  };
+  const sendLoader = env.loader(onMessage);
+  let sendSample: ((m: ToWorker) => void) | null = null;
+
+  function start(user: string, sample: boolean): void {
+    if (load) load.send({ type: 'cancel' });
+    const send = sample ? (sendSample ??= env.sampleLoader(onMessage)) : sendLoader;
+    load = { id: ++seq, user, sample, send };
+    paintLoading(doc, sample ? sampleLookupHtml() : lookingUpHtml(user));
+    send({ type: 'load', id: load.id, user, now: env.now() });
+  }
+
+  function finish(user: string, sample: boolean, m: FromWorker & { type: 'done' }): void {
+    const arrived = env.now();
+    Object.assign(state, {
+      user: sample ? '' : user,
+      profile: m.profile,
+      games: sessions(m.games).games,
+      variants: m.variants,
+      failed: m.failed,
+      S: null,
+      sample,
+    });
+    state.f = defaultFilters();
+    if (!sample) remember(user);
+    $('#status')!.hidden = true;
+    $('#report')!.hidden = false;
+    $('#sample-note')?.remove();
+    if (sample) $('#who')!.insertAdjacentHTML('beforebegin', sampleBannerHtml(state.games.length));
+    renderWho();
+    renderFilters();
+    renderBody();
+    env.log(`[CI] ${state.games.length} games in ${(m.seconds + (env.now() - arrived) / 1000).toFixed(1)}s`);
+  }
+
+  function remember(user: string): void {
+    const dropped = rememberUser(store, user);
+    if (dropped.length) sendLoader({ type: 'drop', users: dropped });
+    paintRecent(doc, store);
+  }
+
+  // ---------- report ----------
+  const filtered = (): SessionGame[] => filterGames(state.games, state.f, env.now() / 1000);
+
+  function renderFilters(): void {
+    const v = filtersView(state.games, state.f);
+    state.f.tc = v.tc;
+    $('#filters')!.innerHTML = v.html;
+  }
+
+  function renderWho(): void {
+    $('#who')!.innerHTML = whoHtml(state.profile, state.sample ? SAMPLE_USER : state.user, state.games);
+  }
+
+  function renderBody(): void {
+    const v = reportView({ F: filtered(), f: state.f, variants: state.variants, failed: state.failed });
+    if (v.S) state.S = v.S;
+    $('#body')!.innerHTML = v.html;
+    if (v.S?.rating) drawRating();
+  }
+
+  function drawRating(): void {
+    const R = state.S?.rating;
+    const box = $('#rchart');
+    if (!R || !box) return;
+    const svg = box.querySelector('svg')!;
+    const tip = $('#rtip')!;
+    const chart = ratingChart(R, box.clientWidth);
+    const { W, H } = chart;
+    svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    svg.setAttribute('height', String(H));
+    svg.innerHTML = chart.markup;
+    const hit = svg.querySelector('#rhit')!;
+    const rx = svg.querySelector('#rx')!;
+    hit.addEventListener('pointermove', (ev) => {
+      const rect = svg.getBoundingClientRect();
+      const t = chart.tipAt(((ev as PointerEvent).clientX - rect.left) * (W / rect.width));
+      rx.setAttribute('x1', String(t.cx));
+      rx.setAttribute('x2', String(t.cx));
+      rx.setAttribute('opacity', '.35');
+      tip.textContent = t.text;
+      tip.style.left = Math.min(Math.max((t.cx / W) * rect.width, 120), rect.width - 120) + 'px';
+      tip.style.top = (t.y / H) * rect.height + 'px';
+      tip.style.opacity = '1';
+    });
+    hit.addEventListener('pointerleave', () => {
+      tip.style.opacity = '0';
+      rx.setAttribute('opacity', '0');
+    });
+  }
+
+  // ---------- engine ----------
+  async function runEngine(): Promise<void> {
+    const box = $('#eng')!;
+    const F = filtered();
+    const want = Number($<HTMLSelectElement>('#eng-n')?.value) || 10;
+    const sample = engineLosses(F).slice(-want).reverse();
+    const user = state.sample ? SAMPLE_USER : state.user;
+    const from = load;
+    const say = (t: string, pct?: number): void => {
+      box.innerHTML = enginePhaseHtml(t, pct);
+    };
+    try {
+      say(env.engine.loaded ? 'Starting the engine…' : 'Downloading the engine (7 MB, first time only)…', 2);
+      await env.engine.load();
+      say('Fetching the games…', 4);
+      const months = new Map<string, SessionGame[]>();
+      for (const g of sample) {
+        const k = monthOf(g.t);
+        if (!months.has(k)) months.set(k, []);
+        months.get(k)!.push(g);
+      }
+      const byUrl = new Map(sample.map((g) => [g.u, g]));
+      const reply = await new Promise<FromWorker & { type: 'moves' }>((res, rej) => {
+        const id = ++engineSeq;
+        waitingMoves.set(id, { res, rej });
+        (from ? from.send : sendLoader)({
+          type: 'moves',
+          id,
+          load: from ? from.id : 0,
+          user,
+          wanted: [...months].map(([month, gs]) => ({ month, games: gs.map((g) => ({ u: g.u, c: g.c })) })),
+        });
+      });
+      const full = reply.games.map((x) => ({ ...x, g: byUrl.get(x.u)! }));
+      if (!full.length) throw new Error("Couldn't read the moves of these games.");
+      full.sort((a, b) => b.g.t - a.g.t);
+      const totalPos = full.reduce((a, x) => a + x.uci.length + 1, 0);
+      let doneP = 0;
+      const out: CheckedGame[] = [];
+      for (const x of full) {
+        env.engine.newGame();
+        const ev: number[] = [];
+        for (let i = 0; i <= x.uci.length; i++) {
+          ev.push(await env.engine.evalPos(x.uci.slice(0, i), 12));
+          doneP++;
+          if (doneP % 8 === 0)
+            say(
+              `Analyzing game ${out.length + 1} of ${full.length}: move ${Math.floor(i / 2) + 1}…`,
+              5 + (doneP / totalPos) * 95,
+            );
+        }
+        // The archive always names the opponent. If it did not, drawing the result fails below, as it always has.
+        out.push({ g: x.g, san: x.san, opp: x.opp!, an: blunders(ev, x.g.c, x.clk, base(x.g.tc)) });
+      }
+      $('#eng')!.innerHTML = engineResultHtml(out);
+    } catch (e) {
+      box.innerHTML = engineErrorHtml((e as Error).message || String(e));
+    }
+  }
+
+  // ---------- events ----------
+  function go(raw: string): void {
+    const u = acceptUsername(doc, raw);
+    if (!u) return;
+    try {
+      const url = new URL(env.location.href);
+      url.searchParams.delete('sample');
+      url.searchParams.set('u', u);
+      env.history.replaceState(null, '', url);
+    } catch {
+      // The address could not be changed. The report still loads.
+    }
+    start(u, false);
+  }
+
+  /** The address that opens the report on the page now. */
+  function reportLink(): string {
+    let link = env.location.href;
+    try {
+      const url = new URL(env.location.href);
+      if (state.sample) {
+        url.search = '?sample';
+        url.hash = '';
+      } else url.searchParams.set('u', state.user);
+      link = url.toString();
+    } catch {
+      // Keep the address as it is.
+    }
+    return link;
+  }
+
+  $('#go')!.addEventListener('submit', (e) => {
+    e.preventDefault();
+    go($<HTMLInputElement>('#user')!.value);
+  });
+  doc.addEventListener('click', (e) => {
+    const t = (e.target as Element).closest('button');
+    if (!t) return;
+    if (t.id === 'cancel' && load) load.send({ type: 'cancel' });
+    else if (t.id === 'retry') {
+      if (load?.sample) start(SAMPLE_USER, true);
+      else go(state.user || $<HTMLInputElement>('#user')!.value);
+    } else if (t.dataset.u) go(t.dataset.u);
+    else if (t.dataset.cls) {
+      state.f.cls = t.dataset.cls;
+      renderFilters();
+      renderBody();
+    } else if (t.id === 'eng-go') void runEngine();
+    else if (t.id === 'copy') {
+      const link = reportLink();
+      const done = (ok: boolean): void => {
+        t.textContent = ok ? 'Link copied' : link;
+        env.setTimeout(() => {
+          t.textContent = 'Copy link to this report';
+        }, 2500);
+      };
+      try {
+        env
+          .clipboard()!
+          .writeText(link)
+          .then(
+            () => done(true),
+            () => done(false),
+          );
+      } catch {
+        done(false);
+      }
+    }
+  });
+  doc.addEventListener('change', (e) => {
+    const t = e.target as HTMLInputElement;
+    if (t.id === 'f-tc') state.f.tc = t.value;
+    else if (t.id === 'f-per') state.f.per = t.value;
+    else if (t.id === 'f-rated') state.f.rated = t.checked;
+    else return;
+    renderBody();
+  });
+  let rw = 0;
+  env.onResize(() => {
+    const w = doc.body.clientWidth;
+    if (w !== rw) {
+      rw = w;
+      drawRating();
+    }
+  });
+  paintRecent(doc, store);
+  const target = linkTarget(env.location.search);
+  if (target && 'user' in target) go(target.user);
+  else if (target) start(SAMPLE_USER, true);
+}

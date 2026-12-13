@@ -194,7 +194,7 @@ export interface TiltStats {
 }
 
 /** Counts of how games ended, keyed by result (1, 0.5, 0) and then by result code. */
-export type EndStats = Record<'1' | '0.5' | '0', Record<string, number>>;
+export type EndStats = Record<Result, Record<string, number>>;
 
 export interface Stats {
   all: Agg;
