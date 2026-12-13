@@ -36,23 +36,44 @@ export interface Reading {
  */
 const NEW_ONLY = '.note.sample, #sample-note';
 
+/**
+ * While months arrive, the status names the month that came in last. Four are asked for at a
+ * time, and which of them a real network answers last is the network's doing and not the
+ * page's: one page can end on a different month on two visits. When the report appears the
+ * status is hidden as it stood, and nobody sees that line again. So in a hidden status the
+ * name of that month is left out of the comparison, and nothing else is. A test in
+ * parity.spec.ts makes the two pages end on different months and shows that this is all that
+ * differs. The tests in tests/characterisation compare the line at every moment, on a network
+ * whose order the test sets.
+ */
+const LAST_MONTH = / · [A-Z][a-z]{2} \d{4}$/;
+
 export function reading(page: Page): Promise<Reading> {
-  return page.evaluate((newOnly) => {
-    const body = document.body.cloneNode(true) as HTMLElement;
-    for (const n of body.querySelectorAll(`script, ${newOnly}`)) n.remove();
-    return {
-      title: document.title,
-      query: location.search + location.hash,
-      // The line that was taken out leaves a line break behind it. Runs of white space count as one.
-      body: body.innerHTML.replace(/\s+/g, ' '),
-      controls: [...document.querySelectorAll<HTMLInputElement | HTMLSelectElement>('input, select')].map(
-        (c) =>
-          `${c.id}=${c instanceof HTMLInputElement && c.type === 'checkbox' ? String(c.checked) : c.value}`,
-      ),
-      recent: localStorage.getItem('ci-users'),
-      height: document.documentElement.scrollHeight,
-    };
-  }, NEW_ONLY);
+  return page.evaluate(
+    ([newOnly, lastMonth]) => {
+      const body = document.body.cloneNode(true) as HTMLElement;
+      for (const n of body.querySelectorAll(`script, ${newOnly}`)) n.remove();
+      const progress = body.querySelector('#status[hidden] .prog + p');
+      if (progress)
+        progress.innerHTML = progress.innerHTML.replace(
+          new RegExp(lastMonth),
+          ' · (the month that came in last)',
+        );
+      return {
+        title: document.title,
+        query: location.search + location.hash,
+        // The line that was taken out leaves a line break behind it. Runs of white space count as one.
+        body: body.innerHTML.replace(/\s+/g, ' '),
+        controls: [...document.querySelectorAll<HTMLInputElement | HTMLSelectElement>('input, select')].map(
+          (c) =>
+            `${c.id}=${c instanceof HTMLInputElement && c.type === 'checkbox' ? String(c.checked) : c.value}`,
+        ),
+        recent: localStorage.getItem('ci-users'),
+        height: document.documentElement.scrollHeight,
+      };
+    },
+    [NEW_ONLY, LAST_MONTH.source] as const,
+  );
 }
 
 /**

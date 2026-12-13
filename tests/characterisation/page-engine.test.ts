@@ -238,6 +238,22 @@ describe('the months the engine check asks for again', () => {
     await t.close();
   });
 
+  it('check ten losses after "Try again", whatever number was chosen, as it always has', async () => {
+    // The card that reports a failure has no "Losses to check" control, so the page falls back
+    // on ten. Recorded in the roadmap. Here five were chosen, and every month is missing the
+    // first time the check asks for it.
+    const t = await checked(second((_path, attempt) => (attempt === 2 ? json({}, 404) : undefined)));
+    expect(engineText(t)).toBe(`${STOPPED}Not foundTry again`);
+    // Ten losses can lie in more months than five did, and each of those stops the check once.
+    for (let i = 0; i < 6 && engineText(t).endsWith('Try again'); i++) {
+      await t.act('pressing "Try again"', (s) => ui.click(s, '#eng-go'));
+      await t.finish();
+    }
+    expect(t.text('#eng .facts li')).toMatch(/in 10 losses\)$/);
+    expect(t.old.doc.querySelectorAll('.eg')).toHaveLength(10);
+    await t.close();
+  });
+
   it.each([
     ['their moves', (g: ArchiveGame): ArchiveGame => ({ ...g, pgn: undefined })],
     ['their compact moves', (g: ArchiveGame): ArchiveGame => ({ ...g, tcn: undefined })],

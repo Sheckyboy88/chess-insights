@@ -196,6 +196,42 @@ test('two months that never arrive leave the same gap in the report', async ({ p
   await p.same('a report with two months missing');
 });
 
+test('the month that came in last is all that differs when the months arrive in another order', async ({
+  pair,
+}) => {
+  // Four months are asked for at a time, and a real network answers them in an order of its
+  // own. Here the order is chosen: each page's answer for one month is held back until the page
+  // has read the other eleven. The old page waits for December, the new page for October.
+  const p = await pair('desktop', '');
+  const held = (ym: string): { wait: (path: string) => Promise<void> | undefined; release: () => void } => {
+    let keep: () => void;
+    const gate = new Promise<void>((kept) => (keep = kept));
+    return { wait: (path) => (path.endsWith(`/games/${ym}`) ? gate : undefined), release: () => keep() };
+  };
+  const december = held('2026/12');
+  const october = held('2026/10');
+  p.oldNet.before = december.wait;
+  p.neuNet.before = october.wait;
+  try {
+    await p.both(async (page) => {
+      await page.locator('#user').fill(USERS[300]);
+      await page.locator('#go button').click();
+    });
+    await p.both((page) => statusSays(page, '11 of 12 months'));
+  } finally {
+    december.release();
+    october.release();
+  }
+  await p.both(reportShown);
+  // The status is hidden now, and still holds its last line. The two differ in the month it names.
+  const lastLine = (page: Page): Promise<string | null> => page.locator('#status .prog + p').textContent();
+  expect(await lastLine(p.old)).toBe('300 games so far · 12 of 12 months · Dec 2026');
+  expect(await lastLine(p.neu)).toBe('300 games so far · 12 of 12 months · Oct 2026');
+  // Everything else is the same, the report included. See `reading` in support/compare.ts.
+  await p.same('the report, whichever month came in last');
+  expect(p.neuNet.api.log.slice().sort()).toEqual(p.oldNet.api.log.slice().sort());
+});
+
 test('an archive full of games that are hard to read', async ({ pair }) => {
   const p = await pair('desktop', '?u=synthetic-awkward-archive-1', { engine: 'stand-in' });
   await p.both(reportShown);

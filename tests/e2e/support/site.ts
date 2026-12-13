@@ -65,6 +65,12 @@ export interface Net {
    * this path, from 1. A test may set this at any time.
    */
   instead: ((path: string, nth: number) => unknown) | null;
+  /**
+   * Hold back the answer to a request for the API until the promise this gives is kept. A real
+   * network answers four requests in an order of its own, and with this a test chooses the
+   * order. A test may set this at any time.
+   */
+  before: ((path: string) => Promise<void> | undefined) | null;
   /** Set by a test that expects its pages to throw. It then checks `uncaught` itself. */
   throws: boolean;
 }
@@ -101,6 +107,7 @@ export async function surround(context: BrowserContext, options: VisitorOptions 
     uncaught: [],
     console: [],
     instead: options.instead ?? null,
+    before: null,
     throws: false,
   };
   const nth = new Map<string, number>();
@@ -142,6 +149,7 @@ export async function surround(context: BrowserContext, options: VisitorOptions 
       if (url.origin === new URL(API).origin) {
         const n = (nth.get(url.pathname) ?? 0) + 1;
         nth.set(url.pathname, n);
+        await net.before?.(url.pathname);
         const other = net.instead?.(url.pathname, n);
         if (other !== undefined) {
           net.api.log.push(url.pathname);
