@@ -300,16 +300,82 @@ export interface Snapshot {
   storage: [string, string][] | 'blocked';
 }
 
-/** What only the new page has: the link to the sample report and the note above one. */
-const NEW_ONLY = '.note.sample, #sample-note';
+/** The body as lines, its form controls, and whether the page has changed since they were found. */
+interface Watched {
+  observer: MutationObserver;
+  changed: boolean;
+  body: string[];
+  controls: (HTMLInputElement | HTMLSelectElement)[];
+  /** The page's script elements as text, each with the white space before it. They never change. */
+  scripts: string[];
+  /**
+   * The line that links to the sample report. Only the new page has it, so it is left out of
+   * the comparison, and so is the note above a sample report (#sample-note). The link is part
+   * of the page as served. The note comes and goes.
+   */
+  sampleLink: Element | null;
+}
+
+/** An element as it appears in its parent's HTML, with the white space before it when that is all there is before it. */
+function asWritten(el: Element): string {
+  const before = el.previousSibling;
+  const lead = before?.nodeType === 3 && !before.textContent?.trim() ? (before.textContent ?? '') : '';
+  return lead.replaceAll('\u00a0', '&nbsp;') + el.outerHTML;
+}
+
+/** Take one piece of text out of the page's HTML. It must be there. */
+function without(html: string, piece: string): string {
+  const at = html.indexOf(piece);
+  if (at < 0)
+    throw new Error(`The page's HTML does not hold this, which was to be left out: ${piece.slice(0, 80)}`);
+  return html.slice(0, at) + html.slice(at + piece.length);
+}
+
+const watched = new WeakMap<Side, Watched>();
+
+/**
+ * The page's body, an element to a line, and its form controls. Finding them is the slow part
+ * of a comparison, and an engine check compares the pages thousands of times, so they are kept
+ * until the page changes. A MutationObserver on the page itself says when it has. What a
+ * control holds is read afresh every time, because typing into a box changes no markup.
+ */
+function look(s: Side): Watched {
+  let w = watched.get(s);
+  if (!w) {
+    const made: Watched = {
+      observer: new s.window.MutationObserver(() => {
+        made.changed = true;
+      }),
+      changed: true,
+      body: [],
+      controls: [],
+      scripts: [...s.doc.body.querySelectorAll('script')].map(asWritten),
+      sampleLink: s.doc.body.querySelector('.note.sample'),
+    };
+    made.observer.observe(s.doc.body, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      characterData: true,
+    });
+    watched.set(s, (w = made));
+  }
+  // Changes made in this very turn have not been reported yet. Ask for them.
+  if (w.observer.takeRecords().length) w.changed = true;
+  if (!w.changed) return w;
+  // The page's HTML as text, without its scripts and without what only the new page has.
+  let html = s.doc.body.innerHTML;
+  for (const script of w.scripts) html = without(html, script);
+  const note = s.doc.getElementById('sample-note');
+  for (const el of [w.sampleLink, note]) if (el?.isConnected) html = without(html, asWritten(el));
+  w.body = html.trimEnd().split(/(?<=>)(?=<)/);
+  w.controls = [...s.doc.querySelectorAll<HTMLInputElement | HTMLSelectElement>('input, select')];
+  w.changed = false;
+  return w;
+}
 
 export function snapshot(s: Side): Snapshot {
-  const body = s.doc.body.cloneNode(true) as HTMLElement;
-  for (const el of body.querySelectorAll(`script, ${NEW_ONLY}`)) {
-    const before = el.previousSibling;
-    if (before?.nodeType === 3 && !before.textContent?.trim()) before.remove();
-    el.remove();
-  }
+  const seen = look(s);
   let storage: Snapshot['storage'];
   try {
     const ls = s.window.localStorage;
@@ -323,8 +389,8 @@ export function snapshot(s: Side): Snapshot {
   return {
     url: s.window.location.href,
     title: s.doc.title,
-    body: body.innerHTML.trimEnd().split(/(?<=>)(?=<)/),
-    controls: [...s.doc.querySelectorAll<HTMLInputElement | HTMLSelectElement>('input, select')].map(
+    body: seen.body,
+    controls: seen.controls.map(
       (el) =>
         `${el.id}: ${el instanceof s.window.HTMLInputElement && el.type === 'checkbox' ? String(el.checked) : el.value}`,
     ),
