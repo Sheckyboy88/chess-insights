@@ -9,23 +9,31 @@ export default defineConfig(
     'node_modules/',
     'test-results/',
     'playwright-report/',
-    // Today's page, frozen, and the engine build: not ours to lint.
-    'index.html',
-    'engine/',
+    // The frozen page and the engine build: not ours to lint.
+    'tests/legacy/',
+    'public/',
     // Generated data.
     'src/fixtures/pool.data.ts',
+    // Scratch work, never committed.
+    '.scratch/',
   ]),
   js.configs.recommended,
   tseslint.configs.recommendedTypeChecked,
   tseslint.configs.stylisticTypeChecked,
   {
     languageOptions: {
-      parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname },
+      parserOptions: {
+        projectService: { allowDefaultProject: ['eslint.config.js'] },
+        tsconfigRootDir: import.meta.dirname,
+      },
     },
     rules: {
       '@typescript-eslint/consistent-type-imports': 'error',
       '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_', varsIgnorePattern: '^_' }],
-      eqeqeq: ['error', 'always'],
+      eqeqeq: ['error', 'always', { null: 'ignore' }],
+      // The analysis is a port of code that uses ||, and || and ?? differ on 0, '' and NaN.
+      // Which one a line uses is a decision about behaviour, so the linter does not choose.
+      '@typescript-eslint/prefer-nullish-coalescing': 'off',
       'no-console': ['error', { allow: ['info', 'warn', 'error'] }],
     },
   },
@@ -50,6 +58,19 @@ export default defineConfig(
         { object: 'Math', property: 'random', message: 'Use the seeded generator, so results repeat.' },
         { object: 'Date', property: 'now', message: 'Take the time as an argument, so results repeat.' },
       ],
+    },
+  },
+  {
+    // Ported line for line from the page as it was (tests/legacy/index.html), and compared with
+    // it by the characterisation tests. Rules that only ask for an expression to be written
+    // another way are off here: on values the types do not describe, such as a field missing
+    // from an archive, /^x/.test(s) and s.startsWith('x') do not behave the same.
+    files: ['src/core/**/*.ts', 'src/ui/**/*.ts'],
+    rules: {
+      '@typescript-eslint/prefer-optional-chain': 'off',
+      '@typescript-eslint/prefer-string-starts-ends-with': 'off',
+      '@typescript-eslint/prefer-includes': 'off',
+      '@typescript-eslint/prefer-regexp-exec': 'off',
     },
   },
   {

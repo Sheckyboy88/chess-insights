@@ -1,15 +1,15 @@
-# The owner's text, word for word. Never reformat it.
+# The owner's text and the standing documents. Never reformat them.
 docs/
 CLAUDE.md
 README.md
-# Today's page, frozen byte for byte, and the engine build.
+# The page as it was at commit 086c8f4, frozen byte for byte.
+tests/legacy/
+# Copied from that page and compared with it by a test.
 /index.html
-/engine/
-# Copied from today's page and compared with it by a test.
 src/styles.css
 src/fonts.css
-src/index.html
 src/fonts/
+# The engine build and licence texts.
 public/
 # Generated.
 src/fixtures/pool.data.ts

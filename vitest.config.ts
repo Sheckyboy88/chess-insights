@@ -5,6 +5,8 @@ export default defineConfig({
   test: {
     include: ['tests/unit/**/*.test.ts', 'tests/characterisation/**/*.test.ts'],
     environment: 'node',
-    testTimeout: 60_000,
+    // Some tests build a 20,000-game career or replay the whole pool of games.
+    testTimeout: 120_000,
+    hookTimeout: 120_000,
   },
 });
