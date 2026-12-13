@@ -7,7 +7,8 @@ import { parseGame } from '../../src/core/parse.ts';
 import { sessions } from '../../src/core/sessions.ts';
 import type { ArchiveGame, GameRecord, Profile, SessionGame } from '../../src/core/types.ts';
 import { AWKWARD_USER, AWKWARD_USERNAME, awkwardArchive } from '../../src/fixtures/awkward.ts';
-import { createMockApi, type MockPlayer } from '../../src/fixtures/mock-api.ts';
+import { mockPlayers } from '../../src/fixtures/dev-server.ts';
+import { createMockApi, type MockPlayer, type MockResponse } from '../../src/fixtures/mock-api.ts';
 import {
   careerOf,
   FIXTURES,
@@ -42,6 +43,27 @@ export const awkwardPlayer = (api = API): MockPlayer => ({
   username: AWKWARD_USERNAME,
   naming: 'fixture',
   written: awkwardArchive(api),
+});
+
+/** A copy of the 300-game career under another name: "synthetic-<name>". */
+export const account = (name: string, extra: Partial<MockPlayer> = {}): MockPlayer => ({
+  ...standardPlayer(300),
+  user: `synthetic-${name}`,
+  username: `Synthetic-${name}`,
+  profile: undefined,
+  ...extra,
+});
+
+/** The accounts the mock API always knows, and more beside them. */
+export const withAccounts =
+  (...extra: MockPlayer[]) =>
+  (): MockPlayer[] => [...mockPlayers(API), ...extra];
+
+/** An answer from the API with this JSON in it. */
+export const json = (data: unknown, status = 200): MockResponse => ({
+  status,
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify(data),
 });
 
 /** The players the characterisation tests go through, by a short name. */

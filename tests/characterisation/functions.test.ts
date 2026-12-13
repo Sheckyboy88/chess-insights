@@ -471,7 +471,76 @@ describe('each function of the old analysis script, against the module that repl
     both('blunders', old.blunders, core.blunders, cases);
   });
 
-  it(`${cover('parseGame')}, ${cover('sessions')}, ${cover('stats')} and ${cover('findings')} are compared in core.test.ts and fuzz.test.ts`, () => {
+  it(`${cover('sessions')} numbers the same sittings, and fails on the same lists in the same words`, () => {
+    // The old function wrote onto the games it was given and returned a count. The new one
+    // returns numbered copies with the count. core.test.ts compares the two on every fixture.
+    // Here they meet lists that only a damaged cache could hold, because what the old one
+    // did with those, the page showed to the visitor.
+    const game = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
+      k: 'blitz',
+      s: 1000,
+      t: 1300,
+      r: 1,
+      ...over,
+    });
+    const lists: unknown[][] = [
+      [],
+      [game()],
+      // A gap of exactly half an hour stays in the sitting. One second more starts another.
+      [game(), game({ s: 1300 + 1800, t: 3200, r: 0 }), game({ s: 3200 + 1801, t: 5100, r: 0 })],
+      // Out of order, with a daily game between, a game with no start time and a draw.
+      [
+        game({ s: 9000, t: 9300, r: 0 }),
+        game({ k: 'daily', s: 0, t: 9100 }),
+        game({ s: 0, t: 9500, r: 0.5 }),
+        game({ s: 8000, t: 8100, r: 0 }),
+        game({ s: 8200, t: 8300, r: 0 }),
+        game({ s: 8400, t: 8500, r: 0 }),
+        game({ s: 8600, t: 8700, r: 0 }),
+      ],
+      // The same game twice, and times that are not numbers.
+      [game(), game(), game({ s: 'soon', t: 'later' }), game({ s: null, t: undefined })],
+      [{}],
+      [{}, {}, { k: 'daily' }],
+      [null],
+      [undefined],
+      ['a'],
+      [5],
+      [true],
+      [game(), 'a'],
+      [game(), null],
+      [game(), game({ s: 1400, t: 1500 }), 0],
+    ];
+    const attempt = (f: () => unknown): unknown => {
+      try {
+        return { value: f() };
+      } catch (e) {
+        return { threw: `${(e as Error).name}: ${(e as Error).message}` };
+      }
+    };
+    let answered = 0;
+    for (const list of lists) {
+      const mine = structuredClone(list);
+      const before = attempt(() => {
+        const count = old.sessions(mine as never);
+        return { games: mine, count };
+      });
+      const copy = structuredClone(list);
+      same(
+        attempt(() => core.sessions(copy as never)),
+        before,
+        JSON.stringify(list),
+      );
+      // The new function leaves what it was given alone.
+      expect(copy, JSON.stringify(list)).toEqual(list);
+      if ((before as { value?: unknown }).value) answered++;
+    }
+    // Both kinds are here: lists it numbers and lists it fails on.
+    expect(answered).toBeGreaterThanOrEqual(6);
+    expect(lists.length - answered).toBeGreaterThanOrEqual(6);
+  });
+
+  it(`${cover('parseGame')}, ${cover('stats')} and ${cover('findings')} are compared in core.test.ts and fuzz.test.ts`, () => {
     expect(typeof old.parseGame).toBe('function');
   });
 

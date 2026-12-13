@@ -14,8 +14,17 @@ export interface Sessions {
 
 /** Number the live games into sessions. Call it once on all of a player's games, in any order. */
 export function sessions(all: readonly GameRecord[]): Sessions {
-  const games: SessionGame[] = all.map((g) => ({ ...g, sn: 0, pv: -1, lb: 0 }));
+  // The old page wrote the numbers onto the records it was given. This writes them onto
+  // copies, in the same steps in the same order. A list that holds something that is not a
+  // record, which only a damaged cache can, then fails where it used to and in the same
+  // words, and the page shows those words.
+  const games = all.map((g) => (typeof g === 'object' && g !== null ? { ...g } : g)) as SessionGame[];
   const live = games.filter((g) => g.k !== 'daily').sort((a, b) => (a.s || a.t) - (b.s || b.t));
+  for (const g of games) {
+    g.sn = 0;
+    g.pv = -1;
+    g.lb = 0;
+  }
   let prev: SessionGame | null = null;
   let sn = 0;
   let run = 0;

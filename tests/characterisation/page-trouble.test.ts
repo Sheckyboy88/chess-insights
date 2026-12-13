@@ -2,31 +2,12 @@
 // visitor stops it or starts another. See tests/support/twin.ts.
 
 import { describe, expect, it } from 'vitest';
-import { mockPlayers } from '../../src/fixtures/dev-server.ts';
-import type { MockPlayer, MockResponse } from '../../src/fixtures/mock-api.ts';
-import { API, standardPlayer } from '../support/archives.ts';
+import { account, API, json, withAccounts } from '../support/archives.ts';
 import { Twin, ui, SITE, type Visit } from '../support/twin.ts';
 
 const U300 = 'synthetic-player-300-games';
 const PLAYER = `/pub/player/${U300}`;
 const COULD_NOT = "Couldn't load games. ";
-
-/** A copy of the 300-game career under another name, to be made to misbehave. */
-const account = (name: string, extra: Partial<MockPlayer>): MockPlayer => ({
-  ...standardPlayer(300),
-  user: `synthetic-${name}`,
-  username: `Synthetic-${name}`,
-  profile: undefined,
-  ...extra,
-});
-const withAccounts =
-  (...extra: MockPlayer[]) =>
-  (): MockPlayer[] => [...mockPlayers(API), ...extra];
-const json = (data: unknown, status = 200): MockResponse => ({
-  status,
-  headers: { 'content-type': 'application/json' },
-  body: JSON.stringify(data),
-});
 
 const load = async (user: string, visit: Visit = {}): Promise<Twin> => {
   const t = await Twin.open({ url: `${SITE}?u=${user}`, ...visit });

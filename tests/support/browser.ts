@@ -13,8 +13,8 @@ import type { VirtualClock } from './clock.ts';
 // ---------- what a browser keeps between visits ----------
 
 export interface Trouble {
-  /** Reading localStorage throws, as it does where storage is blocked. */
-  localStorage?: 'blocked';
+  /** blocked: touching localStorage throws, as it does where storage is refused. full: reading works and writing throws. */
+  localStorage?: 'blocked' | 'full';
   /** No IndexedDB, IndexedDB that throws when opened, or a database that fails to open. */
   indexedDB?: 'missing' | 'throws' | 'fails';
 }
@@ -85,17 +85,26 @@ export async function dumpCache(p: Profile): Promise<[string, unknown][]> {
   }
 }
 
-/** Put months into a profile's cache before a visit, as an earlier visit or an earlier version might have left them. */
-export async function seedCache(p: Profile, entries: readonly (readonly [string, unknown])[]): Promise<void> {
-  const rq = p.idb.open(DB, 1);
-  rq.onupgradeneeded = () => rq.result.createObjectStore(STORE);
+/**
+ * Put months into a profile's cache before a visit, as an earlier visit or another version
+ * of the site might have left them. `version` is the database's version, which the site
+ * expects to be 1. `store` is the name of the store the months go in, which it expects to
+ * be "months".
+ */
+export async function seedCache(
+  p: Profile,
+  entries: readonly (readonly [string, unknown])[],
+  { version = 1, store = STORE }: { version?: number; store?: string } = {},
+): Promise<void> {
+  const rq = p.idb.open(DB, version);
+  rq.onupgradeneeded = () => rq.result.createObjectStore(store);
   const db = await done(rq);
-  const tx = db.transaction(STORE, 'readwrite');
+  const tx = db.transaction(store, 'readwrite');
   const finished = new Promise<void>((res, rej) => {
     tx.oncomplete = () => res();
     tx.onerror = () => rej(tx.error ?? new Error('The cache could not be seeded.'));
   });
-  for (const [k, v] of entries) tx.objectStore(STORE).put(v, k);
+  for (const [k, v] of entries) tx.objectStore(store).put(v, k);
   await finished;
   db.close();
 }
@@ -325,6 +334,10 @@ export function openStorage(window: DOMWindow, p: Profile): void {
     return;
   }
   for (const [k, v] of p.storage) window.localStorage.setItem(k, v);
+  if (p.trouble.localStorage === 'full')
+    window.Storage.prototype.setItem = () => {
+      throw new window.DOMException('The quota has been exceeded.', 'QuotaExceededError');
+    };
 }
 
 /** Write a window's localStorage back to the profile, as closing the tab would leave it. */

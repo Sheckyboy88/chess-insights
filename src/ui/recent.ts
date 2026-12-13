@@ -23,7 +23,10 @@ export function readRecent(store: Pick<Storage, 'getItem'>): string[] {
  * Returns the usernames that fell off the end, whose cached months should now be deleted.
  */
 export function rememberUser(store: Pick<Storage, 'getItem' | 'setItem'>, user: string): string[] {
-  const list = [user, ...readRecent(store).filter((u) => u !== user)];
+  // When what is stored is not a list, this line fails and the load with it, as it did on the
+  // old page. The engine's message names the variable, so it keeps its old name.
+  let list = readRecent(store);
+  list = [user, ...list.filter((u) => u !== user)];
   try {
     store.setItem(RECENT_KEY, JSON.stringify(list.slice(0, RECENT_KEEP)));
   } catch {
