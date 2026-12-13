@@ -111,6 +111,23 @@ export class VirtualClock {
     if (until > this.time) this.time = until;
   }
 
+  /**
+   * Run the one timer that is due first, whenever it is due, and everything it started.
+   * Returns false when no timer was waiting. For tests that must stop in the middle of work
+   * that takes no time on this clock.
+   */
+  async step(): Promise<boolean> {
+    await settle();
+    const t = this.next();
+    if (!t) return false;
+    this.timers.delete(t.id);
+    this.time = t.at;
+    this.ran++;
+    t.fn();
+    await settle();
+    return true;
+  }
+
   advance(ms: number, afterEach?: (time: number) => void): Promise<void> {
     return this.advanceTo(this.time + ms, afterEach);
   }

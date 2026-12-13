@@ -152,3 +152,6 @@ footer summary{cursor:pointer;font-weight:600;color:var(--ink);min-height:32px}
 footer ul{padding-left:20px}
 @media (max-width:600px){.srow,.srow.e4{grid-template-columns:minmax(0,1fr) auto auto;row-gap:4px;margin:10px 0;font-size:14px}.srow.e3{grid-template-columns:minmax(0,1fr) auto}.srow .trk{grid-column:1/-1;order:1;height:14px}.crow{grid-template-columns:56px minmax(0,1fr) 56px}table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:6.5em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:6em;margin-inline-start:-6.5em;color:var(--mute);font-size:12px}.stack td.num{text-align:start}.stack td.nm{padding-inline-start:0}.stack td.nm::before{display:none}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+/* Added in step 2 for the sample report. Everything above this line is the old page's stylesheet, word for word. */
+.note.sample a{color:#fff;font-weight:600}
+.sample-note{margin:0 0 18px}

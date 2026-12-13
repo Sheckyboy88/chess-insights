@@ -1,0 +1,189 @@
+// The parts of the page that are served as they are: the frozen page itself, the stylesheet,
+// the fonts, the head, the name, and the addresses the page is allowed to know.
+
+import { readdirSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { JSDOM } from 'jsdom';
+import { describe, expect, it } from 'vitest';
+import { SITE_NAME } from '../../src/config/site.ts';
+import { fillPage } from '../../tools/page.ts';
+import { LEGACY_SHA256, legacyHtml, legacyStyle, sha256 } from '../support/legacy.ts';
+
+const ROOT = fileURLToPath(new URL('../../', import.meta.url));
+const read = (path: string): string => readFileSync(ROOT + path, 'utf8');
+/** Every file under a folder of the repository, as a path from the root. */
+const under = (dir: string): string[] =>
+  readdirSync(ROOT + dir, { recursive: true, withFileTypes: true })
+    .filter((e) => e.isFile())
+    .map((e) => `${e.parentPath.slice(ROOT.length)}/${e.name}`)
+    .sort();
+
+const page = (): string => fillPage(read('index.html'), '');
+const SAMPLE_MARK =
+  "/* Added in step 2 for the sample report. Everything above this line is the old page's stylesheet, word for word. */\n";
+
+describe('the frozen page', () => {
+  it('is the page of commit 086c8f4, byte for byte', () => {
+    expect(sha256(readFileSync(ROOT + 'tests/legacy/index.html'))).toBe(LEGACY_SHA256);
+  });
+});
+
+describe('the stylesheet', () => {
+  const styles = read('src/styles.css');
+  const old = '@import "./fonts.css";' + legacyStyle();
+
+  it("is the old page's, word for word, after one line that brings in the fonts", () => {
+    expect(styles.startsWith(old)).toBe(true);
+  });
+
+  it('adds only rules for the sample report after it', () => {
+    const added = styles.slice(old.length);
+    expect(added.startsWith(SAMPLE_MARK)).toBe(true);
+    const rules = [...added.slice(SAMPLE_MARK.length).matchAll(/([^{}]+)\{([^{}]*)\}/g)];
+    expect(rules.length).toBeGreaterThan(0);
+    // Nothing is left over between the rules, and every rule is about the sample and nothing else.
+    expect(rules.map((r) => r[0].trim()).join('\n') + '\n').toBe(added.slice(SAMPLE_MARK.length));
+    for (const [, selector] of rules)
+      for (const one of selector.split(',')) expect(one.trim()).toMatch(/^(\.note\.sample|\.sample-note)\b/);
+  });
+
+  it('has no colour that depends on the page being light or dark outside the custom properties, beyond what the old page had', () => {
+    const added = styles.slice(old.length + SAMPLE_MARK.length);
+    // White on the hero, which is the brand colour in both schemes, as the old page's own notes are.
+    expect(added.match(/#[0-9a-f]{3,8}\b/gi) ?? []).toEqual(['#fff']);
+  });
+});
+
+describe('the fonts', () => {
+  // The old page asked Google Fonts for its stylesheet on every visit. What Google answered
+  // is kept in tests/e2e/support/google-fonts.css, and the font files it named are now the
+  // site's own, under the names google-fonts.json gives them.
+  const google = read('tests/e2e/support/google-fonts.css');
+  const names = JSON.parse(read('tests/e2e/support/google-fonts.json')) as Record<string, string>;
+
+  it('are the faces Google served to the old page, with each address replaced by a file of the site', () => {
+    let local = google;
+    for (const [address, file] of Object.entries(names)) local = local.replaceAll(address, `./fonts/${file}`);
+    expect(local).not.toContain('https://');
+    expect(read('src/fonts.css')).toBe(local);
+  });
+
+  it('are all there, and nothing else is', () => {
+    expect(under('src/fonts').map((p) => p.replace('src/fonts/', ''))).toEqual(Object.values(names).sort());
+  });
+
+  it("cover what the old page's link asked for", () => {
+    const link = /<link href="https:\/\/fonts\.googleapis\.com\/css2\?([^"]+)"/.exec(legacyHtml())![1];
+    expect(link).toBe('family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap');
+    const faces = [
+      ...read('src/fonts.css').matchAll(
+        /font-family: '([^']+)';\s+font-style: normal;\s+font-weight: (\d+);\s+font-display: (\w+);/g,
+      ),
+    ];
+    const asked = new Set(faces.map((f) => `${f[1]} ${f[2]} ${f[3]}`));
+    expect([...asked].sort()).toEqual([
+      'Inter 400 swap',
+      'Inter 500 swap',
+      'Inter 600 swap',
+      'Space Grotesk 500 swap',
+      'Space Grotesk 700 swap',
+    ]);
+  });
+
+  it('come with their licences', () => {
+    expect(read('public/licenses/Inter-OFL.txt')).toContain('SIL OPEN FONT LICENSE');
+    expect(read('public/licenses/SpaceGrotesk-OFL.txt')).toContain('SIL OPEN FONT LICENSE');
+  });
+});
+
+describe('the head of the page', () => {
+  const head = (html: string): string[] =>
+    [...new JSDOM(html).window.document.head.children].map((el) => el.outerHTML);
+
+  it('says what the old page said, but for where the styles and fonts come from', () => {
+    const old = head(legacyHtml()).filter(
+      (tag) =>
+        !tag.startsWith('<style>') &&
+        !tag.includes('fonts.googleapis.com') &&
+        !tag.includes('fonts.gstatic.com'),
+    );
+    const now = head(page()).filter((tag) => tag !== '<link rel="stylesheet" href="./src/styles.css">');
+    expect(now).toEqual(old);
+    expect(old).toHaveLength(8);
+  });
+
+  it('asks no other site for anything', () => {
+    const doc = new JSDOM(page()).window.document;
+    const fetched = [...doc.querySelectorAll('link[href], script[src], img[src], iframe[src]')].map(
+      (el) => el.getAttribute('href') ?? el.getAttribute('src') ?? '',
+    );
+    expect(fetched.filter((a) => !a.startsWith('data:'))).toEqual(['./src/styles.css', './src/main.ts']);
+  });
+});
+
+describe('the name', () => {
+  it('is written in one place, and the page takes it from there', () => {
+    const holders = ['index.html', ...under('src')].filter(
+      (path) => /\.(ts|css|html)$/.test(path) && read(path).includes(SITE_NAME),
+    );
+    expect(holders).toEqual(['src/config/site.ts']);
+    expect(read('index.html').match(/%SITE_NAME%/g)).toHaveLength(4);
+    // No blank of the page is left unfilled.
+    expect(page()).not.toMatch(/%[A-Z_]+%/);
+  });
+
+  it('is the name the old page had, in the same four places', () => {
+    const count = (html: string): number => html.split(SITE_NAME).length - 1;
+    const old = legacyHtml();
+    const oldMarkup =
+      old.slice(0, old.indexOf('<style>')) +
+      old.slice(old.indexOf('</style>'), old.indexOf('<script id="core">'));
+    expect(count(oldMarkup)).toBe(4);
+    expect(count(page())).toBe(4);
+  });
+});
+
+describe('what the page says about itself', () => {
+  const doc = new JSDOM(page()).window.document;
+
+  it('says, in the hero and in the footer, that it is not affiliated with chess.com', () => {
+    expect(doc.querySelector('.hero .legal')!.textContent).toContain('Not affiliated with Chess.com.');
+    expect(doc.querySelector('footer')!.textContent).toContain(
+      `${SITE_NAME} is not affiliated with or endorsed by Chess.com.`,
+    );
+  });
+
+  it('puts the sample report one click from the home page, and says its games are synthetic', () => {
+    const link = doc.querySelector<HTMLAnchorElement>('.hero a[href="?sample"]')!;
+    expect(link.textContent).toBe('See a sample report');
+    expect(link.parentElement!.textContent).toBe('See a sample report, built from 3,000 synthetic games.');
+  });
+});
+
+describe('the addresses the site knows', () => {
+  // Everything a visitor's browser is sent, outside the fixtures the sample report is made of.
+  const shipped = ['index.html', ...under('src').filter((p) => !p.startsWith('src/fixtures/'))].filter((p) =>
+    /\.(ts|css|html)$/.test(p),
+  );
+
+  it('are chess.com, and two links a visitor may follow', () => {
+    const hosts = new Set<string>();
+    for (const path of shipped)
+      for (const m of read(path).matchAll(/https?:\\?\/\\?\/([A-Za-z0-9.\\-]+)/g))
+        hosts.add(m[1].replaceAll('\\', ''));
+    expect([...hosts].sort()).toEqual([
+      // The API the games come from.
+      'api.chess.com',
+      // A link in the footer, to the engine's source.
+      'github.com',
+      // Links to a player's profile and to a game, and the pattern that allows no other.
+      'www.chess.com',
+      // The name of the SVG format, inside the icon. Nothing is fetched from it.
+      'www.w3.org',
+    ]);
+  });
+
+  it('do not include the CDN the old page fell back on, or Google Fonts', () => {
+    for (const path of shipped) expect(read(path), path).not.toMatch(/unpkg|googleapis|gstatic|jsdelivr/);
+  });
+});

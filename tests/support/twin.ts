@@ -60,6 +60,8 @@ export interface Visit {
   engine?: EngineMode;
   clipboard?: ClipboardMode;
   screen?: Screen;
+  /** The new page only: the first time the sample report is built, nothing it asks for arrives. */
+  sample?: 'fails-first';
 }
 
 export interface Side {
@@ -236,6 +238,7 @@ export function openNew(v: Visit, profile: Profile): Side {
       };
     };
   const resizers: (() => void)[] = [];
+  let sampleLoads = 0;
   const env: AppEnv = {
     doc,
     location: window.location,
@@ -248,7 +251,13 @@ export function openNew(v: Visit, profile: Profile): Side {
     log: (text) => o.logs.push(`info: ${text}`),
     loader: connect(() => ({ net: { fetch: o.net.fetch, sleep }, cache, api: API, clock: clock.now })),
     sampleLoader: connect((now) => ({
-      net: { fetch: sampleFetch(API, now, (fn) => clock.setTimeout(fn, 0)), sleep },
+      net: {
+        fetch:
+          v.sample === 'fails-first' && !sampleLoads++
+            ? () => Promise.reject(new TypeError('Failed to fetch'))
+            : sampleFetch(API, now, (fn) => clock.setTimeout(fn, 0)),
+        sleep,
+      },
       cache: noCache,
       api: API,
       clock: clock.now,
