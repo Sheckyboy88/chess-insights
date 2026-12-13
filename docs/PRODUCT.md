@@ -12,13 +12,15 @@ This is the career retrospective for online chess players. A player types a user
 
 We analyse whole histories and never one game at a time.
 
-Single-game review already belongs to chess.com and Lichess. They have the board, the engine and the player's attention at the moment a game ends, and we would lose to them there. Looking at the whole history is not enough of a difference by itself either, because several free dashboards already claim "whole history". The same averages over more games are not a reason to choose us. We win on three things.
+Single-game review already belongs to chess.com and Lichess. They have the board, the engine and the player's attention at the moment a game ends, and we would lose to them there. Today's home page still leads with it: the hero shows one position with an evaluation bar, which is the look of single-game review.
+
+Looking at the whole history is not enough of a difference by itself either, because several free dashboards already claim "whole history". The same averages over more games are not a reason to choose us. We win on three things.
 
 ### Proof: every claim is graded
 
 The audience comes because they feel stuck and want to know why. A wrong answer is worse than no answer, because it sends a player off to repair something that was never broken.
 
-Today's site gives wrong answers most of the time. The reviewer ran its analysis on simulated players who have no strengths or weaknesses at all, whose results come only from the rating gap and White's first-move edge. Whatever the site reports about openings, game length, streaks, sessions or clocks in such a history is false by construction.
+Today's site fails this test. The reviewer ran its analysis on simulated players who have no strengths or weaknesses at all, whose results come only from the rating gap and White's first-move edge. Whatever the site reports about openings, game length, streaks, sessions or clocks in such a history is false by construction. On histories of 500 to 2,000 games, 98 to 100 percent of reports contained a false finding.
 
 | Games in the history | Reports with a false finding | False findings per report | Headline is false |
 |---|---|---|---|
@@ -31,9 +33,9 @@ Today's site gives wrong answers most of the time. The reviewer ran its analysis
 
 Each row is 300 simulated histories, and the last is 100. The full account is in the playbook under "Evidence from the review".
 
-The causes are ordinary ones. Raw percentages with no adjustment for the strength of the opposition. Thresholds far below the noise: the chance error on a score from 30 games is about 9 points. Picking the best and the worst out of a dozen groups. Things that are true of nearly everyone presented as if they were personal.
+The causes are ordinary ones. Raw percentages with no adjustment for the strength of the opposition. Thresholds far below the noise: the chance error on a score from 30 games is about 9 points. Picking the best and the worst out of a dozen groups. Things that are true of nearly everyone presented as if they were personal. And the rating system itself, which gives a slightly stronger opponent after a win.
 
-So proof is the product and not a compliance step. Each claim is measured against what the ratings predicted, carries an interval, and has to survive a correction for the number of comparisons on the page. It is graded as confirmed, likely, or too early to tell. A confirmed claim must hold in more than one period of the history, and a "too early" claim says how many more games it needs. Step 4 writes the actual rules in `docs/EVIDENCE.md`; this paragraph is only their shape.
+So proof is the product. Each claim is measured against what the ratings predicted, carries an interval, and has to survive a correction for the number of comparisons on the page. It is graded as confirmed, likely, or too early to tell. A confirmed claim must hold in more than one period of the history, and a "too early" claim says how many more games it needs. Step 4 writes the actual rules in `docs/EVIDENCE.md`; this paragraph is only their shape.
 
 "We cannot tell yet" is an acceptable thing for this site to say. A false finding is not.
 
@@ -41,7 +43,7 @@ So proof is the product and not a compliance step. Each claim is measured agains
 
 "Whole history" has to mean more than a larger sample. Ten thousand games have a shape that no average shows: chapters, a peak, binges and breaks, opponents met again and again, an opening taken up and later dropped. That shape is the part a player will remember and want to show someone.
 
-It is also where the product can be vivid without being dishonest. Counts and records are facts. The longest winning streak, the busiest day and the biggest upset need no statistical test. Only inferences go through the evidence rules.
+Counts and records are facts, so the report can lead with them. The longest winning streak, the busiest day and the biggest upset need no statistical test. Only inferences go through the evidence rules.
 
 ### Comparison: every number beside what is normal
 
@@ -69,17 +71,17 @@ The second half commits us to restraint. What we leave out matters as much as wh
 
 Each rule is here because breaking it would break the promise or put the product at risk. Where today's site already breaks one, that is noted, because those are the first things to fix.
 
-1. **Statistical honesty.** Nothing is presented as a finding unless it passes the evidence rules in `docs/EVIDENCE.md`. The reason is the section on proof above: trust is the whole offer. Today the site breaks this rule in almost every report on a history of 500 to 2,000 games.
+1. **Statistical honesty.** Nothing is presented as a finding unless it passes the evidence rules in `docs/EVIDENCE.md`. The reason is the section on proof above. Today the site breaks this rule in almost every report on a history of 500 to 2,000 games.
 
-2. **Good API citizenship.** Requests to chess.com are started by the user, sent one at a time, cached and conditional, and there is no server-side scraping. We depend on a free public API whose documentation asks for exactly this: serial access is unlimited, and parallel requests may be rate limited. The requests leave from the visitor's own browser, so it is the visitor who gets refused when we misbehave. Today the loader sends four requests at once, has no circuit breaker, and makes every visitor to a shared link repeat the whole download.
+2. **Good API citizenship.** Requests to chess.com are started by the user, sent one at a time, cached and conditional, and there is no server-side scraping. We depend on a free public API whose documentation says that serial access is unlimited and that parallel requests may be rate limited. The requests leave from the visitor's own browser, so it is the visitor who gets refused when we misbehave. Today the loader sends four requests at once, has no circuit breaker, and makes every visitor to a shared link repeat the whole download.
 
 3. **Privacy.** Game data stays in the browser unless the user explicitly chooses to share a summary, and what the site says about privacy must match what the code does. The games are public, but a profile of when someone plays, how they tilt and whom they lose to is new information that we would be creating about them. The second half of the rule matters as much as the first. Today the home page says nothing is sent to any server except chess.com, while the page loads fonts from Google on every visit and can fetch the engine from unpkg. That sentence is false and has to be made true.
 
-4. **Speed.** A meaningful result within 3 seconds of submitting a username, even for a 20,000-game account. The goal is an account of someone's chess "within seconds". A visitor who watches a progress bar for two minutes has been given time to leave. Today nothing is drawn until the last month arrives, and a first visit to a 16-year account makes 194 requests.
+4. **Speed.** A meaningful result within 3 seconds of submitting a username, even for a 20,000-game account. The goal is an account of someone's chess "within seconds". A visitor left watching a progress bar has been given time to leave. Today nothing is drawn until the last month arrives, and a first visit to a 16-year account makes 194 archive requests.
 
-5. **Access.** WCAG 2.2 AA, usable by keyboard and by screen reader, designed for phones first. We expect most visitors to arrive on a phone, from a link that someone posted. Today, at 390px, the first screen shows no finding, the report runs to 12.4 screens, 21% of the text is under 13px, and several colour pairs miss the contrast minimum of 4.5 to 1.
+5. **Access.** WCAG 2.2 AA, usable by keyboard and by screen reader, designed for phones first. Our assumption, to be tested: most visitors arrive on a phone, from a link that someone posted. Today, at 390px, the first screen shows no finding, the report runs to 12.4 screens, 21% of the text is under 13px, and several colour pairs miss the contrast minimum of 4.5 to 1.
 
-6. **Independence.** We are not affiliated with chess.com or Lichess, we say so plainly, and we never reuse their feature names or their look. A visitor must never take this for an official product of either site, and neither site should have cause to think we are passing ourselves off as one. Today the hero shows a single position with an evaluation bar, which is the look of single-game review.
+6. **Independence.** We are not affiliated with chess.com or Lichess, we say so plainly, and we never reuse their feature names or their look. A visitor must never take this for an official product of either site, and neither site should have cause to think we are passing ourselves off as one. Today the site says it is not affiliated with chess.com, in a note on the home page and in the footer. The note is hidden once a report loads, so a report says it in the footer alone. Lichess is not named yet.
 
 7. **Proof of work.** Every pull request shows passing tests and screenshots at 1440px, 390px and in dark mode. This project is built across many sessions that share no memory. Nobody can check the work by trusting its author, so each change carries its own evidence, including a plain statement of what could not be verified.
 
@@ -129,9 +131,9 @@ The review found things that already work. Do not lose them in the rebuild.
 
 These are the trade-offs a session is most likely to meet. The resolutions are the ones the playbook already implies.
 
-- **Honest and memorable.** Most histories prove less than a player hopes. Do not lower the bar. Facts (records, eras, the career picture) carry the memorable part, and inference stays behind the evidence rules.
+- **Honest and memorable.** Most histories prove less than a player hopes. Do not lower the bar. Facts (records, eras, the signature picture) carry the memorable part, and inference stays behind the evidence rules.
 - **Fast and polite.** One request at a time means a long history takes minutes to download in full. So the first result comes from the newest month and sharpens as older months arrive, a finished month is never requested twice, and a shared link should not make the next visitor repeat the download.
-- **Private and shareable.** Sharing is the user's explicit choice. It stores a small summary and never raw games, and the user can delete it. Until the owner approves that design, nothing leaves the browser.
+- **Private and shareable.** Sharing is the user's explicit choice. It stores a small summary and never raw games, and the user can delete it. Until the owner approves that design, no game data leaves the browser.
 - **Whole history and a phone.** Twenty thousand games on a mid-range phone means parsing off the main thread, a proper stored record, and an engine budget measured on real devices. A few positions per game are affordable for a whole history. Every position of every game is not.
 - **Depth and the first five seconds.** The report is a story with a point of view, and the tables and filters live in a lab for people who want to dig.
 
