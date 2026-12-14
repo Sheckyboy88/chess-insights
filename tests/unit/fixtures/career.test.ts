@@ -28,6 +28,8 @@ import {
   seededFixture,
   type Fixture,
 } from '../../../src/fixtures/standard.ts';
+import { lastClocks, timeUsed } from '../../support/archive-clocks.ts';
+import { download, fixturePlayer } from '../../support/archives.ts';
 
 const SIZES = [300, 3000, 20000] as const;
 const pool = loadPool();
@@ -241,6 +243,42 @@ describe.each(SIZES)('the %i-game fixture', (size) => {
   });
 });
 
+describe.each(SIZES)('the clocks of the %i-game fixture, as its archive shows them', (size) => {
+  const clocks = lastClocks(download(fixturePlayer(FIXTURES[size])));
+
+  it('show the player using more time than the opponents, by less than the planted pace', () => {
+    // The planted pace of 1.2 is how much faster the player's budget of thinking time is
+    // drawn than the opponent's. A clock cannot go below zero, and a long game takes both
+    // sides near it, so over all live games the player has used about 1.07 times what the
+    // opponents have, and never the whole 1.2.
+    const used = timeUsed(clocks);
+    expect(used.games).toBeGreaterThan(size * 0.9);
+    expect(used.mine / used.theirs).toBeGreaterThan(1.04);
+    expect(used.mine / used.theirs).toBeLessThan(1.12);
+    expect(PLANTED.clockUse).toBe(1.2);
+  });
+
+  it('leave the side that lost on time a little on its clock after its last move, and never nothing', () => {
+    // The archive shows a clock after each move. The side that ran out made its last move
+    // with a little left, and the flag fell while it thought about the next.
+    const lost = clocks.filter((g) => g.flag);
+    expect(lost.length).toBeGreaterThan(size * 0.25);
+    for (const g of lost) {
+      const left = g.flag === 'mine' ? g.mine : g.theirs;
+      expect(left, g.url).toBeGreaterThan(0);
+      expect(left, g.url).toBeLessThan(0.1 * g.start);
+    }
+  });
+
+  it('are read by the site as nothing left for the side that lost on time, and as written for the other', () => {
+    // The old page wrote a zero over the last reading of a side that lost on time, and so does the site.
+    for (const g of clocks) {
+      expect(g.site[0], g.url).toBe(g.flag === 'mine' ? 0 : g.mine);
+      expect(g.site[1], g.url).toBe(g.flag === 'theirs' ? 0 : g.theirs);
+    }
+  });
+});
+
 describe('what is planted in the fixtures', () => {
   const career = careerOf(FIXTURES[20000].spec);
   const games = standard(career);
@@ -430,6 +468,10 @@ describe('a career with nothing planted', () => {
       expect(g.useW).toBe(1);
       expect(g.useB).toBe(1);
     }
+    // And so the clocks show it: over 20,000 games neither side has used more time than the other.
+    const used = timeUsed(lastClocks(download(fixturePlayer(nullFixture('clock', 20_000, 16)))));
+    expect(used.games).toBeGreaterThan(18_000);
+    expect(Math.abs(used.mine / used.theirs - 1)).toBeLessThan(0.01);
   });
 });
 

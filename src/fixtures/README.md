@@ -6,17 +6,21 @@ chess.com refuses game archives to cloud machines, and this project does not wor
 
 ## The three standard fixtures
 
-| Account | Standard games | Variant games on top | Span | Months with games | Blitz rating | Profile |
+| Account | Standard games | Variant games on top | Span | Months with games | Blitz rating: first game, highest, last | Profile |
 |---|---|---|---|---|---|---|
-| `synthetic-player-300-games` | 300 | 9 | January to December 2026 | 12 | 898 to 1019 | has a picture |
-| `synthetic-player-3000-games` | 3,000 | 86 | May 2022 to December 2026 | 51 | 927 to 1493 | has a real name, "Synthetic Player" |
-| `synthetic-player-20000-games` | 20,000 | 570 | November 2010 to December 2026 | 194 | 949 to 1722 | nothing extra |
+| `synthetic-player-300-games` | 300 | 9 | January to December 2026 | 12 | 865, 1019, 1019 | has a picture |
+| `synthetic-player-3000-games` | 3,000 | 86 | May 2022 to December 2026 | 51 | 956, 1540, 1493 | has a real name, "Synthetic Player" |
+| `synthetic-player-20000-games` | 20,000 | 570 | November 2010 to December 2026 | 194 | 919, 1901, 1722 | nothing extra |
+
+The blitz rating is the one the archive shows after the game, which is what the report's rating card reads.
 
 Each name is longer than the 25 characters chess.com allows, so none can be a real account.
 
-Every fixture has bullet, blitz, rapid and daily games, a dozen time controls, about 2% unrated games, about 5% draws, a few games with no opening name, and some with accuracy scores. All end by the evening of 10 December 2026. The tests set the clock to noon on 13 December 2026 (`FIXTURE_NOW`), so "the current month" and "the last 3 months" mean the same thing on every run.
+Every fixture has bullet, blitz, rapid and daily games, eleven or twelve time controls, about 2% unrated games, 4% to 6% draws, under 1% of games with no opening name, and accuracy scores on about 13% of games. All end by the evening of 10 December 2026. The tests set the clock to noon on 13 December 2026 (`FIXTURE_NOW`), so "the current month" and "the last 3 months" mean the same thing on every run.
 
 They are defined in `standard.ts`. `careerOf(FIXTURES[3000].spec)` builds one. The same call always gives the same games, on any machine: the generator is seeded, never reads the clock and never calls `Math.random`. Each golden file begins with a hash of the fixture's archive, which tells "the fixture changed" apart from "the analysis changed".
+
+Every figure in this document's tables, and in the notes under them, is worked out again from the code by `tests/unit/fixtures/document.test.ts`. If a fixture changes, that test fails and shows the lines this document should have.
 
 ## The shape of a game
 
@@ -41,8 +45,8 @@ So every effect in the data is one that was put there on purpose.
 
 - **A hidden strength.** The player has a strength the archive never shows: a smooth curve over the career. The rating the archive does show starts there and then moves only as ratings do, up after a win and down after a loss. Opponents are matched to the shown rating, and the result is drawn from the hidden strength (the Elo expectation, with 12 points for White). A player who is improving therefore wins more than half the time until the rating catches up, and after a win the next opponent is a little stronger. Both are true of real data, and both produce patterns that are not about the player at all.
 - **Legal chess.** Every game is cut from a pool of 672 legal games (`pool.data.ts`), played out once by `tools/build-pool.ts` with a chess library from a book of 75 named opening lines (`book.ts`). The site ships no chess library. A test replays the whole pool and checks every move, every `tcn` and every final position.
-- **Clocks.** `clocks.ts` runs both clocks down move by move. A game that ends on time ends with that side's clock at zero.
-- **The truth.** Each game carries a `truth`: the probability its result was drawn from, the part of it that came from strength, opponent and colour, each planted effect that applied, both ratings before the game, and its place in a sitting.
+- **Clocks.** `clocks.ts` runs both clocks down move by move. A side that loses on time makes its last move with a little left, never nothing and under a tenth of its starting time, and the flag falls while it thinks about the next. That is what the archive shows. The site, like the old page, then records that side's last reading as zero.
+- **The truth.** Each game carries a `truth`: the probability its result was drawn from (`p`), the part of it that came from strength, opponent and colour (`elo`), each of the five effects planted on the result that applied, the hidden strength, both ratings before the game, its place in a sitting and its length band. The two effects planted on the clock are not in it. The pace is beside the game as `useW` and `useB`, and how the game ended is its `termination`.
 
 ## What is planted, and what a report shows
 
@@ -55,30 +59,30 @@ Planted in all three standard fixtures (`PLANTED` in `standard.ts`). A point is 
 | The Scotch Game (Schmidt Variation) as White | 6 points better |
 | The Philidor Defense (Exchange Variation) as Black | 6 points worse |
 | Games longer than 60 moves | 5 points better |
-| The player's clock runs down 1.2 times as fast as the opponents' | |
+| The player spends thinking time 1.2 times as fast as the opponents | Over a whole career the player has used 1.07, 1.08 and 1.08 times the opponents' time in the three fixtures. A clock stops at zero, and a long game takes both sides near it, so the planted pace never shows in full |
 | A lost game is 1.5 times as likely to end on time | 27% of decisive games end on time otherwise |
 
-What the site's analysis, as it stood at step 2, says about each fixture, and about a career with **nothing** planted (`nullFixture('c', 2500, 4)`):
+What the site's analysis, as it stood at step 2, says about each fixture, and about a career with **nothing** planted (`nullFixture('c', 2500, 4)`). The number of games behind each score is in brackets.
 
 | | 300 games | 3,000 games | 20,000 games | Nothing planted, 2,500 games |
 |---|---|---|---|---|
-| Score after two or more losses, against after a win | 65.0% (20 games) against 53.3% | 46.5% against 53.3% | 44.6% against 50.1% | 47.0% against 52.3% |
-| Sixth game or later, against the first | 57.8% against 50.6% | 46.3% against 56.3% | 47.6% against 52.8% | 50.5% against 50.6% |
-| Scotch Game as White, against White overall | 58.8% (17 games) against 57.3% | 68.0% (133) against 55.6% | 56.2% (813) against 52.3% | not planted |
-| Philidor Defense as Black, against Black overall | 25.0% (12 games) against 49.6% | 46.5% (130) against 50.5% | 42.1% (840) against 48.8% | not planted |
-| Games past move 60, against all games | 63.0% (27 games) against 53.7% | 59.6% against 53.1% | 54.3% against 50.6% | 52.1% against 51.5% |
-| 5-minute losses on time, against wins | 34% against 39% | 43% against 27% | 41% against 26% | 30% against 25% |
+| Score after two or more losses, against after a win | 65.0% (20) against 53.3% (106) | 46.5% (357) against 53.3% (1,058) | 44.6% (2,393) against 50.1% (6,850) | 47.0% (286) against 52.3% (925) |
+| Sixth game or later, against the first | 57.8% (45) against 50.6% (80) | 46.3% (655) against 56.3% (711) | 47.6% (4,223) against 52.8% (4,849) | 50.5% (584) against 50.6% (630) |
+| Scotch Game as White, against White overall | 58.8% (17) against 57.3% (158) | 68.0% (133) against 55.6% (1,537) | 56.2% (813) against 52.3% (10,127) | not planted |
+| Philidor Defense as Black, against Black overall | 25.0% (12) against 49.6% (142) | 46.5% (130) against 50.5% (1,463) | 42.1% (840) against 48.8% (9,873) | not planted |
+| Games past move 60, against all games | 63.0% (27) against 53.7% (300) | 59.6% (256) against 53.1% (3,000) | 54.3% (1,852) against 50.6% (20,000) | 52.1% (213) against 51.5% (2,500) |
+| 5-minute losses that ended on time, against wins | 34.2% (of 38) against 39.2% (of 51) | 43.1% (of 353) against 27.3% (of 370) | 41.1% (of 2,484) against 25.7% (of 2,525) | 30.2% (of 311) against 25.1% (of 323) |
 
 Four things to take from this table. Step 4 builds the evidence rules on them.
 
 - **Small samples lie.** In the 300-game fixture the planted "6 points worse after two losses" shows up as 11.7 points *better*, over 20 games.
-- **Nothing planted is not nothing shown.** The career with nothing planted still shows a 5-point drop after two losses. That is chance: 286 games leave a score uncertain by about 3 points either way. The old findings report it as a finding. They also name a "weakest opening" and a "best opening" in that career, which are chance too.
-- **The rating leaves a mark of its own.** After a loss the shown rating drops and the next opponent is a little weaker, and after a win a little stronger, while the player's strength has not moved. So even with nothing planted, a score "after a win" runs slightly low and a score "after losses" slightly high. A comparison of raw scores cannot tell that from the player.
-- **Effects overlap.** Late games in a sitting are often also games after two losses, so the 3,000-game fixture shows a 10-point drop for the sixth game where 3 points were planted.
+- **Nothing planted is not nothing shown.** The career with nothing planted still shows a 5.3-point drop after two losses. That is chance: 286 games leave a score uncertain by about 3 points either way. The old findings report it as a finding. They also name a "weakest opening" and a "best opening" in that career, which are chance too.
+- **The rating leaves a mark of its own.** After a loss the shown rating drops and the next opponent is a little weaker, and after a win a little stronger, while the player's strength has not moved. Over 200,000 games with nothing planted, the expected score is 50.0% in the first game of a sitting, 49.5% after a win and 51.0% after two or more losses. A comparison of raw scores cannot tell that from the player.
+- **Effects overlap, and chance is as large as either.** In the 3,000-game fixture the sixth game of a sitting or later scores 10.1 points below the first game of a sitting, where 3 points were planted for late games. Of those 10.1 points, 4.6 were planted: the 3 points for a late game, and the 6 for a game after two straight losses, which 27% of them also are. Another 0.1 comes from the rating, and 5.4 are chance: 2.1 standard errors, which is as far out as chance puts about one career in thirty.
 
-`tests/unit/fixtures/career.test.ts` checks the planted sizes against the truth directly: over the 20,000-game career, each effect shows at its planted size where it acts alone, and in no group do results stray from their stated probabilities by more than chance allows. It also checks that a career with nothing planted shows nothing across some 180 groups.
+`tests/unit/fixtures/career.test.ts` checks the planted sizes against the truth directly: over the 20,000-game career, each of the five effects on the result shows at its planted size where it acts alone, losses end on time more often than wins by the planted factor, and in no group do results stray from their stated probabilities by more than chance allows. It checks the clocks of each fixture as the archive shows them. It also checks that a career with nothing planted shows nothing across some 180 groups.
 
-To test an analysis against the truth, compare what it reports with `game.truth` for the same games. `nullFixture(seed, games)` gives a career where the right answer to every question is "nothing here", and `seededFixture(seed, games)` gives another career like the standard ones.
+To test an analysis against the truth, compare what it reports with `game.truth` for the same games, and above all with `truth.p`, the chance each result was drawn from. The planted sizes alone are not what a group of games should show: the groups overlap, the rating adds its own part, and the rest is chance, as the last two notes say. `nullFixture(seed, games)` gives a career where the right answer to every question is "nothing here", and `seededFixture(seed, games)` gives another career like the standard ones.
 
 ## The stand-in for chess.com's API
 
@@ -104,8 +108,9 @@ It is used in three places: behind `npm run dev` (at `/mock-api`), in the end-to
 
 A change to the generator changes every number the golden files hold. After one:
 
-1. Run `npm run goldens`. It rewrites `tests/characterisation/golden/` from the **old** code's reading of the new fixtures.
-2. Read the diff. It should show the change you made and nothing else.
-3. If the pool or the book changed, run `npm run fixtures:pool` first.
+1. If the pool or the book changed, run `npm run fixtures:pool` first.
+2. Run `npm run goldens`. It rewrites `tests/characterisation/golden/` from the **old** code's reading of the new fixtures.
+3. Read the diff. It should show the change you made and nothing else.
+4. Run `npx vitest run tests/unit/fixtures/document.test.ts` and correct the figures in this document from what it shows.
 
 The sample report on the live site changes with the 3,000-game fixture. Say so in the pull request.
