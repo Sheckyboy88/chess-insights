@@ -1,28 +1,20 @@
 // Start-up: connect the page to its workers and hand over to the app.
 
 import { ENGINE_FILE, createEngine, type EngineWorker } from './engine/engine.ts';
-import type { FromWorker, ToWorker } from './data/protocol.ts';
-import { startApp, type Connect } from './ui/app.ts';
-
-const connect =
-  (make: () => Worker): Connect =>
-  (listen) => {
-    const w = make();
-    w.onmessage = (e: MessageEvent<FromWorker>) => listen(e.data);
-    return (m: ToWorker) => w.postMessage(m);
-  };
+import { startApp } from './ui/app.ts';
+import { connect, type WorkerLike } from './worker/connect.ts';
 
 // The development server serves a worker as the modules it is written in, and only a module
 // worker can import those. The build bundles each worker into one classic script, which every
 // browser the site supports can run, and drops the development branch below.
-const loaderWorker = (): Worker =>
+const loaderWorker = (): WorkerLike =>
   import.meta.env.DEV
-    ? new Worker(new URL('./worker/loader.worker.ts', import.meta.url), { type: 'module' })
-    : new Worker(new URL('./worker/loader.worker.ts', import.meta.url));
-const sampleWorker = (): Worker =>
+    ? (new Worker(new URL('./worker/loader.worker.ts', import.meta.url), { type: 'module' }) as WorkerLike)
+    : (new Worker(new URL('./worker/loader.worker.ts', import.meta.url)) as WorkerLike);
+const sampleWorker = (): WorkerLike =>
   import.meta.env.DEV
-    ? new Worker(new URL('./worker/sample.worker.ts', import.meta.url), { type: 'module' })
-    : new Worker(new URL('./worker/sample.worker.ts', import.meta.url));
+    ? (new Worker(new URL('./worker/sample.worker.ts', import.meta.url), { type: 'module' }) as WorkerLike)
+    : (new Worker(new URL('./worker/sample.worker.ts', import.meta.url)) as WorkerLike);
 
 startApp({
   doc: document,

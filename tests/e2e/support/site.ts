@@ -234,6 +234,34 @@ export const test = base.extend<Fixtures>({
   },
 });
 
+/** The site's own files that a page fetches after the HTML: its script and its two workers. */
+export const PARTS = {
+  script: /\/chess-insights\/assets\/index-[^/]*\.js$/,
+  loader: /\/chess-insights\/assets\/loader\.worker-[^/]*\.js$/,
+  sample: /\/chess-insights\/assets\/sample\.worker-[^/]*\.js$/,
+} as const;
+
+/**
+ * Keep one of the site's own files from arriving, the first `times` times it is asked for.
+ * "gone" answers that there is no such file, as a server does once a release has replaced it.
+ * "dropped" breaks the connection. Gives back a count of how often the file was asked for.
+ */
+export async function lose(
+  context: BrowserContext,
+  file: RegExp,
+  times: number,
+  how: 'gone' | 'dropped' = 'gone',
+): Promise<{ asked: number }> {
+  const seen = { asked: 0 };
+  await context.route(file, async (route) => {
+    if (seen.asked++ >= times) await route.fallback();
+    else if (how === 'gone')
+      await route.fulfill({ status: 404, contentType: 'text/plain; charset=utf-8', body: 'Not found\n' });
+    else await route.abort('connectionreset');
+  });
+  return seen;
+}
+
 /** Open a report by its address and wait until it is on the screen. */
 export async function openReport(page: Page, site: string, user: string, timeout = 90_000): Promise<void> {
   await page.goto(`${site}?u=${user}`);

@@ -8,10 +8,12 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import {
   acceptUsername,
   firstPaint,
+  holdForm,
   linkTarget,
   paintLoading,
   paintRecent,
   showStatus,
+  takeForm,
 } from '../../../src/ui/first-paint.ts';
 import { fillPage } from '../../../tools/page.ts';
 
@@ -190,5 +192,134 @@ describe('before the first paint', () => {
     // A defect kept on purpose in this step, and listed in the roadmap.
     expect(() => firstPaint(doc, '?u=someone', holding('null'))).toThrow(TypeError);
     expect(state()).toEqual(HOME);
+  });
+});
+
+describe('the form, until the app is there to take it', () => {
+  const BROKEN = "This page didn't finish loading. Part of it didn't download. Reload the page to try again.";
+  /** The status while a name waits. Between the line and the button is the empty line the page keeps for progress. */
+  const LOOKING = (user: string): string => `Looking up ${user}…\u00a0Cancel`;
+  const form = (): HTMLFormElement => el('go') as HTMLFormElement;
+  /** Hold the form. Gives back what the browser does when the page has finished loading. */
+  const hold = (): (() => void) => {
+    const onLoad: (() => void)[] = [];
+    holdForm(doc, {
+      addEventListener: (type: string, f: () => void) => {
+        if (type === 'load') onLoad.push(f);
+      },
+    } as Pick<Window, 'addEventListener'>);
+    return () => onLoad.forEach((f) => f());
+  };
+  /** Type a name and press the button. True when the browser was left to send the form off itself. */
+  const submit = (typed: string): boolean => {
+    (el('user') as HTMLInputElement).value = typed;
+    return form().dispatchEvent(new doc.defaultView!.Event('submit', { bubbles: true, cancelable: true }));
+  };
+
+  it('is sent off by the browser itself when nothing holds it, which is what holding is for', () => {
+    expect(submit('someone')).toBe(true);
+    expect(state()).toEqual({ ...HOME, box: 'someone' });
+  });
+
+  it('keeps a name that is submitted, and shows it as being looked up', () => {
+    hold();
+    expect(submit('  SomeOne ')).toBe(false);
+    expect(state()).toEqual({
+      compact: true,
+      whatGone: true,
+      report: false,
+      status: LOOKING('someone'),
+      box: 'someone',
+    });
+    expect(takeForm(doc)).toBe('someone');
+  });
+
+  it('keeps the last name when several are submitted', () => {
+    hold();
+    submit('anna');
+    submit('ben');
+    expect(state().status).toBe(LOOKING('ben'));
+    expect(takeForm(doc)).toBe('ben');
+  });
+
+  it('keeps nothing that is not a username, and says so', () => {
+    hold();
+    expect(submit('two words')).toBe(false);
+    expect(state()).toEqual({
+      ...HOME,
+      status: "That doesn't look like a chess.com username.",
+      box: 'two words',
+    });
+    expect(takeForm(doc)).toBeNull();
+  });
+
+  it('keeps the name submitted before one that is refused', () => {
+    hold();
+    submit('anna');
+    submit('two words');
+    expect(takeForm(doc)).toBe('anna');
+  });
+
+  it('is handed over whole: the app finds the name once, and the form is no longer held', () => {
+    hold();
+    submit('someone');
+    expect(form().dataset.held).toBe('someone');
+    expect(takeForm(doc)).toBe('someone');
+    expect(form().onsubmit).toBeNull();
+    expect(form().hasAttribute('data-held')).toBe(false);
+    expect(takeForm(doc)).toBeNull();
+    // From here the form is the app's: these lines stand aside.
+    expect(submit('another')).toBe(true);
+    expect(state().status).toBe(LOOKING('someone'));
+  });
+
+  it('gives the app nothing when nothing was submitted', () => {
+    hold();
+    expect(takeForm(doc)).toBeNull();
+    expect(form().onsubmit).toBeNull();
+  });
+
+  it('says that the page did not finish loading, when it has loaded and the app never took the form', () => {
+    const loaded = hold();
+    expect(state()).toEqual(HOME);
+    loaded();
+    expect(state()).toEqual({ ...HOME, status: BROKEN });
+    const link = el('status').querySelector('a')!;
+    expect(link.textContent).toBe('Reload the page');
+    // An empty address is the page's own: following it loads the page again.
+    expect(link.getAttribute('href')).toBe('');
+  });
+
+  it('says so in place of "Looking up" on a link to a report whose script never came', () => {
+    const loaded = hold();
+    firstPaint(doc, '?u=someone', holding(null));
+    expect(state().status).toBe(LOOKING('someone'));
+    loaded();
+    expect(state()).toEqual({ compact: true, whatGone: true, report: false, status: BROKEN, box: 'someone' });
+  });
+
+  it('says so in place of a name that was waiting to be looked up', () => {
+    const loaded = hold();
+    submit('someone');
+    loaded();
+    expect(state().status).toBe(BROKEN);
+  });
+
+  it('says so under the form, and looks nothing up, when a name is submitted after that', () => {
+    const loaded = hold();
+    loaded();
+    el('status').innerHTML = '';
+    expect(submit('someone')).toBe(false);
+    // The page is folded away as for a lookup: on the home page the status is far below the form.
+    expect(state()).toEqual({ compact: true, whatGone: true, report: false, status: BROKEN, box: 'someone' });
+    expect(form().dataset.held).toBeUndefined();
+  });
+
+  it('says nothing when the page has loaded and the app has the form', () => {
+    const loaded = hold();
+    submit('someone');
+    takeForm(doc);
+    loaded();
+    expect(state().status).toBe(LOOKING('someone'));
   });
 });

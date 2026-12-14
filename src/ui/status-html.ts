@@ -28,5 +28,19 @@ export const stoppedHtml = (): string => `<p>Stopped. Enter a username to start 
 export const loadErrorHtml = (message: string): string =>
   `<div class="err"><p><b>Couldn't load games.</b> ${esc(message)}</p></div><p><button class="btn" type="button" id="retry">Try again</button></p>`;
 
+/**
+ * Said in place of the browser's own words when a part of the page that loads games did not
+ * arrive: the connection dropped, or a release replaced the file while the page was open.
+ * "Try again" asks for the file again.
+ */
+export const PART_MISSING = "Part of this page didn't download. Try again, or reload the page.";
+
+/**
+ * Said when the script that runs the page never started. Nothing on the page works without
+ * it, so this offers the one thing that can help.
+ */
+export const pageBrokenHtml = (): string =>
+  `<div class="err"><p><b>This page didn't finish loading.</b> Part of it didn't download. <a href="">Reload the page</a> to try again.</p></div>`;
+
 export const badUsernameHtml = (): string =>
   `<div class="err"><p>That doesn't look like a chess.com username.</p></div>`;

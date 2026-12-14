@@ -20,8 +20,9 @@ import { mockPlayers } from '../../src/fixtures/dev-server.ts';
 import { createMockApi, type MockPlayer } from '../../src/fixtures/mock-api.ts';
 import { sampleFetch } from '../../src/fixtures/sample.ts';
 import { FIXTURE_NOW } from '../../src/fixtures/standard.ts';
-import { startApp, type AppEnv, type Connect } from '../../src/ui/app.ts';
-import { firstPaint } from '../../src/ui/first-paint.ts';
+import { startApp, type AppEnv } from '../../src/ui/app.ts';
+import { firstPaint, holdForm } from '../../src/ui/first-paint.ts';
+import { connect, type Connect, type WorkerLike } from '../../src/worker/connect.ts';
 import { createHost, type HostDeps } from '../../src/worker/host.ts';
 import { fillPage } from '../../tools/page.ts';
 import { API } from './archives.ts';
@@ -62,6 +63,16 @@ export interface Visit {
   screen?: Screen;
   /** The new page only: the first time the sample report is built, nothing it asks for arrives. */
   sample?: 'fails-first';
+  /**
+   * The new page only: a worker whose file does not arrive the first `times` times it is
+   * started, as when the connection drops or a release has replaced the file.
+   */
+  workerMissing?: { which: 'loader' | 'sample'; times: number };
+  /**
+   * The new page only: the app's script has not arrived when the page opens. The test says
+   * what becomes of it, with `arrive()` or `scriptFails()` on the side.
+   */
+  script?: 'late';
 }
 
 export interface Side {
@@ -86,6 +97,10 @@ export interface Side {
    * had run and before the app started. A visitor on a slow connection sees this first.
    */
   firstPaint?: Snapshot;
+  /** The new page opened with `script: 'late'`: the app's script arrives now, and the page finishes loading. */
+  arrive?: () => void;
+  /** The new page opened with `script: 'late'`: the app's script never arrives, and the page finishes loading without it. */
+  scriptFails?: () => void;
   /** Tell the page its width may have changed. */
   resized(): void;
   /** Close the tab: storage goes back to the profile. */
@@ -224,19 +239,39 @@ export function openNew(v: Visit, profile: Profile): Side {
   const sleep = makeSleep(timers);
   const cache = idbCache(() => idbGlobals(profile));
   // What a worker is to the page: messages are copied as postMessage copies them, and
-  // each arrives in a turn of its own.
-  const connect =
-    (deps: (now: number) => HostDeps): Connect =>
-    (listen) => {
-      const host = createHost(deps, (m) => {
-        const copy = structuredClone(m);
-        clock.setTimeout(() => listen(copy), 0);
-      });
-      return (m) => {
-        const copy = structuredClone(m);
-        clock.setTimeout(() => host(copy), 0);
+  // each arrives in a turn of its own. The page's side of it is the site's own code
+  // (src/worker/connect.ts), so a worker that fails is handled here as it is in a browser.
+  const started = { loader: 0, sample: 0 };
+  const worker = (which: 'loader' | 'sample', deps: (now: number) => HostDeps): Connect =>
+    connect(() => {
+      let alive = true;
+      const w: WorkerLike = {
+        onmessage: null,
+        onerror: null,
+        terminate: () => {
+          alive = false;
+        },
+        postMessage: (m) => {
+          const copy = structuredClone(m);
+          clock.setTimeout(() => {
+            if (alive && host) host(copy);
+          }, 0);
+        },
       };
-    };
+      // A worker whose file does not arrive runs nothing, and the browser says so with an
+      // event that carries no words.
+      const missing = v.workerMissing?.which === which && started[which]++ < v.workerMissing.times;
+      if (missing) clock.setTimeout(() => w.onerror?.({}), 0);
+      const host = missing
+        ? null
+        : createHost(deps, (m) => {
+            const copy = structuredClone(m);
+            clock.setTimeout(() => {
+              if (alive) w.onmessage?.({ data: copy });
+            }, 0);
+          });
+      return w;
+    });
   const resizers: (() => void)[] = [];
   let sampleLoads = 0;
   const env: AppEnv = {
@@ -249,8 +284,13 @@ export function openNew(v: Visit, profile: Profile): Side {
     setTimeout: clock.setTimeout,
     onResize: (fn) => resizers.push(fn),
     log: (text) => o.logs.push(`info: ${text}`),
-    loader: connect(() => ({ net: { fetch: o.net.fetch, sleep }, cache, api: API, clock: clock.now })),
-    sampleLoader: connect((now) => ({
+    loader: worker('loader', () => ({
+      net: { fetch: o.net.fetch, sleep },
+      cache,
+      api: API,
+      clock: clock.now,
+    })),
+    sampleLoader: worker('sample', (now) => ({
       net: {
         fetch:
           v.sample === 'fails-first' && !sampleLoads++
@@ -268,7 +308,16 @@ export function openNew(v: Visit, profile: Profile): Side {
     }),
   };
   // src/boot.ts, which the build writes into the page. A browser carries on if it throws.
+  // The window's "load" event is the test's to send: a browser sends it once the app's script
+  // has run or has failed to arrive, and jsdom knows nothing of that script.
+  const onLoad: (() => void)[] = [];
+  const loaded = (): void => onLoad.forEach((f) => f());
   try {
+    holdForm(doc, {
+      addEventListener: (type: string, f: () => void) => {
+        if (type === 'load') onLoad.push(f);
+      },
+    } as Pick<Window, 'addEventListener'>);
     firstPaint(doc, window.location.search, () => window.localStorage);
   } catch {
     // The app below meets the same trouble and reports it.
@@ -286,13 +335,23 @@ export function openNew(v: Visit, profile: Profile): Side {
     },
   };
   side.firstPaint = snapshot(side);
-  // The app paints the same things again when it starts. From here on, every write is the app's.
-  o.writes.length = 0;
-  // src/main.ts. A script that throws stops there, and the page stays as it is.
-  try {
-    startApp(env);
-  } catch (e) {
-    o.errors.push(kindOf(e));
+  // src/main.ts. A script that throws stops there, and the page stays as it is. Either way
+  // the page has then finished loading.
+  const arrive = (): void => {
+    try {
+      startApp(env);
+    } catch (e) {
+      o.errors.push(kindOf(e));
+    }
+    loaded();
+  };
+  if (v.script === 'late') {
+    side.arrive = arrive;
+    side.scriptFails = loaded;
+  } else {
+    // The app paints the same things again when it starts. From here on, every write is the app's.
+    o.writes.length = 0;
+    arrive();
   }
   return side;
 }

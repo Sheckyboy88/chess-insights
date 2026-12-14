@@ -9,18 +9,25 @@ import type { Filters, Profile, SessionGame, Stats } from '../core/types.ts';
 import { monthOf } from '../data/months.ts';
 import type { FromWorker, ToWorker } from '../data/protocol.ts';
 import type { Engine } from '../engine/engine.ts';
+import type { Connect } from '../worker/connect.ts';
 import { engineErrorHtml, enginePhaseHtml, engineResultHtml, type CheckedGame } from './engine-html.ts';
 import { filtersView } from './filters-html.ts';
-import { acceptUsername, linkTarget, paintLoading, paintRecent, showStatus } from './first-paint.ts';
+import {
+  acceptUsername,
+  linkTarget,
+  paintLoading,
+  paintRecent,
+  showStatus,
+  takeForm,
+} from './first-paint.ts';
 import { ratingChart } from './rating-chart.ts';
 import { rememberUser } from './recent.ts';
 import { engineLosses, reportView } from './report-html.ts';
 import { sampleBannerHtml, sampleLoadingHtml, sampleLookupHtml } from './sample-html.ts';
-import { loadErrorHtml, loadingHtml, lookingUpHtml, stoppedHtml } from './status-html.ts';
+import { loadErrorHtml, loadingHtml, lookingUpHtml, PART_MISSING, stoppedHtml } from './status-html.ts';
 import { whoHtml } from './who-html.ts';
 
-/** A connection to a worker: hand it a listener, get back a way to send. */
-export type Connect = (listen: (m: FromWorker) => void) => (m: ToWorker) => void;
+export type { Connect };
 
 export interface AppEnv {
   doc: Document;
@@ -78,49 +85,87 @@ export function startApp(env: AppEnv): void {
   };
 
   // ---------- loading ----------
-  /** The load in progress or last finished: its id, who it is for, and where its messages go. */
+  /** The newest load, in progress or finished: its id, who it is for, and where its messages go. */
   let load: { id: number; user: string; sample: boolean; send: (m: ToWorker) => void } | null = null;
+  /** Every load that has been started and has not ended: who it is for, and which worker has it. */
+  const going = new Map<number, { user: string; sample: boolean }>();
   let seq = 0;
   let engineSeq = 0;
   const waitingMoves = new Map<
     number,
-    { res: (m: FromWorker & { type: 'moves' }) => void; rej: (e: Error) => void }
+    { sample: boolean; res: (m: FromWorker & { type: 'moves' }) => void; rej: (e: Error) => void }
   >();
 
-  const onMessage = (m: FromWorker): void => {
-    if (m.type === 'moves' || m.type === 'moves-error') {
-      const w = waitingMoves.get(m.id);
-      waitingMoves.delete(m.id);
-      if (w) {
-        if (m.type === 'moves') w.res(m);
-        else w.rej(new Error(m.message));
+  /** What a worker says. `sample` tells which worker: the sample's, or the one that loads accounts. */
+  const onMessage =
+    (sample: boolean) =>
+    (m: FromWorker): void => {
+      if (m.type === 'moves' || m.type === 'moves-error') {
+        const w = waitingMoves.get(m.id);
+        waitingMoves.delete(m.id);
+        if (w) {
+          if (m.type === 'moves') w.res(m);
+          else w.rej(new Error(m.message));
+        }
+        return;
       }
-      return;
-    }
-    // A load that was stopped says so even after another has started, as it always has.
-    if (m.type === 'stopped') {
-      showStatus(doc, stoppedHtml());
-      return;
-    }
-    if (!load || m.id !== load.id) return;
-    if (m.type === 'progress')
-      showStatus(doc, load.sample ? sampleLoadingHtml({ ...m }) : loadingHtml({ ...m }));
-    else if (m.type === 'error') showStatus(doc, loadErrorHtml(m.message));
-    else {
-      try {
-        finish(load.user, load.sample, m);
-      } catch (e) {
-        showStatus(doc, loadErrorHtml((e as Error).message || String(e)));
+      if (!load) return;
+      const user = going.get(m.id)?.user ?? load.user;
+      // Anything but progress is the last word on its load.
+      if (m.type !== 'progress') going.delete(m.id);
+      // A reply about a load that a newer load has replaced.
+      //
+      // From the worker that has the newer load, it is acted on as it comes. The old page was
+      // one script, and a load that had been replaced went on writing to the page as it wound
+      // down: it said "Stopped", or, when every month was in the cache and nothing was left to
+      // ask for, it drew its report and took first place in the recent list. A worker sends
+      // its replies in the order the old page did those things, so the page still does them
+      // in that order. The roadmap lists this as a defect of the old page that step 2 kept.
+      //
+      // From the other worker it is dropped. Such a reply can come at any moment, even after
+      // the newer report is drawn, which nothing could do before there were two workers.
+      if (m.id !== load.id && sample !== load.sample) return;
+      if (m.type === 'progress') {
+        showStatus(doc, sample ? sampleLoadingHtml({ ...m }) : loadingHtml({ ...m }));
+        return;
       }
-    }
-  };
-  const sendLoader = env.loader(onMessage);
+      if (m.type === 'stopped') showStatus(doc, stoppedHtml());
+      else if (m.type === 'error') showStatus(doc, loadErrorHtml(m.message));
+      else {
+        try {
+          finish(user, sample, m);
+        } catch (e) {
+          showStatus(doc, loadErrorHtml((e as Error).message || String(e)));
+        }
+      }
+    };
+
+  /**
+   * A worker could not start, or stopped on an error of its own. It will answer nothing it was
+   * asked, so everything that waits on it ends here. `why` is the browser's text, and is empty
+   * when the worker's file did not arrive.
+   */
+  const onFailure =
+    (sample: boolean) =>
+    (why: string): void => {
+      const message = why || PART_MISSING;
+      for (const [id, w] of waitingMoves)
+        if (w.sample === sample) {
+          waitingMoves.delete(id);
+          w.rej(new Error(message));
+        }
+      const wasLoading = load !== null && load.sample === sample && going.has(load.id);
+      for (const [id, g] of going) if (g.sample === sample) going.delete(id);
+      if (wasLoading) showStatus(doc, loadErrorHtml(message));
+    };
+  const sendLoader = env.loader(onMessage(false), onFailure(false));
   let sendSample: ((m: ToWorker) => void) | null = null;
 
   function start(user: string, sample: boolean): void {
     if (load) load.send({ type: 'cancel' });
-    const send = sample ? (sendSample ??= env.sampleLoader(onMessage)) : sendLoader;
+    const send = sample ? (sendSample ??= env.sampleLoader(onMessage(true), onFailure(true))) : sendLoader;
     load = { id: ++seq, user, sample, send };
+    going.set(load.id, { user, sample });
     paintLoading(doc, sample ? sampleLookupHtml() : lookingUpHtml(user));
     send({ type: 'load', id: load.id, user, now: env.now() });
   }
@@ -228,7 +273,7 @@ export function startApp(env: AppEnv): void {
       const byUrl = new Map(sample.map((g) => [g.u, g]));
       const reply = await new Promise<FromWorker & { type: 'moves' }>((res, rej) => {
         const id = ++engineSeq;
-        waitingMoves.set(id, { res, rej });
+        waitingMoves.set(id, { sample: from ? from.sample : false, res, rej });
         (from ? from.send : sendLoader)({
           type: 'moves',
           id,
@@ -295,6 +340,9 @@ export function startApp(env: AppEnv): void {
     return link;
   }
 
+  // The form is the app's from here on. Had anything above failed, the form would still be
+  // held, and the lines that hold it would say that the page did not finish loading.
+  const held = takeForm(doc);
   $('#go')!.addEventListener('submit', (e) => {
     e.preventDefault();
     go($<HTMLInputElement>('#user')!.value);
@@ -349,6 +397,16 @@ export function startApp(env: AppEnv): void {
       drawRating();
     }
   });
+  // A name submitted before this script arrived comes before whatever the address asks for,
+  // and is looked up even when drawing the recent list throws on what the browser has stored.
+  if (held) {
+    try {
+      paintRecent(doc, store);
+    } finally {
+      go(held);
+    }
+    return;
+  }
   paintRecent(doc, store);
   const target = linkTarget(env.location.search);
   if (target && 'user' in target) go(target.user);

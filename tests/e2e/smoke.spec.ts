@@ -4,7 +4,7 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { networkInterfaces } from 'node:os';
-import { expect, NEW, note, openReport, runEngine, test, USERS } from './support/site.ts';
+import { expect, lose, NEW, note, openReport, PARTS, runEngine, test, USERS } from './support/site.ts';
 
 test('a request the stand-ins do not answer never leaves the browser', async ({ browser }, info) => {
   // The browsers are started with a proxy where nothing listens (playwright.config.ts). This
@@ -107,4 +107,44 @@ test("a username opens its report, and a second visit reads the browser's cache"
     expect(again).toEqual([`/pub/player/${user}/games/2026/12`]);
   else expect([1, 12]).toContain(again.length);
   expect(net.console.filter((l) => l.startsWith('error:'))).toEqual([]);
+});
+
+// The page is a page, a script and two workers, and any of them can fail to arrive. How a
+// browser says so is its own business, so these two run in every browser. The rest of what
+// happens then is in tests/e2e/parts.spec.ts.
+
+test('a worker that does not arrive is said to be missing, and "Try again" asks for it again', async ({
+  visitor,
+}) => {
+  const { page, context, net } = await visitor();
+  const lost = await lose(context, PARTS.loader, 1);
+  await page.goto(`${NEW}?u=${USERS[300]}`);
+  await expect(page.locator('#status .err')).toHaveText(
+    "Couldn't load games. Part of this page didn't download. Try again, or reload the page.",
+  );
+  expect(lost.asked).toBe(1);
+  expect(net.api.log).toEqual([]);
+  await page.locator('#retry').click();
+  await expect(page.locator('#report')).toBeVisible({ timeout: 120_000 });
+  await expect(page.locator('#who h2')).toHaveText(USERS[300]);
+  expect(lost.asked).toBe(2);
+});
+
+test('a script that does not arrive is said to be missing, and the link there loads the page again', async ({
+  visitor,
+}) => {
+  const { page, context, net } = await visitor();
+  const lost = await lose(context, PARTS.script, 1);
+  await page.goto(`${NEW}?u=${USERS[300]}`);
+  await expect(page.locator('#status')).toHaveText(
+    "This page didn't finish loading. Part of it didn't download. Reload the page to try again.",
+  );
+  await expect(page.locator('#report')).toBeHidden();
+  expect(lost.asked).toBe(1);
+  expect(net.api.log).toEqual([]);
+  await page.locator('#status a').click();
+  await expect(page.locator('#report')).toBeVisible({ timeout: 120_000 });
+  await expect(page.locator('#who h2')).toHaveText(USERS[300]);
+  expect(page.url()).toBe(`${NEW}?u=${USERS[300]}`);
+  expect(lost.asked).toBe(2);
 });

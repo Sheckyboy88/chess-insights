@@ -2,11 +2,15 @@
 // They live apart from the app because the page runs them twice: a few lines inlined in the
 // HTML apply them before the first paint, so that a shared link opens in its loading state,
 // and the app applies them again when it starts.
+//
+// The inlined lines also look after the page until the app's script has arrived, which the
+// old page never had to wait for, because its script was in the page: they keep the form from
+// being sent off by the browser, and they say so if the script never comes.
 
 import { cleanUser, isUsername } from '../core/username.ts';
 import { readRecent, recentHtml } from './recent.ts';
 import { sampleLookupHtml } from './sample-html.ts';
-import { badUsernameHtml, lookingUpHtml } from './status-html.ts';
+import { badUsernameHtml, lookingUpHtml, pageBrokenHtml } from './status-html.ts';
 
 type Store = Pick<Storage, 'getItem'>;
 
@@ -54,7 +58,57 @@ export function linkTarget(search: string): { user: string } | { sample: true } 
   return null;
 }
 
-/** Everything the inlined lines do. `storage` is a function because touching localStorage can throw. */
+/**
+ * Hold the form until the app is there to take it.
+ *
+ * Without this, a name submitted before the app's script arrives is sent off by the browser
+ * itself: the page loads again at an address the site does not read, and the name is lost.
+ * Held, the name is shown as being looked up and is kept on the form, where the app finds it
+ * when it starts (`takeForm`).
+ *
+ * If the page has finished loading and the app still has not taken the form, its script did
+ * not arrive or could not run. The page then says so, where it would otherwise show "Looking
+ * up" for ever. On the home page that sentence is below everything else, and the page is left
+ * to be read. A name submitted after that folds the page away as a lookup does, and the
+ * sentence is then under the form. `win` is the window, whose `load` event comes after every
+ * script of the page has run or failed.
+ */
+export function holdForm(doc: Document, win: Pick<Window, 'addEventListener'>): void {
+  const form = el(doc, 'go') as HTMLFormElement;
+  let broken = false;
+  const hold = (e: Event): void => {
+    e.preventDefault();
+    if (broken) {
+      // Folded away as for a lookup, so that the sentence is under the form and not far below it.
+      paintLoading(doc, pageBrokenHtml());
+      return;
+    }
+    const u = acceptUsername(doc, (el(doc, 'user') as HTMLInputElement).value);
+    if (!u) return;
+    form.dataset.held = u;
+    paintLoading(doc, lookingUpHtml(u));
+  };
+  form.onsubmit = hold;
+  win.addEventListener('load', () => {
+    if (form.onsubmit !== hold) return;
+    broken = true;
+    showStatus(doc, pageBrokenHtml());
+  });
+}
+
+/**
+ * The app takes the form over. Returns the name that was submitted while the form was held,
+ * if one was.
+ */
+export function takeForm(doc: Document): string | null {
+  const form = el(doc, 'go') as HTMLFormElement;
+  form.onsubmit = null;
+  const held = form.dataset.held;
+  delete form.dataset.held;
+  return held || null;
+}
+
+/** Everything the inlined lines paint. `storage` is a function because touching localStorage can throw. */
 export function firstPaint(doc: Document, search: string, storage: () => Store): void {
   paintRecent(doc, { getItem: (k) => storage().getItem(k) });
   const target = linkTarget(search);

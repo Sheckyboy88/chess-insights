@@ -24,6 +24,12 @@ export interface Profile {
   /** localStorage, as the last visit left it. */
   storage: Map<string, string>;
   trouble: Trouble;
+  /**
+   * Called once, the next time a page opens its database, from inside that call. Reading the
+   * cache takes no time on a test's clock, and this is how a test does something while a page
+   * is in the middle of it.
+   */
+  onOpen?: () => void;
 }
 
 export const newProfile = (storage: Record<string, string> = {}, trouble: Trouble = {}): Profile => ({
@@ -56,7 +62,19 @@ export function idbGlobals(p: Profile): { indexedDB: IDBFactory; IDBKeyRange: ty
       } as unknown as IDBFactory,
       IDBKeyRange: FDBKeyRange,
     };
-  return { indexedDB: p.idb, IDBKeyRange: FDBKeyRange };
+  return {
+    // The pages use `open` and nothing else of it.
+    indexedDB: {
+      open: (name: string, version?: number) => {
+        const rq = p.idb.open(name, version);
+        const then = p.onOpen;
+        p.onOpen = undefined;
+        then?.();
+        return rq;
+      },
+    } as unknown as IDBFactory,
+    IDBKeyRange: FDBKeyRange,
+  };
 }
 
 const DB = 'chess-insights';

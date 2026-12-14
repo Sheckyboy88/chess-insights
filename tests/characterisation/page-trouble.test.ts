@@ -2,7 +2,7 @@
 // visitor stops it or starts another. See tests/support/twin.ts.
 
 import { describe, expect, it } from 'vitest';
-import { account, API, json, withAccounts } from '../support/archives.ts';
+import { account, API, download, json, standardPlayer, withAccounts } from '../support/archives.ts';
 import { Twin, ui, SITE, type Visit } from '../support/twin.ts';
 
 const U300 = 'synthetic-player-300-games';
@@ -228,6 +228,39 @@ describe('months that cannot be loaded', () => {
     await t.close();
   });
 
+  it('loses a whole month to one game in it that cannot be read, as it always has', async () => {
+    // A defect kept on purpose, and listed in the roadmap. The month's other games are good,
+    // and a page that left out only the one it could not read would show them.
+    const MAY = '2026/05';
+    const month = download(standardPlayer(300)).months.find((m) => m.ym === MAY)!;
+    // The month's games that the report counts: the archive holds a few variant games as well.
+    const counted = month.games.filter((g) => g.rules === 'chess').length;
+    expect(counted).toBeGreaterThan(20);
+    const body = { games: [...month.games, { white: { username: U300 }, black: {}, pgn: 5 }] };
+    const visit: Visit = {
+      url: `${SITE}?u=${U300}`,
+      net: { respond: (path) => (path === `${PLAYER}/games/${MAY}` ? json(body) : undefined) },
+    };
+    const t = await Twin.open(visit);
+    await t.finish();
+    expect(t.text('#who p')).toBe(`${300 - counted} games from Jan 2026 to Dec 2026 · member since 2026`);
+    expect(t.text('.warn')).toContain(`Couldn't load 1 month (${MAY}), so those games are missing.`);
+    // The month was asked for once. It was not asked for again, as a month is that fails to arrive.
+    const asked = (twin: Twin): number =>
+      twin.old.net.log.filter((r) => r.url.endsWith(`/games/${MAY}`)).length;
+    expect(asked(t)).toBe(1);
+    await t.close();
+
+    // Nothing of it is kept, so the next visit asks for it again, and loses it again.
+    const again = await Twin.open(visit, t.profiles);
+    await again.finish();
+    expect(asked(again)).toBe(1);
+    // That month, and December, which is never kept while it is the month of the visit.
+    expect(again.old.net.log).toHaveLength(2 + 2);
+    expect(again.text('.warn')).toContain(`Couldn't load 1 month (${MAY}), so those games are missing.`);
+    await again.close();
+  });
+
   it('when the list of archives has addresses the page does not expect', async () => {
     const t = await load(U300, {
       net: {
@@ -361,6 +394,62 @@ describe('stopping a load, and starting another', () => {
     await t.finish();
     expect(t.text('#who h2')).toBe(U300);
     expect(t.old.doc.querySelector('[data-cls="all"]')!.getAttribute('aria-checked')).toBe('true');
+    await t.close();
+  });
+
+  it('draws a replaced name after all when every month of it was in the cache, as it always has', async () => {
+    // The old page stopped a load through its requests and in no other way. A name whose
+    // months are all over and all in the cache asks for nothing once it has its list of
+    // archives, so a second name typed while it reads the cache does not stop it: its report
+    // is drawn, and it takes first place in the recent list. Odd, recorded in the roadmap,
+    // unchanged here.
+    const U3000 = 'synthetic-player-3000-games';
+    const AWKWARD = 'synthetic-awkward-archive-1';
+    const FEBRUARY = Date.UTC(2027, 1, 15, 12);
+    const earlier = await Twin.open({ url: `${SITE}?u=${U300}`, now: FEBRUARY });
+    await earlier.finish();
+    await earlier.act('a second name', (s) => ui.submit(s, AWKWARD));
+    await earlier.finish();
+    expect(earlier.text('#recent')).toBe(`Recent: ${AWKWARD}${U300}`);
+    await earlier.close();
+
+    const t = await Twin.open({ now: FEBRUARY + 3_600_000, ...slow }, earlier.profiles);
+    // Reading the cache takes no time on the test's clock. The second name is typed from
+    // inside the read: as the page opens its database, which it does once, for the first name.
+    const typed = { old: 0, new: 0 };
+    for (const side of [t.old, t.neu])
+      side.profile.onOpen = () => {
+        typed[side.kind]++;
+        ui.submit(side, U3000);
+      };
+    await t.act('pressing the name that is all in the cache', (s) =>
+      ui.click(s, `#recent [data-u="${U300}"]`),
+    );
+    // Its profile and its list of archives take 50 ms each.
+    await t.wait(99);
+    expect(typed).toEqual({ old: 0, new: 0 });
+    await t.wait(1);
+    expect(typed).toEqual({ old: 1, new: 1 });
+    // The first name asked for its profile and its list and nothing more. The second has asked for its profile.
+    expect(t.old.net.log.map((r) => r.url.split('/pub/player/')[1])).toEqual([
+      U300,
+      `${U300}/games/archives`,
+      U3000,
+    ]);
+    // The first name's report is on the page, with nothing to say that another is on its way.
+    expect(t.text('#who h2')).toBe(U300);
+    expect(t.has('#report[hidden]')).toBe(false);
+    expect(t.status).toBe('');
+    expect(t.text('#recent')).toBe(`Recent: ${U300}${AWKWARD}`);
+    expect(t.old.doc.querySelector<HTMLInputElement>('#user')!.value).toBe(U3000);
+    // Then the second name's progress shows above the first name's report.
+    await t.wait(100);
+    expect(t.status).toMatch(/^Loading games for synthetic-player-3000-games/);
+    expect(t.text('#who h2')).toBe(U300);
+    expect(t.has('#report[hidden]')).toBe(false);
+    await t.finish();
+    expect(t.text('#who h2')).toBe(U3000);
+    expect(JSON.parse(t.old.window.localStorage.getItem('ci-users')!)).toEqual([U3000, U300, AWKWARD]);
     await t.close();
   });
 
