@@ -70,7 +70,7 @@ The full working method is Part 1 of the playbook. In short:
 
 ## Run, test, deploy
 
-**Install.** Node 22 (see `.nvmrc`), then `npm ci`. The site itself has no dependencies. Everything in `package.json` is for building and testing.
+**Install.** Node 22, at 22.22.2 or later (`.nvmrc` names the line, and `package.json` the version, which jsdom needs for the page tests), then `npm ci`. The site itself has no dependencies. Everything in `package.json` is for building and testing.
 
 **Run.**
 
@@ -80,7 +80,7 @@ The full working method is Part 1 of the playbook. In short:
   - `synthetic-no-games-yet`, `synthetic-two-months-fail`, `synthetic-archives-refused`, `synthetic-rate-limited-once` and `synthetic-connection-drops` fail in the ways chess.com can.
   - `synthetic-awkward-archive-1` is a small archive written by hand, full of games that are hard to read.
 - `?sample` opens the sample report, in development and on the live site. It is the 3,000-game fixture, written in the visitor's browser.
-- `LIVE_API=1 npm run dev` points development at chess.com itself. Use it only in an ordinary browser on a personal machine, never on a cloud machine and never in CI.
+- `LIVE_API=1 npm run dev` points development at chess.com itself. Use it only in an ordinary browser on a personal machine, never on a cloud machine and never in CI. Only the value `1` does this. Any other value, an empty one included, leaves development on the stand-in.
 - `npm run build` writes the site to `dist/`, and `npm run preview` serves that build on port 8000. A build talks to chess.com, so on a cloud machine only its sample report loads.
 
 What is in the fixtures, and what is planted in them, is in [src/fixtures/README.md](src/fixtures/README.md).
@@ -91,12 +91,12 @@ What is in the fixtures, and what is planted in them, is in [src/fixtures/README
 |---|---|
 | `npm run lint` | ESLint and Prettier. |
 | `npm run typecheck` | TypeScript, as three projects: the tools and tests, the page, the workers. |
-| `npm test` | Vitest: the unit tests and the characterisation tests. About half a minute. |
+| `npm test` | Vitest: the unit tests and the characterisation tests. About a minute. |
 | `npm run test:build` | Tests of what `npm run build` wrote into `dist/`. Build first. |
-| `npm run e2e` | Builds, then runs Playwright: the build in Chromium, beside the page as it was before step 2, and development mode. About four minutes. |
+| `npm run e2e` | Builds, then runs Playwright: the build in Chromium, beside the page as it was before step 2, and development mode. Then it writes the pictures, as `npm run screenshots` does. About four minutes. |
 | `npm run check` | All of the above, in the order CI runs them. |
-| `npm run screenshots` | Builds, then writes the before and after pictures for a pull request into `tests/screenshots/`. |
-| `npm run audit:mutations` | Makes small deliberate mistakes in the analysis, one at a time, and lists any that no test notices. About an hour and a half on four cores. Not part of CI. |
+| `npm run screenshots` | Builds, then writes the before and after pictures for a pull request into `tests/screenshots/`, one at a time: 51 pictures in about four minutes. |
+| `npm run audit:mutations` | Makes small deliberate mistakes in the analysis, one at a time, and lists any that no test notices. Over an hour on four cores. Not part of CI. The last result is in `tests/README.md`. |
 | `npm run goldens` | Rewrites the golden files from the old code. Run it only when a fixture changes. |
 | `npm run fixtures:pool` | Rebuilds the pool of legal games the fixtures are cut from. |
 
@@ -104,15 +104,17 @@ What is in the fixtures, and what is planted in them, is in [src/fixtures/README
 - `@playwright/test` is pinned to the version whose Chromium a cloud session already has. Do not run `playwright install` in a cloud session. CI installs Firefox and WebKit too and runs the smoke tests in them.
 - The golden files in `tests/characterisation/golden/` are written from the old code only. Never write one from the new code.
 
-**Screenshots in a pull request.** GitHub's API cannot attach an image, and the pictures are not kept in the repository (about 12 MB for a set). Run `npm run screenshots`, commit the pictures to the pull request's branch with `git add -f tests/screenshots`, link them in the pull request by that commit's hash (`https://raw.githubusercontent.com/Sheckyboy88/chess-insights/<hash>/tests/screenshots/<name>.png`), then delete them in the next commit. The squash merge leaves them out of `main`, and the links keep working because the pull request keeps its commits. CI also uploads its own set as an artifact on every run.
+**Screenshots in a pull request.** GitHub's API cannot attach an image, and the pictures are not kept in the repository (about 28 MB for a set). Run `npm run screenshots`, commit the pictures to the pull request's branch with `git add -f tests/screenshots`, link them in the pull request by that commit's hash (`https://raw.githubusercontent.com/Sheckyboy88/chess-insights/<hash>/tests/screenshots/<name>.png`), then delete them in the next commit. The squash merge leaves them out of `main`, and the links keep working because the pull request keeps its commits. CI also uploads its own set as an artifact on every run.
 
 **Deploy.** GitHub Pages publishes what the workflow in `.github/workflows/ci.yml` builds. A merge to `main` is a deploy.
 
 1. The `check` job runs lint, types, tests, the build and the end-to-end tests.
 2. On `main`, the `deploy` job publishes `dist/`. It first asks GitHub whether Pages is set to publish from GitHub Actions, and refuses to deploy if it is not.
-3. The `verify-live` job then loads the live site from GitHub's runner. It waits for the new commit's stamp (`version.json`), compares every file with the build byte for byte, opens the home page and the sample report, and runs the engine on the sample. A cloud session cannot reach `github.io`, so this job is the check of the live site. Read its result with `gh api repos/Sheckyboy88/chess-insights/actions/runs?branch=main`.
+3. The `verify-live` job then loads the live site from GitHub's runner. It waits for the new commit's stamp (`version.json`), compares every file with the build byte for byte, waits until the address visitors use serves the new page and not a copy kept from before, opens the home page and checks that the worker that loads games has started, opens the sample report, and runs the engine on the sample. Its checks run in that order and stop at the first that fails. It refuses to pass unless the workflow has told it which commit and which files to expect. A cloud session cannot reach `github.io`, so this job is the check of the live site. Read its result with `gh api repos/Sheckyboy88/chess-insights/actions/runs?branch=main`.
 
-If a deploy breaks the site, revert the pull request on `main`: the push publishes the code as it was before. The one exception is step 2 itself. Reverting step 2 would remove the workflow, and nothing would publish. The way back to the page as it was before step 2 is the workflow's manual run: Actions → CI → Run workflow → branch `main` → publish `page-before-step-2`. It publishes `tests/legacy/index.html` and the engine.
+If a deploy breaks the site, revert the pull request on `main`: the push publishes the code as it was before. The one exception is step 2 itself. Reverting step 2 would remove the workflow, and nothing would publish. The way back to the page as it was before step 2 is the workflow's manual run: Actions → CI → Run workflow → branch `main` → publish `page-before-step-2`. It publishes `tests/legacy/index.html` and the engine. It starts at once, and cancels a run of `main` that is still going. The old page then stays only until the next push to `main`, which publishes `main` again, so merge nothing but the fix until the fix is in.
+
+Running an earlier run of `main` again ("Re-run all jobs" on a commit that is no longer the newest) publishes that earlier commit. Do it only to go back on purpose.
 
 Never set the Pages source back to "Deploy from a branch". The repository root is source code now, and Pages would serve it as the site. Pages serves only `dist/`, so documents in the repository are no longer on the live site.
 
@@ -128,16 +130,16 @@ A static site: Vite 8 and TypeScript 6 (strict), built to `dist/`, with no serve
 | `src/config/site.ts` | The name, in one place. A test fails if it is written anywhere else under `src/` or in `index.html`. |
 | `src/core/` | The analysis. Pure functions: no DOM, no network, no clock, no randomness (the linter refuses them here). `parse.ts` and `pgn.ts` turn one archive game into a compact record, `openings.ts` names openings, `sessions.ts` numbers sittings, `stats.ts` aggregates, `findings.ts` writes the sentences, `filters.ts` applies the filter bar, `engine-math.ts` supports the engine check. |
 | `src/data/` | Getting games. `api.ts` asks for JSON with retries, `cache.ts` is the IndexedDB cache, `months.ts` decides which months to fetch and which may be cached, `loader.ts` loads a player, `protocol.ts` is the messages between the page and the worker. |
-| `src/worker/` | `host.ts` answers the page's messages. `loader.worker.ts` runs it against chess.com (or the mock in development). `sample.worker.ts` runs it against a career written on the spot, for the sample report. |
-| `src/ui/` | The interface. `app.ts` holds the state and the event handlers. The other files are pure builders of HTML (`report-html.ts`, `engine-html.ts`, `filters-html.ts`, `who-html.ts`, `status-html.ts`, `sample-html.ts`) and geometry (`rating-chart.ts`). `first-paint.ts` is what the page does at once when a lookup starts. |
+| `src/worker/` | `host.ts` answers the page's messages. `loader.worker.ts` runs it against chess.com (or the mock in development). `sample.worker.ts` runs it against a career written on the spot, for the sample report. `connect.ts` is the page's end of a worker: it starts one, tells the page when it has failed, and starts another the next time something is asked of it. |
+| `src/ui/` | The interface. `app.ts` holds the state and the event handlers. The other files are pure builders of HTML (`report-html.ts`, `engine-html.ts`, `filters-html.ts`, `who-html.ts`, `status-html.ts`, `sample-html.ts`) and geometry (`rating-chart.ts`). `first-paint.ts` is what the page does at once when a lookup starts, and what holds the form until the app is there to take it. |
 | `src/engine/engine.ts` | Stockfish in a Web Worker, spoken to in UCI. |
-| `src/boot.ts` | A few lines the build writes into the page itself, so that a shared link opens in its loading state before the script arrives. |
+| `src/boot.ts` | A few lines the build writes into the page itself. They hold the form, so that a name submitted before the script arrives is kept, and they open a shared link in its loading state at once. |
 | `src/main.ts` | Start-up: connects the page to its workers and the engine, and starts the app. |
 | `src/fixtures/` | The generator of synthetic careers, the three standard fixtures, the mock API and the sample report's data. See its README. |
 | `src/styles.css`, `src/fonts.css`, `src/fonts/` | The stylesheet as the old page had it, and Inter and Space Grotesk served by the site itself. |
 | `public/` | Copied into the build as it is: the Stockfish 18 lite build with its GPLv3 licence, and the font licences. |
 | `tests/` | See `tests/README.md`. `tests/legacy/index.html` is the page as it was before step 2, frozen byte for byte. |
-| `tools/` | `page.ts` (fills the page's blanks), `static-server.ts` (serves the build and the frozen page to the end-to-end tests), `build-pool.ts` (plays out the pool of legal games), `mutation-audit.ts`. |
+| `tools/` | `page.ts` (fills the page's blanks), `dev-api.ts` (which API a build or a development server talks to), `static-server.ts` (serves the build and the frozen page to the end-to-end tests), `build-pool.ts` (plays out the pool of legal games), `mutation-audit.ts`. |
 
 How a report is made:
 
@@ -147,6 +149,12 @@ How a report is made:
 4. The engine check asks the worker for the full moves of the last 5, 10 or 20 losses (the compact record keeps only the first 8 plies, so the months are downloaded again), and `engine.ts` evaluates each position at `go depth 12 movetime 400`.
 
 The sample report (`?sample`) goes through the same code. Its worker stands in for `fetch` with the 3,000-game fixture, moved forward in whole weeks so that it ends within a week of the visit. It sends no request, caches nothing, and is never added to the recent list.
+
+The page arrives as four files (the page, its script and two workers), and a visitor can have some without the others. When one does not arrive:
+
+- A worker that does not arrive, or cannot start, ends the lookup that was waiting for it. The page says "Couldn't load games. Part of this page didn't download. Try again, or reload the page." with "Try again", and the next message to that worker starts a new one (`connect.ts`).
+- Until the script starts, the lines in the page hold the form: a name submitted then is shown as being looked up, and is looked up when the script takes the form. If the page finishes loading and the script has not started, the page says "This page didn't finish loading" and offers a link that loads it again (`first-paint.ts`).
+- An answer about a lookup that has since been replaced is dropped if it comes from the other worker. From the same worker it is acted on, as the old page acted on it. The roadmap lists that as a defect to fix in step 3.
 
 What the browser stores, unchanged from before step 2, so that a returning visitor's cache still works:
 
@@ -159,7 +167,7 @@ Where the page sends requests: `api.chess.com` (profile, archive list, monthly a
 Build settings that are there on purpose (`vite.config.ts`):
 
 - Relative addresses, so the site works under `/chess-insights/` and anywhere else.
-- A JavaScript target of ES2018, and `tsconfig.app.json` names the ES2018 library, so the compiler refuses a newer built-in. The site runs where the old page ran (Chrome 64, Firefox 69, Safari 13.1).
+- A JavaScript target of ES2018, and `tsconfig.app.json` names the ES2018 library, so the compiler refuses a newer built-in. The site runs where the old page ran (Chrome 66, Firefox 69, Safari 13.1).
 - The stylesheet is shipped as written. Vite's CSS minifier rewrites `(max-width:820px)` into a syntax that Safari before 16.4 ignores.
 - The scripts are made smaller but their names are kept. Where the old page showed the browser's own error text, that text names a variable, and the same text is still shown.
 - The workers are classic scripts in the build, because module workers need Safari 15 and Firefox 114. In development they are module workers, because the development server serves a worker as separate modules.
@@ -190,3 +198,10 @@ Oldest first. One line each: date, decision, reason, who decided.
 - 2026-12-13. In a fixture, a player has a hidden strength, opponents are matched to the rating the archive shows, and each result is drawn from a stated probability before the game's ending is chosen. The truth is kept beside every game, so an analysis can be tested against what was really planted. (Step 2.)
 - 2026-12-13. The sample report is the 3,000-game fixture under the name "Sample Player", moved in whole weeks so that it ends within a week of the visit, and labelled as synthetic above the report and while it builds. The line that offers it shows on the home page only, so every other page looks as it did. (The owner asked for a sample one click from the home page. Step 2 chose the details.)
 - 2026-12-13. Screenshots are not kept in the repository. A pull request shows them from a commit on its own branch that is deleted before the merge. (Step 2 default. The owner can overrule it.)
+- 2026-12-14. A part of the page that does not arrive is said, and never waited for. A worker that fails ends its lookup with a sentence and "Try again". A few lines in the page hold the form until the script takes it, and say so if it never does. The old page was one file and had no such state, so beside the sample report these are the only new things a visitor can meet. (Step 2, after its reviewers showed a page that waited for ever. The owner can overrule the wording.)
+- 2026-12-14. An answer about a lookup that has been replaced is acted on when it comes from the same worker, as the old page acted on it, and dropped when it comes from the other worker. The first keeps a defect of the old page for step 3, which rebuilds loading. The second is new, because the old page was one script and could not be sent such an answer. (Step 2.)
+- 2026-12-14. The check of the live site fails unless it is told which commit and which files to expect, runs its checks in order and stops at the first that fails. A check that can pass without checking is worse than none. (Step 2.)
+- 2026-12-14. A figure about a fixture that is written in a document is worked out again by a test (`tests/unit/fixtures/document.test.ts`). Several statements in the first version of `src/fixtures/README.md` were wrong and no test noticed. (Step 2.)
+- 2026-12-14. The audit of the analysis's tests made 784 deliberate mistakes. The 27 that no test notices are written down in `tests/README.md`, each with the reason no test can. A later audit starts from that list. (Step 2.)
+- 2026-12-14. The screenshots run waits for the comparisons to finish, and `npm run screenshots` takes its pictures one at a time. Stockfish is given 400 ms for a position, and gives the same answer twice only when it has a processor to itself. (Step 2.)
+- 2026-12-14. Development talks to chess.com only when `LIVE_API` is exactly `1`, and in every other case its worker refuses to fetch from another origin. A setting that a typing mistake could switch on would one day send requests from a cloud machine. (Step 2.)

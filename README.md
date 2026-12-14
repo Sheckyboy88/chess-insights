@@ -26,7 +26,7 @@ The engine is Stockfish 18 lite (WebAssembly), in `public/engine/`.
 
 ## Develop
 
-Node 22, then:
+Node 22, at 22.22.2 or later, then:
 
 ```
 npm ci
