@@ -9,7 +9,19 @@
 import { mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { Page } from '@playwright/test';
-import { expect, lose, NEW, OLD, PARTS, runEngine, settled, test, USERS, type Look } from './support/site.ts';
+import {
+  capture,
+  expect,
+  lose,
+  NEW,
+  OLD,
+  PARTS,
+  runEngine,
+  settled,
+  test,
+  USERS,
+  type Look,
+} from './support/site.ts';
 
 const DIR = fileURLToPath(new URL('../screenshots/', import.meta.url));
 mkdirSync(DIR, { recursive: true });
@@ -25,8 +37,10 @@ const SITES = { before: OLD, after: NEW } as const;
 const SIZES = [300, 3000, 20000] as const;
 
 async function save(page: Page, name: string): Promise<void> {
-  await settled(page);
-  await page.screenshot({ path: `${DIR}${name}.png`, fullPage: true, animations: 'disabled' });
+  await capture(page, async () => {
+    await settled(page);
+    return page.screenshot({ path: `${DIR}${name}.png`, fullPage: true, animations: 'disabled' });
+  });
 }
 const reportShown = (page: Page): Promise<void> =>
   expect(page.locator('#report')).toBeVisible({ timeout: 120_000 });
@@ -51,10 +65,12 @@ for (const look of Object.keys(NAMES) as Look[]) {
         await reportShown(page);
         await save(page, `report-${size}-${NAMES[look]}-${when}`);
         await runEngine(page, 5);
-        await settled(page);
-        await page
-          .locator('#c-eng')
-          .screenshot({ path: `${DIR}engine-${size}-${NAMES[look]}-${when}.png`, animations: 'disabled' });
+        await capture(page, async () => {
+          await settled(page);
+          return page
+            .locator('#c-eng')
+            .screenshot({ path: `${DIR}engine-${size}-${NAMES[look]}-${when}.png`, animations: 'disabled' });
+        });
       });
     }
   }

@@ -78,4 +78,20 @@ export default defineConfig(
     files: ['tests/**/*.ts', 'tools/**/*.ts', '*.config.ts', '*.config.js'],
     languageOptions: { globals: { ...globals.node } },
   },
+  {
+    // A picture in a browser test is taken inside capture(), which takes it again if the browser
+    // answers that it had none to give (tests/e2e/support/retake.ts).
+    files: ['tests/e2e/**/*.ts', 'tests/live/**/*.ts'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector:
+            'CallExpression[callee.property.name="screenshot"]:not(CallExpression[callee.name="capture"] *)',
+          message:
+            'Take the picture inside capture(page, () => ...), so that it is taken again if the browser had none to give.',
+        },
+      ],
+    },
+  },
 );

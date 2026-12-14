@@ -4,6 +4,7 @@
 import { writeFileSync } from 'node:fs';
 import type { Browser, Page, TestInfo } from '@playwright/test';
 import {
+  capture,
   expect,
   LOOKS,
   NEW,
@@ -95,11 +96,14 @@ export function reading(page: Page): Promise<Reading> {
 /**
  * A picture of the whole page, top to bottom, taken from the top: the row of filters stays
  * in view as a page scrolls, so where it is drawn depends on how far the page has scrolled.
+ * If the browser has no picture to give, the whole of this is done again (see retake.ts).
  */
-export async function picture(page: Page): Promise<Buffer> {
-  await page.evaluate(() => window.scrollTo(0, 0));
-  await settled(page);
-  return page.screenshot({ fullPage: true, animations: 'disabled', caret: 'hide' });
+export function picture(page: Page): Promise<Buffer> {
+  return capture(page, async () => {
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await settled(page);
+    return page.screenshot({ fullPage: true, animations: 'disabled', caret: 'hide' });
+  });
 }
 
 interface Difference {

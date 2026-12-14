@@ -18,6 +18,7 @@ import { createMockApi, type MockApi } from '../../../src/fixtures/mock-api.ts';
 import { FIXTURE_NOW, FIXTURES } from '../../../src/fixtures/standard.ts';
 import { API, ORIGIN } from './address.ts';
 import { FAKE_ENGINE } from './fake-engine.ts';
+import { gitHubWarning, retake } from './retake.ts';
 
 export { expect };
 export * from './address.ts';
@@ -348,6 +349,26 @@ export function cachedMonths(page: Page): Promise<string[]> {
 export function note(info: TestInfo, type: string, description: string): void {
   info.annotations.push({ type, description });
   console.info(`  ${info.project.name} · ${info.title} · ${type}: ${description}`);
+}
+
+/**
+ * Take a picture of `page` with `take`, and take it again if the browser answers that it had
+ * none to give: see retake.ts. `take` is the whole of the taking. Each time a picture has to
+ * be taken again is put on the record, and on GitHub it is a warning on the run's own page, so
+ * that nobody has to read a log to learn how often it happens.
+ */
+export function capture<T>(page: Page, take: () => Promise<T>): Promise<T> {
+  const info = base.info();
+  return retake(take, {
+    pause: (ms) => page.waitForTimeout(ms),
+    say: (what) => {
+      note(info, 'picture taken again', `${what}, at ${page.url()}`);
+      if (process.env.GITHUB_ACTIONS) {
+        const where = [info.project.name, ...info.titlePath].join(' › ');
+        console.info(gitHubWarning('A picture was taken again', `${where}: ${what}`));
+      }
+    },
+  });
 }
 
 /**
