@@ -282,11 +282,16 @@ export function spoiled(game: ArchiveGame, rng: Rng, others: readonly ArchiveGam
   return g;
 }
 
-/** What a call did: the value it gave, or the kind of error it threw. */
+/**
+ * What a call did: the value it gave, or the error it threw, by its kind and its words. The
+ * words count: where the page shows an error at all, it shows the browser's own text.
+ */
 export function outcome(f: () => unknown): { value: unknown } | { threw: string } {
   try {
     return { value: f() };
   } catch (e) {
-    return { threw: e instanceof Error ? e.constructor.name : typeof e };
+    return {
+      threw: e instanceof Error ? `${e.constructor.name}: ${e.message}` : `${typeof e}: ${String(e)}`,
+    };
   }
 }

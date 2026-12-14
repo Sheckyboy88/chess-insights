@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 import * as core from '../../src/core/index.ts';
-import type { Agg, Color } from '../../src/core/types.ts';
+import type { Agg, ArchiveGame, Color, OpeningSide, SessionGame, Stats } from '../../src/core/types.ts';
 import { BOOK } from '../../src/fixtures/book.ts';
 import { loadPool } from '../../src/fixtures/pool.ts';
 import { makeRng } from '../../src/fixtures/prng.ts';
@@ -11,6 +11,8 @@ import { download, SUBJECTS } from '../support/archives.ts';
 import { line, pretty } from '../support/canon.ts';
 import { outcome } from '../support/fuzz.ts';
 import { legacyCore } from '../support/legacy.ts';
+import { clock, noOpenings, plain } from '../support/numbers.ts';
+import { placed } from '../support/records.ts';
 
 const old = legacyCore();
 
@@ -305,6 +307,15 @@ describe('each function of the old analysis script, against the module that repl
       [[{ p: '' }]],
       [[{ p: 'e4' }, { p: 'd4' }]],
       [[{ p: 'e4 e5' }, { p: 'e4 c5' }]],
+      // Ten plies in common. A record keeps eight, and eight is as far as this looks.
+      [[{ p: 'e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O Be7' }, { p: 'e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O Be7' }]],
+      [
+        [
+          { p: 'e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O Be7' },
+          { p: 'e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O b5' },
+          { p: 'd4' },
+        ],
+      ],
     ];
     for (let i = 0; i < 400; i++) {
       // A few lines repeated in random proportion, so that "at least half" is often a near thing.
@@ -400,6 +411,9 @@ describe('each function of the old analysis script, against the module that repl
       [['e2e4', 'e7e5'], ['e4']],
       [['e2e4'], ['e4', 'e5']],
       [['e2e3'], ['e4']],
+      // Fewer moves decoded than the game has, where the next move of the game is castling.
+      [['e2e4'], ['e4', 'O-O']],
+      [[], ['O-O-O']],
     ];
     for (const s of pool) {
       const uci = core.tcnDecode(s.tcn)!;
@@ -540,8 +554,195 @@ describe('each function of the old analysis script, against the module that repl
     expect(lists.length - answered).toBeGreaterThanOrEqual(6);
   });
 
-  it(`${cover('parseGame')}, ${cover('stats')} and ${cover('findings')} are compared in core.test.ts and fuzz.test.ts`, () => {
-    expect(typeof old.parseGame).toBe('function');
+  // parseGame, stats and findings are compared on whole careers in core.test.ts and on spoiled
+  // games in fuzz.test.ts. The three tests below are the cases neither of those reaches: a
+  // clock that reads zero, and a difference that sits exactly on a threshold.
+
+  it(`${cover('parseGame')} reads each side's last clock the same way when it is zero or under a second`, () => {
+    // A game of the player's (White) in which the clocks are written for some plies only.
+    // `null` is a ply with no clock comment, as in a game that was adjourned or cut short.
+    const pgn = (clocks: (string | null)[], result = '1-0'): string =>
+      '[Event "Live Chess"]\n[UTCDate "2026.03.05"]\n[UTCTime "18:30:07"]\n\n' +
+      clocks
+        .map((c, i) => {
+          const no = Math.floor(i / 2) + 1;
+          const move = `${i % 2 ? `${no}...` : `${no}.`} ${i % 2 ? 'Nf6' : 'Nf3'}`;
+          return c === null ? move : `${move} {[%clk ${c}]}`;
+        })
+        .join(' ') +
+      ` ${result}\n`;
+    const game = (clocks: (string | null)[], over: Partial<ArchiveGame> = {}): ArchiveGame => ({
+      url: `https://www.chess.com/game/live/${clocks.length}${clocks.join('').length}`,
+      pgn: pgn(clocks),
+      time_control: '300',
+      end_time: 1772735407,
+      rated: true,
+      time_class: 'blitz',
+      rules: 'chess',
+      white: { username: 'Hero', rating: 1510, result: 'win' },
+      black: { username: 'Villain', rating: 1490, result: 'resigned' },
+      ...over,
+    });
+    const lost = {
+      white: { username: 'Hero', rating: 1510, result: 'resigned' },
+      black: { username: 'Villain', rating: 1490, result: 'win' },
+    };
+    const cases: [ArchiveGame][] = [
+      // My last clock reads zero, and the other side's last two plies have none.
+      [game(['0:00:05', null, '0:00:00', null])],
+      [game(['0:00:05', null, '0:00:00', null], lost)],
+      // My last clock is under a second.
+      [game(['0:00:05', null, '0:00:00.4', null])],
+      // The other side's last clock reads zero, or is under a second, and my last two plies have none.
+      [game(['0:00:07', '0:00:09', null, '0:00:00', null])],
+      [game(['0:00:07', '0:00:09', null, '0:00:00.4', null], lost)],
+      // Zero for both, and no clock anywhere.
+      [game(['0:00:00', '0:00:00'])],
+      [game([null, null, null])],
+      // A clock at zero on the very first ply, which the search reaches last.
+      [game(['0:00:00', null, null, null])],
+    ];
+    both(
+      'parseGame',
+      (g) => old.parseGame(g, 'hero'),
+      (g) => core.parseGame(g, 'hero'),
+      cases,
+    );
+    // What the first of them says, so that this test cannot pass on two functions that both
+    // look past a zero: my last clock is 0, and the other side has none.
+    const first = core.parseGame(cases[0][0], 'hero');
+    expect(first && first.ck.slice(6)).toEqual([0, -1]);
+  });
+
+  it(`${cover('stats')} counts a clock that reads zero the same way`, () => {
+    // The clocks of a record: mine after moves 10, 20 and 30, the opponent's after theirs,
+    // then each side's last. -1 is "no clock". 0 is a clock, and it reads zero.
+    const games: SessionGame[] = [
+      placed({ r: 1, ck: [0, 50, 40, 200, 150, 100, 30, 80] }),
+      placed({ r: 1, ck: [120, 0, 40, 200, 150, 0, 30, 80] }),
+      placed({ r: 0, m: 'resigned', ck: [100, 50, 0, 0, 60, 30, 5, 0] }),
+      placed({ r: 0, m: 'checkmated', ck: [100, 50, 20, 150, 0, 30, 0, 12] }),
+      placed({ r: 0, m: 'timeout', ck: [90, 40, 10, 140, 70, 20, 0, 0] }),
+      placed({ r: 0.5, m: 'agreed', ck: [0, 0, 0, 0, 0, 0, 0, 0] }),
+      placed({ r: 1, ck: [-1, -1, -1, -1, -1, -1, -1, -1] }),
+    ];
+    both(
+      'stats',
+      (F) => old.stats(F),
+      (F) => core.stats(F),
+      [[games], [games.slice(0, 3)], [games.slice(2, 5)], [games.slice(3)]],
+    );
+    // And what it comes to, so that this cannot pass on two functions that both skip a zero.
+    const C = core.stats(games).clock!;
+    expect(C.rows.map((r) => [r.res, r.mv, r.n])).toEqual([
+      [1, 10, 2],
+      [1, 20, 2],
+      [1, 30, 2],
+      [0, 10, 3],
+      [0, 20, 3],
+      [0, 30, 3],
+    ]);
+    // Three losses with both last clocks known. In one of them I had less than my opponent,
+    // and in all three I was under the mark for "low on time".
+    expect([C.L, C.lessT, C.under]).toEqual([3, 1 / 3, 1]);
+  });
+
+  it(`${cover('findings')} says a difference that sits exactly on its threshold`, () => {
+    // Every threshold is "at least". Each case here is on the line and not a hair over it:
+    // `gap` is the difference as the code computes it, and `line` is the threshold.
+    const a = (n: number, w: number): Agg => ({ n, w, d: 0, l: n - w });
+    const none = core.agg;
+    const len = (short: Agg, long: Agg): Agg[] => [short, none(), none(), none(), long];
+    const opening = (which: 'best' | 'worst', x: Agg): OpeningSide => ({
+      ...noOpenings(),
+      [which]: { name: 'Scotch Game', ...x },
+    });
+    const sc = core.sc;
+    const cases: { kind: string; gap: number; line: number; S: Stats }[] = [
+      {
+        kind: 'color',
+        gap: sc(a(100, 3)) - sc(a(100, 0)),
+        line: 0.03,
+        S: plain({ col: { w: a(100, 3), b: a(100, 0) } }),
+      },
+      {
+        kind: 'color',
+        gap: sc(a(100, 3)) - sc(a(100, 0)),
+        line: 0.03,
+        S: plain({ col: { w: a(100, 0), b: a(100, 3) } }),
+      },
+      {
+        kind: 'clock',
+        gap: 124 - 100,
+        line: 300 * 0.08,
+        S: plain({ clock: clock({ rows: [{ res: 0, mv: 30, my: 100, op: 124, n: 20 }] }) }),
+      },
+      { kind: 'time', gap: 0.25, line: 0.25, S: plain({ clock: clock({ L: 30, onTime: 0.25 }) }) },
+      {
+        kind: 'len',
+        gap: sc(a(40, 4)) - sc(a(200, 10)),
+        line: 0.05,
+        S: plain({ all: a(200, 10), len: len(none(), a(40, 4)) }),
+      },
+      {
+        kind: 'len',
+        gap: sc(a(200, 20)) - sc(a(40, 2)),
+        line: 0.05,
+        S: plain({ all: a(200, 20), len: len(none(), a(40, 2)) }),
+      },
+      {
+        kind: 'short',
+        gap: sc(a(200, 20)) - sc(a(40, 2)),
+        line: 0.05,
+        S: plain({ all: a(200, 20), len: len(a(40, 2), none()) }),
+      },
+      {
+        kind: 'op',
+        gap: sc(a(50, 8)) - sc(a(100, 8)),
+        line: 0.08,
+        S: plain({
+          col: { w: a(100, 8), b: a(100, 8) },
+          openings: { w: opening('best', a(50, 8)), b: noOpenings() },
+        }),
+      },
+      {
+        kind: 'op',
+        gap: sc(a(100, 16)) - sc(a(50, 4)),
+        line: 0.08,
+        S: plain({
+          col: { w: a(100, 16), b: a(100, 16) },
+          openings: { w: noOpenings(), b: opening('worst', a(50, 4)) },
+        }),
+      },
+      {
+        kind: 'tilt',
+        gap: sc(a(100, 8)) - sc(core.merge(a(25, 1), a(25, 1))),
+        line: 0.04,
+        S: plain({
+          tilt: { start: none(), win: a(100, 8), draw: none(), l1: none(), l2: a(25, 1), l3: a(25, 1) },
+        }),
+      },
+      {
+        kind: 'ses',
+        gap: sc(a(100, 8)) - sc(a(50, 2)),
+        line: 0.04,
+        S: plain({ ses: [a(100, 8), none(), none(), none(), none(), a(50, 2)] }),
+      },
+    ];
+    for (const c of cases) {
+      expect(c.gap, `${c.kind}: the case is on the line`).toBe(c.line);
+      // The old code says it, and says nothing else that this case was not built for.
+      expect(
+        old.findings(structuredClone(c.S)).map((f) => f.k),
+        c.kind,
+      ).toEqual([c.kind]);
+    }
+    both(
+      'findings',
+      old.findings,
+      core.findings,
+      cases.map((c): [Stats] => [c.S]),
+    );
   });
 
   it('covers everything the old script handed to the page', () => {

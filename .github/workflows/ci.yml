@@ -8,7 +8,10 @@
 # By hand (Actions > CI > Run workflow, on main) it can also publish:
 #   build               this commit's build, after all the tests.
 #   page-before-step-2  the single-file page the site was before step 2, as it is, with no
-#                       tests. This is the way back if a release breaks the live site.
+#                       tests. This is the way back if step 2 itself breaks the live site.
+#                       It starts at once: a run of main that is still going is cancelled.
+#                       The old page then stays only until the next push to main, which
+#                       publishes main again, so merge nothing but the fix until it is in.
 #
 # Settings > Pages > Source must stay "GitHub Actions". Set to "Deploy from a branch",
 # GitHub would publish the repository's source files, which are not a site any more.
@@ -37,8 +40,9 @@ permissions:
 
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
-  # A newer push to a pull request replaces the run before it. A run on main is never cut short.
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # A newer push to a pull request replaces the run before it. A run on main is never cut
+  # short, with one exception: the way back does not wait behind the release it undoes.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || inputs.publish == 'page-before-step-2' }}
 
 jobs:
   check:
@@ -128,7 +132,7 @@ jobs:
         run: |
           type=$(gh api "repos/${{ github.repository }}/pages" --jq .build_type)
           if [ "$type" != workflow ]; then
-            echo "::error title=Pages source::Settings > Pages > Source is not \"GitHub Actions\" (build_type=$type). Nothing was published. Set it to \"GitHub Actions\" and run this workflow again."
+            echo "::error title=Pages source::Settings > Pages > Source is not \"GitHub Actions\" (build_type=$type). This workflow published nothing. If the source is a branch, GitHub itself has published that branch's files, which are source code and not the site. Set the source to \"GitHub Actions\" and run this workflow again."
             exit 1
           fi
       - name: Publish
@@ -151,15 +155,45 @@ jobs:
       - name: Install the browser
         run: npx playwright install --with-deps chromium
       - name: Check the live site against the build that was tested
+        # Shorter than the job's limit, so that a check that hangs fails here and the two
+        # steps below still run.
+        timeout-minutes: 24
         env:
           LIVE_URL: ${{ needs.deploy.outputs.url }}
           EXPECT_COMMIT: ${{ github.sha }}
           EXPECT_FILES: ${{ needs.check.outputs.files }}
         run: npx playwright test --config playwright.live.config.ts
+      - name: Keep what the check saw
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: live-check
+          path: test-results-live/
+          if-no-files-found: ignore
+          retention-days: 30
       - name: Say what to do if the live site is broken
         if: failure()
         run: |
-          echo "::error title=Live site::The live site did not pass its check after this deploy. To put the old page back at once: Actions > CI > Run workflow, on main, publish \"page-before-step-2\". Then fix main."
+          echo "::error title=Live site::The live site did not pass its check after this deploy. Look at the failed step first: it says what differed. To put a working site back, revert the pull request on main (that push publishes the code as it was). If the pull request is step 2 itself, a revert would remove this workflow, so instead: Actions > CI > Run workflow, on main, publish \"page-before-step-2\"."
+
+  # The two jobs that publish never run on a pull request, so a pull request would not notice
+  # that a version of one of their actions does not exist. This job names the same actions and
+  # runs none of them: GitHub fetches every action a job names before the job's first step,
+  # so a version that cannot be fetched fails here, on the pull request, and not on main.
+  publish-actions:
+    name: The actions that publish can be fetched
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Nothing is published from a pull request
+        run: echo "This job only makes GitHub fetch the actions named below. See the comment above it in ci.yml."
+      - uses: actions/upload-pages-artifact@v5
+        if: ${{ false }}
+        with:
+          path: dist
+      - uses: actions/deploy-pages@v5
+        if: ${{ false }}
 
   rollback:
     name: Publish the page from before step 2
@@ -198,6 +232,8 @@ jobs:
         env:
           LIVE_URL: ${{ steps.deployment.outputs.page_url }}
         run: |
+          # With pipefail, a request that fails is "unreachable" and not the hash of nothing.
+          set -o pipefail
           site="${LIVE_URL%/}/"
           for attempt in $(seq 1 36); do
             got=$(curl -fsS "${site}index.html?check=$attempt-$RANDOM" | sha256sum | cut -d' ' -f1) || got=unreachable

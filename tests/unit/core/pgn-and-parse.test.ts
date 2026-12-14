@@ -211,6 +211,26 @@ describe('one game of an archive', () => {
     expect(won.ck.slice(6)).toEqual([238, 0]);
   });
 
+  it("takes a side's last clock for its last, even at zero or under a second", () => {
+    // The other side's last two plies carry no clock, so the search goes on past my last one.
+    // A clock of zero, or of less than a second, is still the last clock I had.
+    const mine = (last: string): number[] =>
+      parsed({
+        pgn: HEAD + `1. e4 {[%clk 0:00:05]} 1... e5 2. Nf3 {[%clk ${last}]} 2... Nc6 1-0`,
+      }).ck.slice(6);
+    expect(mine('0:00:00')).toEqual([0, -1]);
+    expect(mine('0:00:00.4')).toEqual([0.4, -1]);
+    // And the same for the opponent's, when it is my last plies that carry none.
+    const theirs = (last: string): number[] =>
+      parsed({
+        pgn:
+          HEAD +
+          `1. e4 {[%clk 0:00:07]} 1... e5 {[%clk 0:00:09]} 2. Nf3 2... Nc6 {[%clk ${last}]} 3. Bc4 1-0`,
+      }).ck.slice(6);
+    expect(theirs('0:00:00')).toEqual([7, 0]);
+    expect(theirs('0:00:00.4')).toEqual([7, 0.4]);
+  });
+
   it('takes the opening from the game, and from the PGN when the game has none', () => {
     expect(parsed().e).toBe('Italian-Game-Two-Knights-Defense');
     expect(parsed({ eco: undefined }).e).toBe('Reti-Opening-Kings-Indian-Attack');

@@ -168,6 +168,66 @@ describe('long sittings', () => {
   });
 });
 
+describe('a difference that is exactly on a threshold', () => {
+  // Each threshold is "at least". These numbers are on the line and not a hair over it, which
+  // the first expectation of each case checks. tests/characterisation/functions.test.ts holds
+  // the same cases against the old page's code.
+  const a = (n: number, w: number): Agg => ({ n, w, d: 0, l: n - w });
+  const score = (x: Agg): number => x.w / x.n;
+  const tilt = (win: Agg, l2: Agg, l3: Agg): Stats['tilt'] => ({
+    start: agg(),
+    win,
+    draw: agg(),
+    l1: agg(),
+    l2,
+    l3,
+  });
+
+  it('is said: three points between the colours', () => {
+    expect(score(a(100, 3)) - score(a(100, 0))).toBe(0.03);
+    expect(kinds(plain({ col: { w: a(100, 3), b: a(100, 0) } }))).toEqual(['color']);
+    expect(kinds(plain({ col: { w: a(100, 0), b: a(100, 3) } }))).toEqual(['color']);
+  });
+
+  it('is said: a clock gap of eight hundredths of the starting time', () => {
+    expect(124 - 100).toBe(300 * 0.08);
+    const rows = [{ res: 0 as const, mv: 30, my: 100, op: 124, n: 20 }];
+    expect(kinds(plain({ clock: clock({ rows }) }))).toEqual(['clock']);
+  });
+
+  it('is said: a quarter of the losses on time', () => {
+    expect(kinds(plain({ clock: clock({ L: 30, onTime: 0.25 }) }))).toEqual(['time']);
+  });
+
+  it('is said: five points between long or quick games and the rest', () => {
+    expect(score(a(40, 4)) - score(a(200, 10))).toBe(0.05);
+    expect(score(a(200, 20)) - score(a(40, 2))).toBe(0.05);
+    const len = (short: Agg, long: Agg): Agg[] => [short, agg(), agg(), agg(), long];
+    expect(said(plain({ all: a(200, 10), len: len(agg(), a(40, 4)) }))[0]).toMatch(/^Long games are your/);
+    expect(said(plain({ all: a(200, 20), len: len(agg(), a(40, 2)) }))[0]).toMatch(/^You fade in long/);
+    expect(said(plain({ all: a(200, 20), len: len(a(40, 2), agg()) }))[0]).toMatch(/^Quick games go/);
+  });
+
+  it('is said: eight points between an opening and the score with that colour', () => {
+    expect(score(a(50, 8)) - score(a(100, 8))).toBe(0.08);
+    expect(score(a(100, 16)) - score(a(50, 4))).toBe(0.08);
+    const best: OpeningSide = { ...noOpenings(), best: { name: 'Scotch Game', ...a(50, 8) } };
+    const worst: OpeningSide = { ...noOpenings(), worst: { name: 'Scotch Game', ...a(50, 4) } };
+    expect(
+      said(plain({ col: { w: a(100, 8), b: a(100, 8) }, openings: { w: best, b: noOpenings() } }))[0],
+    ).toMatch(/^Best opening as White/);
+    expect(
+      said(plain({ col: { w: a(100, 16), b: a(100, 16) }, openings: { w: noOpenings(), b: worst } }))[0],
+    ).toMatch(/^Weakest opening as Black/);
+  });
+
+  it('is said: four points after two losses, and four points by the sixth game of a sitting', () => {
+    expect(score(a(100, 8)) - score(a(50, 2))).toBe(0.04);
+    expect(kinds(plain({ tilt: tilt(a(100, 8), a(25, 1), a(25, 1)) }))).toEqual(['tilt']);
+    expect(kinds(plain({ ses: [a(100, 8), agg(), agg(), agg(), agg(), a(50, 2)] }))).toEqual(['ses']);
+  });
+});
+
 describe('the rating', () => {
   it('is said last, after twenty rated games', () => {
     const S = plain({ col: { w: scoring(100, 0.6), b: scoring(100, 0.5) }, rating: rating({}) });

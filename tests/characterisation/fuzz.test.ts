@@ -15,10 +15,11 @@ import { FIXTURE_NOW } from '../../src/fixtures/standard.ts';
 import { download, SUBJECTS } from '../support/archives.ts';
 import { line, pretty } from '../support/canon.ts';
 import { outcome, spoiled } from '../support/fuzz.ts';
-import { legacyCore } from '../support/legacy.ts';
+import { legacyCore, legacyFilter } from '../support/legacy.ts';
 
 const NOW = FIXTURE_NOW / 1000;
 const old = legacyCore();
+const oldFilter = legacyFilter();
 
 function same(actual: unknown, expected: unknown, what: string): void {
   if (line(actual) !== line(expected)) expect(pretty(actual), what).toBe(pretty(expected));
@@ -84,8 +85,10 @@ describe('games spoiled at random', () => {
           per: rng.pick(['all', 'all', '12m', '3m', '2026', '1970', 'abc']),
           rated: rng.chance(0.25),
         };
-        const Fo = filterGames(gamesOld, f, NOW);
+        // Each side is filtered by its own code: the old page's filter bar, and the new module.
+        const Fo = oldFilter(gamesOld, f, NOW);
         const Fn = filterGames(numbered.games, f, NOW);
+        same(Fn, Fo, `round ${round}: the games ${JSON.stringify(f)} lets through`);
         const So = outcome(() => old.stats(Fo, f));
         const Sn = outcome(() => stats(Fn, f));
         same(Sn, So, `round ${round}: stats for ${JSON.stringify(f)}`);

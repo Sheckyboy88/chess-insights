@@ -99,6 +99,8 @@ describe('the line most games share', () => {
   it('goes no further than eight plies, which is all a record keeps', () => {
     const line = 'e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6';
     expect(commonLine(games(line, line))).toBe(line);
+    // Given more than a record keeps, it still stops at eight.
+    expect(commonLine(games(`${line} O-O Be7`, `${line} O-O Be7`))).toBe(line);
   });
 
   it('stops where the games run out', () => {

@@ -8,6 +8,12 @@
 // The files in golden/ are what the OLD code says about each fixture. They are written from
 // the old code only (`npm run goldens`), so a refactor cannot "update" them to its own
 // numbers. They change only when a fixture changes, and then the diff shows how.
+//
+// "The old code" is three things, and none of them is in src/: the analysis script of the
+// frozen page, run as it is; the page's filter bar, cut from its app script and run as it is
+// (`legacyFilter`); and the few steps between reading a game and numbering the sittings,
+// which the old page wrote inline in its `load` function and tests/support/archives.ts
+// copies by hand (`loadOld`). The page-level tests check that copy against the page itself.
 
 import { describe, expect, it } from 'vitest';
 import { filterGames } from '../../src/core/filters.ts';
@@ -19,17 +25,24 @@ import { FIXTURE_NOW } from '../../src/fixtures/standard.ts';
 import { download, loadNew, loadOld, SUBJECTS, type Download, type Loaded } from '../support/archives.ts';
 import { line, pretty } from '../support/canon.ts';
 import { show } from '../support/golden.ts';
-import { legacyCore, sha256 } from '../support/legacy.ts';
+import { legacyCore, legacyFilter, sha256 } from '../support/legacy.ts';
 
 const NOW = FIXTURE_NOW / 1000;
 const old = legacyCore();
+const oldFilter = legacyFilter();
 
 interface Analysis {
+  /** The games the filter bar lets through. */
+  filter(games: readonly SessionGame[], f: Filters): SessionGame[];
   stats(F: readonly SessionGame[], f?: Pick<Filters, 'cls' | 'tc'> | null): Stats;
   findings(S: Stats): Finding[];
 }
-const OLD: Analysis = { stats: (F, f) => old.stats(F, f), findings: (S) => old.findings(S) };
-const NEW: Analysis = { stats, findings };
+const OLD: Analysis = {
+  filter: (games, f) => oldFilter(games, f, NOW),
+  stats: (F, f) => old.stats(F, f),
+  findings: (S) => old.findings(S),
+};
+const NEW: Analysis = { filter: (games, f) => filterGames(games, f, NOW), stats, findings };
 
 /** Fail with a readable difference unless two values are the same in every detail. */
 function same(actual: unknown, expected: unknown, what: string): void {
@@ -85,10 +98,17 @@ describe.each(NAMES)('%s: old analysis against new', (name) => {
     const { o, n } = subject(name);
     let checked = 0;
     let withGames = 0;
+    // Each side's games are filtered by its own code. The two lists hold the same games in
+    // the same order (the test above), so the same choice must let through the same places.
+    const placeOld = new Map(o.games.map((g, i) => [g, i]));
+    const placeNew = new Map(n.games.map((g, i) => [g, i]));
     for (const f of grid(o.games)) {
-      const Fo = filterGames(o.games, f, NOW);
-      const Fn = filterGames(n.games, f, NOW);
+      const Fo = OLD.filter(o.games, f);
+      const Fn = NEW.filter(n.games, f);
       expect(Fn).toHaveLength(Fo.length);
+      for (let i = 0; i < Fo.length; i++)
+        if (placeNew.get(Fn[i]) !== placeOld.get(Fo[i]))
+          expect.fail(`${JSON.stringify(f)}: the new filter let through another game at place ${i}`);
       const So = OLD.stats(Fo, f);
       const Sn = NEW.stats(Fn, f);
       same(Sn, So, `stats for ${JSON.stringify(f)}`);
@@ -197,7 +217,7 @@ function golden(d: Download, L: Loaded, an: Analysis): string {
     ...[...L.games.slice(0, 3), ...L.games.slice(-3)].map((g) => `  ${line(g)}`),
   ];
   for (const [title, f] of chosen(L.games)) {
-    const F = filterGames(L.games, f, NOW);
+    const F = an.filter(L.games, f);
     out.push('', `=== ${title}: ${JSON.stringify(f)}, ${count(F.length)} games`);
     if (!F.length) {
       out.push('No games match these filters.');
@@ -213,7 +233,7 @@ function golden(d: Download, L: Loaded, an: Analysis): string {
     '=== other selections: class, control, period, rated only | games | fingerprint of the stats | headline',
   );
   for (const f of listed(L.games)) {
-    const F = filterGames(L.games, f, NOW);
+    const F = an.filter(L.games, f);
     const S = F.length ? an.stats(F, f) : null;
     out.push(
       `  ${f.cls.padEnd(6)} ${f.tc.padEnd(9)} ${f.per.padEnd(4)} ${f.rated ? 'rated' : 'any  '} | ${count(F.length).padStart(6)} | ${

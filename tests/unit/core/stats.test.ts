@@ -226,6 +226,21 @@ describe('the clock', () => {
     expect(C.wOnTime).toBe(1);
   });
 
+  it('counts a clock that reads zero: only -1 means there was no clock', () => {
+    const C = stats([
+      // A win with my clock at zero after move 10, and the opponent's at zero after move 20.
+      placed({ r: 1, ck: [0, 50, -1, 200, 0, -1, 30, 80] }),
+      // A loss by resignation in which the opponent's last clock reads zero.
+      placed({ r: 0, m: 'resigned', ck: [-1, -1, -1, -1, -1, -1, 5, 0] }),
+    ]).clock!;
+    expect(C.rows).toEqual([
+      { res: 1, mv: 10, my: 0, op: 200, n: 1 },
+      { res: 1, mv: 20, my: 50, op: 0, n: 1 },
+    ]);
+    // One loss with both last clocks known, and I did not have less than a zero.
+    expect(C.lessT).toBe(0);
+  });
+
   it('uses the time control the filter names', () => {
     const games = [...many(5, { tc: '300' }), placed({ tc: '600', r: 0, m: 'timeout' })];
     expect(stats(games).clock!.tc).toBe('300');

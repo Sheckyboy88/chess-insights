@@ -5,6 +5,9 @@
 //   npm run audit:mutations -- src/data        another folder
 //   npm run audit:mutations -- --jobs 2 --out .scratch/audit.json
 //   npm run audit:mutations -- --fresh         forget a run that was cut short, and start again
+//   npm run audit:mutations -- --survivors .scratch/audit.json
+//                                              only the mutants that an earlier run (its --out
+//                                              file) left alive: a quick check of new tests
 //
 // A mistake ("mutant") is one operator turned into its neighbour (< into <=, && into ||,
 // + into -), one number nudged, one `!` dropped, or one true turned false. Nothing on disk is
@@ -15,10 +18,17 @@
 // change to a number that the tests would not have caught. The run ends by listing them.
 // It takes a while (about an hour and a half for src/core on four cores) and is not part of CI.
 // Every verdict is written down as it is reached, in .scratch/, so a run that is cut short
-// carries on from where it stopped the next time it is started, as long as the code has not
-// changed under it.
+// carries on from where it stopped the next time it is started. It carries on only if nothing
+// a verdict rests on has changed since: the source, the tests, the fixtures, the tools. If
+// anything has, the earlier verdicts are dropped and the run starts again.
+//
+// A verdict of "caught" means the tests ran and one of them failed, or the tests were still
+// running after three minutes (a mutant can make a loop that never ends, and the summary says
+// how many were caught that way). A test run that is stopped from outside is no verdict: the
+// audit stops and says so.
 
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   appendFileSync,
   existsSync,
@@ -157,7 +167,7 @@ type Verdict = 'caught' | 'missed' | 'not loaded' | 'timed out';
 
 /** Run test files with a mutant in place. `mutant` null is the code as it is. */
 function run(tests: string[], mutant: Mutant | null, marker: string): Promise<Verdict> {
-  return new Promise((done) => {
+  return new Promise((done, fail) => {
     rmSync(marker, { force: true });
     const child = spawn(
       process.execPath,
@@ -183,12 +193,22 @@ function run(tests: string[], mutant: Mutant | null, marker: string): Promise<Ve
       },
     );
     // A mutant can make a loop that never ends. That is a failing test too.
+    let stopped = false;
     const timer = setTimeout(() => {
+      stopped = true;
       child.kill('SIGKILL');
       done('timed out');
     }, 180_000);
-    child.on('exit', (code) => {
+    child.on('error', fail);
+    child.on('exit', (code, signal) => {
       clearTimeout(timer);
+      if (stopped) return;
+      // Ended by a signal that was not ours: the machine or a person stopped it. The tests
+      // did not fail, so this is not a mutant caught.
+      if (code === null) {
+        fail(new Error(`A test run was stopped from outside (${signal ?? 'no signal named'}).`));
+        return;
+      }
       let loaded = true;
       try {
         readFileSync(marker);
@@ -215,6 +235,43 @@ function sourceFiles(dir: string): string[] {
     .sort();
 }
 
+/**
+ * A fingerprint of everything a verdict rests on: the site's source, the tests with their
+ * golden files and the frozen page, and the tools and settings that run them.
+ */
+function fingerprint(): string {
+  const hash = createHash('sha256');
+  const files = ['src', 'tests', 'tools']
+    .flatMap((dir) =>
+      readdirSync(join(ROOT, dir), { recursive: true, withFileTypes: true })
+        .filter((e) => e.isFile())
+        .map((e) => relative(ROOT, join(e.parentPath, e.name)).split('\\').join('/')),
+    )
+    .filter((f) => !f.startsWith('tests/screenshots/'))
+    .concat(['vitest.config.ts', 'vitest.mutation.config.ts', 'package-lock.json'])
+    .sort();
+  for (const f of files)
+    hash
+      .update(`${f}\0`)
+      .update(readFileSync(join(ROOT, f)))
+      .update('\0');
+  return hash.digest('hex');
+}
+
+/** The commit the working tree is at, and whether anything in it differs from that commit. */
+function commit(): string {
+  try {
+    const git = (...args: string[]): string =>
+      execFileSync('git', args, { cwd: ROOT, encoding: 'utf8' }).trim();
+    return (
+      git('rev-parse', '--short', 'HEAD') +
+      (git('status', '--porcelain') ? ', with changes not yet committed' : '')
+    );
+  } catch {
+    return 'unknown (not a git checkout)';
+  }
+}
+
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
   const flag = (name: string): string | undefined => {
@@ -224,35 +281,63 @@ async function main(): Promise<void> {
   const jobs = Number(flag('--jobs')) || Math.max(1, cpus().length - 1);
   const out = flag('--out');
   const only = flag('--only');
+  const survivorsOf = flag('--survivors');
   const fresh = args.includes('--fresh');
   if (fresh) args.splice(args.indexOf('--fresh'), 1);
   const dir = (args[0] ?? 'src/core').replace(/\/$/, '');
   if (!(dir in SUITES))
     throw new Error(`No tests are listed for ${dir}. Known: ${Object.keys(SUITES).join(', ')}.`);
   const [characterisation, unit] = SUITES[dir];
-  const scratch = join(ROOT, '.scratch', 'mutation');
+  // A folder of this run's own, so that two audits at once do not write on each other's files.
+  const scratch = join(ROOT, '.scratch', 'mutation', String(process.pid));
   mkdirSync(scratch, { recursive: true });
 
-  const mutants = sourceFiles(dir)
+  const name = (m: Mutant): string => `${m.file}:${m.start}:${m.end}:${m.from}:${m.to}`;
+  let mutants = sourceFiles(dir)
     .filter((f) => !only || f.includes(only))
     .flatMap((f) => mutantsOf(f, readFileSync(join(ROOT, f), 'utf8')));
+  const all = mutants.length;
+  if (survivorsOf) {
+    const caught = (v: Verdict): boolean => v === 'caught' || v === 'timed out';
+    const alive = new Set(
+      (JSON.parse(readFileSync(resolve(ROOT, survivorsOf), 'utf8')) as Result[])
+        .filter((r) => !caught(r.characterisation) && !caught(r.unit))
+        .map(name),
+    );
+    mutants = mutants.filter((m) => alive.has(name(m)));
+  }
 
-  // What an earlier run of the same mutants found, if it was cut short. A verdict is kept only
-  // for a mutant that is still exactly where it was: same file, same place, same text.
+  // What an earlier run of the same mutants found, if it was cut short. The file opens with a
+  // fingerprint of the code and the tests as they were. The verdicts are used only if nothing
+  // has changed since, and then only for a mutant that is still exactly where it was.
+  // A run of survivors only neither reads nor writes it.
   const progress = join(ROOT, '.scratch', `mutation-audit.${dir.replace(/\W+/g, '-')}.jsonl`);
-  const name = (m: Mutant): string => `${m.file}:${m.start}:${m.end}:${m.from}:${m.to}`;
+  const print = fingerprint();
   const known = new Map<string, Result>();
   if (fresh) rmSync(progress, { force: true });
-  if (existsSync(progress))
-    for (const line of readFileSync(progress, 'utf8').split('\n')) {
-      if (!line.trim()) continue;
-      const r = JSON.parse(line) as Result;
-      known.set(name(r), r);
-    }
+  let dropped = 0;
+  if (!survivorsOf && existsSync(progress)) {
+    const [first, ...lines] = readFileSync(progress, 'utf8').split('\n');
+    const verdicts = lines.filter((l) => l.trim());
+    if ((JSON.parse(first) as { fingerprint?: string }).fingerprint === print)
+      for (const line of verdicts) {
+        const r = JSON.parse(line) as Result;
+        known.set(name(r), r);
+      }
+    else dropped = verdicts.length;
+  }
+  if (!survivorsOf && !known.size) writeFileSync(progress, JSON.stringify({ fingerprint: print }) + '\n');
   const kept = mutants.filter((m) => known.has(name(m))).length;
+  console.info(`The code is at commit ${commit()}.`);
   console.info(
-    `${mutants.length} mutants in ${dir}, ${jobs} at a time.` +
-      (kept ? ` ${kept} have their verdict from a run that was cut short.` : ''),
+    (survivorsOf
+      ? `${mutants.length} of the ${all} mutants in ${dir} were left alive in ${survivorsOf}. Only those are run`
+      : `${mutants.length} mutants in ${dir}`) +
+      `, ${jobs} at a time.` +
+      (kept ? ` ${kept} have their verdict from a run that was cut short.` : '') +
+      (dropped
+        ? ` A run that was cut short left ${dropped} verdicts, but the code or the tests have changed since, so they are not used.`
+        : ''),
   );
 
   // The tests must pass on the code as it is, or a failure says nothing about a mutant.
@@ -285,7 +370,7 @@ async function main(): Promise<void> {
         const c = await run(characterisation, m, marker);
         const u = await run(unit, m, marker);
         results[i] = { ...m, source: sourceLine(m), characterisation: c, unit: u };
-        appendFileSync(progress, JSON.stringify(results[i]) + '\n');
+        if (!survivorsOf) appendFileSync(progress, JSON.stringify(results[i]) + '\n');
         const doneCount = results.filter(Boolean).length;
         if (doneCount % 25 === 0)
           console.info(
@@ -295,7 +380,14 @@ async function main(): Promise<void> {
     }),
   );
   rmSync(scratch, { recursive: true, force: true });
-  rmSync(progress, { force: true });
+  // The verdicts are in `results` now. A run of part of the folder leaves the file, which may
+  // hold the rest from a whole run that was cut short.
+  if (!survivorsOf && !only) rmSync(progress, { force: true });
+  // If the code changed while the audit ran, its verdicts are of no one version of it.
+  if (fingerprint() !== print)
+    console.info(
+      '\nWARNING: the code or the tests changed while this ran. Run it again on code that stays still.',
+    );
 
   const caught = (v: Verdict): boolean => v === 'caught' || v === 'timed out';
   const survivors = results.filter((r) => !caught(r.characterisation) && !caught(r.unit));

@@ -79,6 +79,12 @@ describe('castling in daily games', () => {
     expect(uci[2]).toBe('e1h1');
   });
 
+  it('puts right only the moves it was given, when the game holds more', () => {
+    // One move decoded, and the game's next move is castling: there is nothing there to put right.
+    expect(fixCastle(['e2e4'], ['e4', 'O-O'])).toEqual(['e2e4']);
+    expect(fixCastle([], ['O-O-O'])).toEqual([]);
+  });
+
   it('leaves a list alone when there is no castling in it, and passes nothing on as nothing', () => {
     expect(fixCastle(['e2e4', 'e7e5'], ['e4', 'e5'])).toEqual(['e2e4', 'e7e5']);
     expect(fixCastle(null, ['e4'])).toBeNull();
@@ -187,6 +193,9 @@ describe("the engine's lines", () => {
     expect(infoScore('info string NNUE evaluation using nn.nnue')).toBeUndefined();
     expect(infoScore('bestmove e2e4 ponder e7e5')).toBeUndefined();
     expect(infoScore('info depth 3 score lowerbound')).toBeUndefined();
+    // A score counts only as a word of its own, in a line that reports a search.
+    expect(infoScore('bestmove e2e4 score cp 12')).toBeUndefined();
+    expect(infoScore('info depth 3 hashscore cp 12')).toBeUndefined();
   });
 
   it("are from the side to move, and are turned to White's view", () => {

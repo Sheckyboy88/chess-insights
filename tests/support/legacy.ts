@@ -67,6 +67,40 @@ export interface LegacyCore {
 }
 
 /**
+ * The old page's filter bar, as a function: which of these games it would have shown the
+ * numbers for. The two functions that decide it (`periodRange` and `filtered`) are cut from
+ * the frozen page's app script as they are written and run here. They read the page's `state`
+ * and the clock, so each call hands them a `state` and a clock of its own. `now` is in
+ * seconds since 1970, as in src/core/filters.ts.
+ */
+export function legacyFilter(): <T>(
+  games: readonly T[],
+  f: { cls: string; tc: string; per: string; rated: boolean },
+  now: number,
+) => T[] {
+  const app = legacyScript('app');
+  const from = app.indexOf('  function periodRange(p) {');
+  const to = app.indexOf('  function renderFilters() {');
+  if (from < 0 || to < from) throw new Error('The frozen page has no filter where it used to.');
+  const source = app.slice(from, to);
+  // Nothing but those two functions: a third would mean the cut is in the wrong place.
+  const names = [...source.matchAll(/^ {2}function (\w+)\(/gm)].map((m) => m[1]);
+  if (names.join() !== 'periodRange,filtered')
+    throw new Error(`Expected the old page's periodRange and filtered, found: ${names.join(', ')}.`);
+  // The script is the site's own code from an earlier commit, read from this repository.
+  // eslint-disable-next-line @typescript-eslint/no-implied-eval
+  const make = new Function('state', 'Date', `${source}\nreturn filtered;`) as (
+    state: unknown,
+    clock: unknown,
+  ) => () => unknown[];
+  return <T>(
+    games: readonly T[],
+    f: { cls: string; tc: string; per: string; rated: boolean },
+    now: number,
+  ): T[] => make({ games, f }, { now: () => now * 1000, UTC: Date.UTC })() as T[];
+}
+
+/**
  * Run the old analysis script and return what it exports. `source` is the script's text:
  * the frozen one unless a test passes an altered copy.
  */
