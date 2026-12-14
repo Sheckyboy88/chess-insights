@@ -12,7 +12,6 @@ import {
   type Browser,
   type BrowserContext,
   type BrowserContextOptions,
-  type CDPSession,
   type Page,
   type TestInfo,
 } from '@playwright/test';
@@ -21,7 +20,7 @@ import { createMockApi, type MockApi } from '../../../src/fixtures/mock-api.ts';
 import { FIXTURE_NOW, FIXTURES } from '../../../src/fixtures/standard.ts';
 import { API, ORIGIN } from './address.ts';
 import { FAKE_ENGINE } from './fake-engine.ts';
-import { allowance, gitHubWarning, lostSoFar, retake } from './retake.ts';
+import { allowance, gitHubWarning, gpuProcess, retake } from './retake.ts';
 
 export { expect };
 export * from './address.ts';
@@ -401,59 +400,6 @@ export async function capture<T>(page: Page, take: () => Promise<T>): Promise<T>
     // The one place where a test waits for a clock. It is the browser that needs the time.
     pause: (ms) => page.waitForTimeout(ms),
   });
-}
-
-/**
- * The browser's GPU process as the browser reports it: its process number and processor time,
- * and the browser's own count of the GPU processes it has lost, with how each ended
- * (`lostSoFar` in retake.ts). A browser in trouble may not answer, and a picture is not kept
- * waiting for it: this never fails, and gives up after two seconds. The count is waited for by
- * itself, for a second, so that one that does not come loses nothing else.
- */
-async function gpuProcess(browser: Browser): Promise<string> {
-  let cdp: CDPSession | undefined;
-  let over = false;
-  const hangUp = (): void => void cdp?.detach().catch(() => undefined);
-  const ask = async (): Promise<string> => {
-    cdp = await browser.newBrowserCDPSession();
-    if (over) {
-      // It came after the two seconds: nobody is waiting for what it would say.
-      hangUp();
-      return '';
-    }
-    const { processInfo } = await cdp.send('SystemInfo.getProcessInfo');
-    const found = processInfo
-      .filter((p) => p.type === 'GPU')
-      .map((p) => `process ${p.id} with ${p.cpuTime.toFixed(2)} s of processor time`);
-    const lost = await patiently(
-      cdp
-        .send('Browser.getHistograms', { query: 'GPU.GPUProcess' })
-        .then(({ histograms }) => lostSoFar(histograms)),
-      1_000,
-      'not learned in a second',
-    );
-    return `${found.length ? found.join(', ') : 'none'}; lost so far: ${lost}`;
-  };
-  try {
-    return await patiently(ask(), 2_000, 'not learned in two seconds');
-  } finally {
-    // Whether the answers came or not.
-    over = true;
-    hangUp();
-  }
-}
-
-/** What was asked of the browser, or why it was not learned, or `late` after `ms`. Never fails. */
-async function patiently(asked: Promise<string>, ms: number, late: string): Promise<string> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const answer = await Promise.race([
-    asked.catch((e: unknown) => `not learned (${e instanceof Error ? e.message.split('\n')[0] : String(e)})`),
-    new Promise<string>((done) => {
-      timer = setTimeout(() => done(late), ms);
-    }),
-  ]);
-  clearTimeout(timer);
-  return answer;
 }
 
 /**

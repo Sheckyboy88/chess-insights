@@ -1,18 +1,23 @@
 // A picture the browser could not take is taken again, once (tests/e2e/support/retake.ts).
 // These tests stand in for the browser: `take` answers as Chromium did on CI, in Playwright's
-// words, and nothing here waits for a clock. tests/e2e/pictures.spec.ts does the same with a
-// real browser and a real refusal.
+// words, and nothing here waits for a clock. Where the code waits for one, the test has a clock
+// that it moves by hand. tests/e2e/pictures.spec.ts does the same with a real browser and a
+// real refusal.
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   allowance,
   gitHubWarning,
+  gpuProcess,
   lostSoFar,
   NO_PICTURE,
   PAUSE_MS,
   PER_TEST,
   refused,
   retake,
+  type After,
+  type AskedBrowser,
+  type BrowserSession,
 } from '../../e2e/support/retake.ts';
 
 /** What Playwright threw on CI on 14 December 2026, call log and all, copied from the run's log. */
@@ -327,5 +332,364 @@ describe('the GPU processes a browser has lost, by its own count', () => {
         { name: 'GPU.GPUProcessTerminationStatus2', buckets: [{ low: 3, high: 4, count: 1 }] },
       ]),
     ).toBe('1 (crashed: 1)');
+  });
+});
+
+describe('what a browser says of its GPU process', () => {
+  /** A browser that does not answer. */
+  const never = (): Promise<never> => new Promise<never>(() => undefined);
+
+  /** A clock that the test moves by hand. */
+  function clock() {
+    const timers: { ms: number; then: () => void; state: 'running' | 'ran out' | 'taken back' }[] = [];
+    const after: After = (ms, then) => {
+      const timer: (typeof timers)[number] = { ms, then, state: 'running' };
+      timers.push(timer);
+      return () => {
+        if (timer.state === 'running') timer.state = 'taken back';
+      };
+    };
+    return {
+      after,
+      /** Every timer that was set, in the order it was set: how long, and what became of it. */
+      timers: (): [number, string][] => timers.map((t) => [t.ms, t.state]),
+      /** Let every timer of this length run out that is still running. */
+      runOut: (ms: number): void => {
+        for (const t of timers) {
+          if (t.ms !== ms || t.state !== 'running') continue;
+          t.state = 'ran out';
+          t.then();
+        }
+      },
+    };
+  }
+
+  // The processes are written as Chromium 153 named them on 14 December 2026, and the counts as
+  // it gave them after a page too tall.
+  const PROCESSES = {
+    processInfo: [
+      { type: 'browser', id: 4300, cpuTime: 3.21 },
+      { type: 'GPU', id: 4321, cpuTime: 1.5 },
+      { type: 'renderer', id: 4400, cpuTime: 0.75 },
+    ],
+  };
+  const COUNTS = {
+    histograms: [
+      { name: 'GPU.GPUProcessExitCode', buckets: [{ low: 5, high: 6, count: 2 }] },
+      { name: 'GPU.GPUProcessTerminationStatus2', buckets: [{ low: 3, high: 4, count: 2 }] },
+    ],
+  };
+  const SAID = 'process 4321 with 1.50 s of processor time; lost so far: 2 (crashed: 2; exit code 5: 2)';
+  const ALL_ASKED = [
+    'session',
+    'SystemInfo.getProcessInfo',
+    'Browser.getHistograms GPU.GPUProcess',
+    'detach',
+  ];
+
+  /** How each thing asked of the browser is answered. What is left out is answered at once, as above. */
+  interface Answers {
+    session?: () => Promise<unknown>;
+    processes?: () => Promise<unknown>;
+    counts?: () => Promise<unknown>;
+    detach?: () => Promise<unknown>;
+  }
+
+  /** A browser that answers as it is told to, and a record of everything asked of it. */
+  function browserThat(answers: Answers = {}) {
+    const asked: string[] = [];
+    const session = {
+      send: (method: string, params?: { query: string }): Promise<unknown> => {
+        asked.push(params ? `${method} ${params.query}` : method);
+        return method === 'SystemInfo.getProcessInfo'
+          ? (answers.processes ?? (() => Promise.resolve(PROCESSES)))()
+          : (answers.counts ?? (() => Promise.resolve(COUNTS)))();
+      },
+      detach: (): Promise<unknown> => {
+        asked.push('detach');
+        return (answers.detach ?? (() => Promise.resolve()))();
+      },
+    } as BrowserSession;
+    const browser: AskedBrowser = {
+      newBrowserCDPSession: async () => {
+        asked.push('session');
+        await (answers.session ?? (() => Promise.resolve()))();
+        return session;
+      },
+    };
+    return { browser, asked };
+  }
+
+  /** Start a reading and keep what comes of it, so that no test waits for one that never ends. */
+  function reading(browser: AskedBrowser, after?: After): { said?: string; failed?: unknown } {
+    const outcome: { said?: string; failed?: unknown } = {};
+    void gpuProcess(browser, after).then(
+      (said) => {
+        outcome.said = said;
+      },
+      (e: unknown) => {
+        outcome.failed = e;
+      },
+    );
+    return outcome;
+  }
+
+  it('is its number and its processor time, and what the browser has lost by its own count', async () => {
+    const b = browserThat();
+    const c = clock();
+    await expect(gpuProcess(b.browser, c.after)).resolves.toBe(SAID);
+    // One session, the two questions in that order, and the session closed.
+    expect(b.asked).toEqual(ALL_ASKED);
+    // Two seconds for all of it and one for the count, and neither timer left running.
+    expect(c.timers()).toEqual([
+      [2_000, 'taken back'],
+      [1_000, 'taken back'],
+    ]);
+  });
+
+  it('is "none" when the browser names no GPU process, and each one when it names several', async () => {
+    const none = browserThat({
+      processes: () => Promise.resolve({ processInfo: [{ type: 'browser', id: 4300, cpuTime: 3.21 }] }),
+      counts: () => Promise.resolve({ histograms: [] }),
+    });
+    await expect(gpuProcess(none.browser, clock().after)).resolves.toBe('none; lost so far: none');
+    const two = browserThat({
+      processes: () =>
+        Promise.resolve({
+          processInfo: [
+            { type: 'GPU', id: 1, cpuTime: 0 },
+            { type: 'utility', id: 2, cpuTime: 9 },
+            { type: 'GPU', id: 3, cpuTime: 12.346 },
+          ],
+        }),
+      counts: () => Promise.resolve({ histograms: [] }),
+    });
+    await expect(gpuProcess(two.browser, clock().after)).resolves.toBe(
+      'process 1 with 0.00 s of processor time, process 3 with 12.35 s of processor time; lost so far: none',
+    );
+  });
+
+  it('keeps what it learned of the process when the count is refused, and says why in one line', async () => {
+    const b = browserThat({
+      counts: () =>
+        Promise.reject(
+          new Error(
+            'cdpSession.send: Protocol error (Browser.getHistograms): Not allowed\nCall log:\n  - none',
+          ),
+        ),
+    });
+    const c = clock();
+    await expect(gpuProcess(b.browser, c.after)).resolves.toBe(
+      'process 4321 with 1.50 s of processor time; lost so far: not learned (cdpSession.send: Protocol error (Browser.getHistograms): Not allowed)',
+    );
+    expect(b.asked).toEqual(ALL_ASKED);
+    expect(c.timers()).toEqual([
+      [2_000, 'taken back'],
+      [1_000, 'taken back'],
+    ]);
+  });
+
+  it('keeps it when what comes in place of the count is not a count', async () => {
+    const b = browserThat({ counts: () => Promise.resolve({}) });
+    await expect(gpuProcess(b.browser, clock().after)).resolves.toMatch(
+      /^process 4321 with 1\.50 s of processor time; lost so far: not learned \(.+\)$/,
+    );
+    expect(b.asked).toEqual(ALL_ASKED);
+  });
+
+  it('waits a second for the count and no longer, and keeps what it learned of the process', async () => {
+    const b = browserThat({ counts: never });
+    const c = clock();
+    const r = reading(b.browser, c.after);
+    await turn();
+    expect(r).toEqual({});
+    expect(c.timers()).toEqual([
+      [2_000, 'running'],
+      [1_000, 'running'],
+    ]);
+    c.runOut(1_000);
+    await turn();
+    expect(r).toEqual({
+      said: 'process 4321 with 1.50 s of processor time; lost so far: not learned in a second',
+    });
+    expect(b.asked).toEqual(ALL_ASKED);
+    expect(c.timers()).toEqual([
+      [2_000, 'taken back'],
+      [1_000, 'ran out'],
+    ]);
+  });
+
+  it('gives up after two seconds when the browser does not say which processes it has', async () => {
+    let answer = (): void => undefined;
+    const b = browserThat({
+      processes: () =>
+        new Promise((done) => {
+          answer = () => done(PROCESSES);
+        }),
+    });
+    const c = clock();
+    const r = reading(b.browser, c.after);
+    await turn();
+    expect(r).toEqual({});
+    // The count has not been asked for yet, so one timer is running.
+    expect(c.timers()).toEqual([[2_000, 'running']]);
+    c.runOut(2_000);
+    await turn();
+    expect(r).toEqual({ said: 'not learned in two seconds' });
+    expect(b.asked).toEqual(['session', 'SystemInfo.getProcessInfo', 'detach']);
+
+    // An answer that comes after that is dropped: the session is closed, and is asked no more.
+    answer();
+    await turn();
+    expect(b.asked).toEqual(['session', 'SystemInfo.getProcessInfo', 'detach']);
+    expect(c.timers()).toEqual([[2_000, 'ran out']]);
+    expect(r).toEqual({ said: 'not learned in two seconds' });
+  });
+
+  it('gives up after two seconds in all, when the count is still awaited then', async () => {
+    let answer = (): void => undefined;
+    const b = browserThat({
+      processes: () =>
+        new Promise((done) => {
+          answer = () => done(PROCESSES);
+        }),
+      counts: never,
+    });
+    const c = clock();
+    const r = reading(b.browser, c.after);
+    await turn();
+    // The processes come late, so the count's second begins late, and the two seconds end first.
+    answer();
+    await turn();
+    expect(c.timers()).toEqual([
+      [2_000, 'running'],
+      [1_000, 'running'],
+    ]);
+    c.runOut(2_000);
+    await turn();
+    expect(r).toEqual({ said: 'not learned in two seconds' });
+    expect(b.asked).toEqual(ALL_ASKED);
+
+    // The count's timer is still running. When it runs out, nothing more is said or asked.
+    c.runOut(1_000);
+    await turn();
+    expect(r).toEqual({ said: 'not learned in two seconds' });
+    expect(b.asked).toEqual(ALL_ASKED);
+  });
+
+  it('gives up after two seconds when no session comes, and has none to close', async () => {
+    const b = browserThat({ session: never });
+    const c = clock();
+    const r = reading(b.browser, c.after);
+    await turn();
+    expect(r).toEqual({});
+    c.runOut(2_000);
+    await turn();
+    expect(r).toEqual({ said: 'not learned in two seconds' });
+    expect(b.asked).toEqual(['session']);
+  });
+
+  it('closes a session that comes after it gave up, and asks nothing of it', async () => {
+    let come = (): void => undefined;
+    const b = browserThat({
+      session: () =>
+        new Promise<void>((done) => {
+          come = done;
+        }),
+    });
+    const c = clock();
+    const r = reading(b.browser, c.after);
+    await turn();
+    c.runOut(2_000);
+    await turn();
+    expect(r).toEqual({ said: 'not learned in two seconds' });
+    expect(b.asked).toEqual(['session']);
+    come();
+    await turn();
+    expect(b.asked).toEqual(['session', 'detach']);
+    expect(c.timers()).toEqual([[2_000, 'ran out']]);
+  });
+
+  it('says why, in one line, when the browser gives no session or will not name its processes', async () => {
+    const noSession = browserThat({
+      session: () =>
+        Promise.reject(
+          new Error(
+            'browser.newBrowserCDPSession: Target page, context or browser has been closed\nCall log:\n  - none',
+          ),
+        ),
+    });
+    const c = clock();
+    await expect(gpuProcess(noSession.browser, c.after)).resolves.toBe(
+      'not learned (browser.newBrowserCDPSession: Target page, context or browser has been closed)',
+    );
+    expect(noSession.asked).toEqual(['session']);
+    expect(c.timers()).toEqual([[2_000, 'taken back']]);
+
+    const noProcesses = browserThat({
+      processes: () => Promise.reject(new Error('cdpSession.send: Target closed')),
+    });
+    await expect(gpuProcess(noProcesses.browser, clock().after)).resolves.toBe(
+      'not learned (cdpSession.send: Target closed)',
+    );
+    expect(noProcesses.asked).toEqual(['session', 'SystemInfo.getProcessInfo', 'detach']);
+  });
+
+  it('says what was thrown when it is not an error', async () => {
+    const b = browserThat({
+      session: () => {
+        // eslint-disable-next-line @typescript-eslint/only-throw-error -- a browser's library may throw anything
+        throw 'no browser';
+      },
+    });
+    await expect(gpuProcess(b.browser, clock().after)).resolves.toBe('not learned (no browser)');
+  });
+
+  it('is not failed by a session that will not close', async () => {
+    const refuses = browserThat({
+      detach: () => Promise.reject(new Error('cdpSession.detach: Target closed')),
+    });
+    await expect(gpuProcess(refuses.browser, clock().after)).resolves.toBe(SAID);
+    expect(refuses.asked).toEqual(ALL_ASKED);
+    const cannotBeAsked = browserThat({
+      detach: () => {
+        throw new Error('The session could not even be asked to close.');
+      },
+    });
+    await expect(gpuProcess(cannotBeAsked.browser, clock().after)).resolves.toBe(SAID);
+    expect(cannotBeAsked.asked).toEqual(ALL_ASKED);
+    // A refusal that nothing caught would fail the run here.
+    await turn();
+  });
+
+  it('waits by the clock of the machine when a test hands it no other', async () => {
+    // The machine's timers are stood in for here, and moved by hand as well.
+    vi.useFakeTimers();
+    try {
+      const silent = browserThat({ session: never });
+      const r = reading(silent.browser);
+      await vi.advanceTimersByTimeAsync(1_999);
+      expect(r).toEqual({});
+      await vi.advanceTimersByTimeAsync(1);
+      expect(r).toEqual({ said: 'not learned in two seconds' });
+      expect(vi.getTimerCount()).toBe(0);
+
+      const slow = browserThat({ counts: never });
+      const s = reading(slow.browser);
+      await vi.advanceTimersByTimeAsync(999);
+      expect(s).toEqual({});
+      await vi.advanceTimersByTimeAsync(1);
+      expect(s).toEqual({
+        said: 'process 4321 with 1.50 s of processor time; lost so far: not learned in a second',
+      });
+      // The timer for all of it had a second left, and was taken back.
+      expect(vi.getTimerCount()).toBe(0);
+
+      // A browser that answers at once has no timer left running either.
+      await expect(gpuProcess(browserThat().browser)).resolves.toBe(SAID);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

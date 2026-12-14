@@ -87,8 +87,9 @@ const ENDINGS: Record<number, string> = { 2: 'killed from outside', 3: 'crashed'
 
 /**
  * The GPU processes a browser has lost, in words, from its own counts: how many, how each
- * ended, and for those that crashed the exit code the browser counted. That code was the
- * signal's number on a machine that keeps no core dump, and 100 on one that does.
+ * ended, and the exit codes the browser counted. It counted none for a process that was
+ * killed. For one that crashed, the code was the signal's number on a machine that keeps no
+ * core dump, and 100 on one that does.
  */
 export function lostSoFar(tallies: Tally[]): string {
   const counts = (name: string): Tally['buckets'] => tallies.find((t) => t.name === name)?.buckets ?? [];
@@ -98,6 +99,92 @@ export function lostSoFar(tallies: Tally[]): string {
   const how = ended.map((b) => `${ENDINGS[b.low] ?? `status ${b.low}`}: ${b.count}`);
   const codes = counts('GPU.GPUProcessExitCode').map((b) => `exit code ${b.low}: ${b.count}`);
   return `${total} (${[...how, ...codes].join('; ')})`;
+}
+
+/** What is asked of a browser about itself: a session of its own, which answers two questions. */
+export interface AskedBrowser {
+  newBrowserCDPSession: () => Promise<BrowserSession>;
+}
+
+export interface BrowserSession {
+  send: {
+    (
+      method: 'SystemInfo.getProcessInfo',
+    ): Promise<{ processInfo: { type: string; id: number; cpuTime: number }[] }>;
+    (method: 'Browser.getHistograms', params: { query: string }): Promise<{ histograms: Tally[] }>;
+  };
+  detach: () => Promise<unknown>;
+}
+
+/** Calls `then` after `ms`, unless what it gives back has been called first. */
+export type After = (ms: number, then: () => void) => () => void;
+
+/** The machine's own clock. */
+const byTheClock: After = (ms, then) => {
+  const timer = setTimeout(then, ms);
+  return () => clearTimeout(timer);
+};
+
+/**
+ * The browser's GPU process as the browser reports it: its process number and processor time,
+ * and what `lostSoFar` makes of the browser's own counts. A browser in trouble may not answer,
+ * and a picture is not kept waiting for it: this never fails, and gives up after two seconds.
+ * The count is waited for by itself, for a second, so that one that does not come loses
+ * nothing else. The session is closed whether the answers came or not. The time is the
+ * machine's, unless a test hands in a clock of its own.
+ */
+export async function gpuProcess(browser: AskedBrowser, after: After = byTheClock): Promise<string> {
+  let session: BrowserSession | undefined;
+  let over = false;
+  const hangUp = (): void => {
+    try {
+      void session?.detach().catch(() => undefined);
+    } catch {
+      // A session that cannot even be asked to close is closed with its browser.
+    }
+  };
+  const ask = async (): Promise<string> => {
+    session = await browser.newBrowserCDPSession();
+    if (over) {
+      // It came after the two seconds: nobody is waiting for what it would say.
+      hangUp();
+      return '';
+    }
+    const { processInfo } = await session.send('SystemInfo.getProcessInfo');
+    // That session has been closed by now if this answer came after the two seconds.
+    if (over) return '';
+    const found = processInfo
+      .filter((p) => p.type === 'GPU')
+      .map((p) => `process ${p.id} with ${p.cpuTime.toFixed(2)} s of processor time`);
+    const lost = await patiently(
+      session
+        .send('Browser.getHistograms', { query: 'GPU.GPUProcess' })
+        .then(({ histograms }) => lostSoFar(histograms)),
+      1_000,
+      'not learned in a second',
+      after,
+    );
+    return `${found.length ? found.join(', ') : 'none'}; lost so far: ${lost}`;
+  };
+  try {
+    return await patiently(ask(), 2_000, 'not learned in two seconds', after);
+  } finally {
+    over = true;
+    hangUp();
+  }
+}
+
+/** What was asked of the browser, or why it was not learned, or `late` after `ms`. Never fails. */
+async function patiently(asked: Promise<string>, ms: number, late: string, after: After): Promise<string> {
+  let forget = (): void => undefined;
+  const answer = await Promise.race([
+    asked.catch((e: unknown) => `not learned (${e instanceof Error ? firstLine(e) : String(e)})`),
+    new Promise<string>((done) => {
+      forget = after(ms, () => done(late));
+    }),
+  ]);
+  forget();
+  return answer;
 }
 
 /**

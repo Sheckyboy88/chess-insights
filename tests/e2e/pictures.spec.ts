@@ -35,13 +35,16 @@ const madeUp = (): Error =>
 const SAID_MADE_UP =
   'the browser had no picture to give ("made up by this test: page.screenshot: Protocol error (Page.captureScreenshot): Unable to capture screenshot")';
 
-/** A taking that is refused the first time, in made-up words, and gives a real picture after that. */
+/**
+ * A taking that is refused the first time, in made-up words, and gives a real picture after
+ * that. It is refused as a browser refuses: by a promise that is not kept.
+ */
 function refusedOnce(page: Page): { take: () => Promise<Buffer>; takes: () => number } {
   let n = 0;
   return {
     takes: () => n,
     take: () => {
-      if (n++ === 0) throw madeUp();
+      if (n++ === 0) return Promise.reject(madeUp());
       // eslint-disable-next-line no-restricted-syntax -- this is the taking that `capture` is given
       return page.screenshot();
     },
@@ -160,9 +163,7 @@ test('a picture refused twice fails its test in the words of the browser, and of
   const lines: string[] = [];
   const failure = await quietly(lines, () =>
     onGitHub(false, () =>
-      capture(page, () => {
-        throw ++takes === 2 ? second : madeUp();
-      }).then(
+      capture(page, () => Promise.reject(++takes === 2 ? second : madeUp())).then(
         () => null,
         (e: unknown) => e,
       ),
@@ -180,31 +181,40 @@ test('a picture refused twice fails its test in the words of the browser, and of
 test('a test has two of its pictures taken again, on whichever pages, and a third refusal fails it at once', async ({
   page,
   browser,
+  playwright,
+  launchOptions,
 }, info) => {
-  // Two pages, each in a context of its own, as a comparison has. The limit is the test's, and
-  // not each page's or each context's: the third refusal is on a page that has had only one of
-  // its pictures taken again.
+  // Three pages, as far apart as pages can be: the test's own, one in another context of the
+  // same browser, as a comparison has, and one in a browser of its own. The limit is the
+  // test's, and not each page's, each context's or each browser's: the third refusal is on a
+  // page, in a context and in a browser that have had none of their pictures taken again. So
+  // this test holds that whatever ran before it. (That a test starts with a limit of its own
+  // is held by the tests of this file together: four of them have a picture taken again.)
   const elsewhere = await browser.newContext();
+  const own = await playwright.chromium.launch(launchOptions);
   try {
     const other = await elsewhere.newPage();
-    await Promise.all([page.setContent(ORDINARY), other.setContent(ORDINARY)]);
+    const apart = await own.newPage();
+    await Promise.all([page, other, apart].map((p) => p.setContent(ORDINARY)));
     const lines: string[] = [];
-    const [first, second, third] = [refusedOnce(page), refusedOnce(other), refusedOnce(page)];
+    const [first, second, third] = [refusedOnce(page), refusedOnce(other), refusedOnce(apart)];
     await quietly(lines, async () => {
       expect((await capture(page, first.take)).subarray(0, 4)).toEqual(PNG);
       expect((await capture(other, second.take)).subarray(0, 4)).toEqual(PNG);
-      const failure: unknown = await capture(page, third.take).then(
+      const failure: unknown = await capture(apart, third.take).then(
         () => null,
         (e: unknown) => e,
       );
       expect(refused(failure)).toBe(true);
-      // A picture the browser gives is still taken, on either page.
-      expect((await capture(page, () => page.screenshot())).subarray(0, 4)).toEqual(PNG);
-      expect((await capture(other, () => other.screenshot())).subarray(0, 4)).toEqual(PNG);
+      // A picture the browser gives is still taken, on any of them.
+      for (const p of [page, other, apart]) {
+        expect((await capture(p, () => p.screenshot())).subarray(0, 4)).toEqual(PNG);
+      }
     });
     expect([first.takes(), second.takes(), third.takes()]).toEqual([2, 2, 1]);
     expect(info.annotations.filter((a) => a.type === 'picture taken again')).toHaveLength(2);
   } finally {
+    await own.close().catch(() => undefined);
     await elsewhere.close();
   }
 });
