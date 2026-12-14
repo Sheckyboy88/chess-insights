@@ -438,7 +438,9 @@ describe('a career with nothing planted', () => {
       const m = meanOf(xs);
       z.push(m.mean / m.se);
     }
+    // "Some 180": the document says so too (src/fixtures/README.md).
     expect(z.length).toBeGreaterThan(170);
+    expect(z.length).toBeLessThan(190);
     // If no group has an effect, the squared z-scores average 1.
     const spread = z.reduce((a, v) => a + v * v, 0) / z.length;
     expect(spread).toBeGreaterThan(0.7);

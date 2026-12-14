@@ -17,7 +17,10 @@ import {
   type Agg,
   type SessionGame,
 } from '../../../src/core/index.ts';
+import { getJSON } from '../../../src/data/api.ts';
+import { BOOK } from '../../../src/fixtures/book.ts';
 import { TIMEOUT_RATE, simulate, type SimGame } from '../../../src/fixtures/career.ts';
+import { loadPool } from '../../../src/fixtures/pool.ts';
 import { FIXTURES, PLANTED, careerOf, nullFixture } from '../../../src/fixtures/standard.ts';
 import { lastClocks, timeUsed } from '../../support/archive-clocks.ts';
 import { download, fixturePlayer, loadNew, standardPlayer, type Download } from '../../support/archives.ts';
@@ -52,6 +55,17 @@ const fixtures = SIZES.map((size) => ({ size, ...read(download(standardPlayer(si
 const NOTHING = nullFixture('c', 2500, 4);
 const nothing = read(download(fixturePlayer(NOTHING)));
 
+/**
+ * The chance that a normal value lies more than `z` standard errors from its mean, on either
+ * side. The error function by Abramowitz and Stegun's formula 7.1.26, good to seven places.
+ */
+const twoSided = (z: number): number => {
+  const x = z / Math.SQRT2;
+  const t = 1 / (1 + 0.3275911 * x);
+  const poly =
+    t * (0.254829592 + t * (-0.284496736 + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429))));
+  return poly * Math.exp(-x * x);
+};
 const mean = (xs: number[]): number => xs.reduce((a, x) => a + x, 0) / xs.length;
 /** The standard error of a mean. */
 const se = (xs: number[]): number => {
@@ -221,7 +235,13 @@ describe('the notes under that table', () => {
     expect(gap).toBeLessThan(0);
     const said = findings(S);
     expect(said.some((f) => f.k === 'tilt')).toBe(true);
-    expect(said.some((f) => f.k === 'op')).toBe(true);
+    // 'They also name a "weakest opening" and a "best opening" in that career'.
+    const openings = said.filter((f) => f.k === 'op').map((f) => f.t);
+    expect(openings.some((t) => t.startsWith('Weakest opening as '))).toBe(true);
+    expect(openings.some((t) => t.startsWith('Best opening as '))).toBe(true);
+    expect(README).toContain(
+      'They also name a "weakest opening" and a "best opening" in that career, which are chance too.',
+    );
     for (const color of ['w', 'b'] as const) {
       expect(S.openings[color].best).not.toBeNull();
       expect(S.openings[color].worst).not.toBeNull();
@@ -271,8 +291,12 @@ describe('the notes under that table', () => {
       `scores ${points(shown)} points below the first game of a sitting, where 3 points were planted for late games. Of those ${points(shown)} points, ${points(planted)} were planted`,
     );
     expect(README).toContain(
-      `${points(rating)} comes from the rating, and ${points(chance)} are chance: ${Math.abs(errors).toFixed(1)} standard errors`,
+      `${points(rating)} comes from the rating, and ${points(chance)} are chance: ${Math.abs(errors).toFixed(1)} standard errors, which is as far out as chance puts about one career in thirty.`,
     );
+    // How often chance alone puts a career that far out, on either side: one in 25 to 35.
+    const oneIn = 1 / twoSided(Math.abs(errors));
+    expect(oneIn).toBeGreaterThan(25);
+    expect(oneIn).toBeLessThan(35);
     expect(shown).toBeLessThan(0);
     expect(planted).toBeLessThan(0);
     expect(chance).toBeLessThan(0);
@@ -312,6 +336,42 @@ describe('the notes under that table', () => {
       '| A lost game is 1.5 times as likely to end on time | 27% of decisive games end on time otherwise |',
     ])
       expect(README).toContain(line);
+  });
+});
+
+describe('what the document says beside its tables', () => {
+  it('the size of the pool of legal games, and of the book it is played out from', () => {
+    const pool = loadPool();
+    expect(README).toContain(
+      `Every game is cut from a pool of ${pool.all.length} legal games (\`pool.data.ts\`), played out once by \`tools/build-pool.ts\` with a chess library from a book of ${BOOK.length} named opening lines (\`book.ts\`).`,
+    );
+  });
+
+  it('how long the account with two months that fail takes to load', async () => {
+    // A month that answers 500 every time is asked for until the site gives up, and the waits
+    // between are what the loading takes. The two months wait side by side, so the time is
+    // that of one.
+    let waited = 0;
+    let asked = 0;
+    await expect(
+      getJSON(
+        {
+          fetch: () => {
+            asked++;
+            return Promise.resolve({ ok: false, status: 500, json: () => Promise.resolve(null) });
+          },
+          sleep: (ms) => {
+            waited += ms;
+            return Promise.resolve();
+          },
+        },
+        'https://api.chess.com/pub/player/synthetic-two-months-fail/games/2026/06',
+      ),
+    ).rejects.toThrow('HTTP 500');
+    expect(asked).toBe(7);
+    expect(README).toContain(
+      `| \`synthetic-two-months-fail\` | Two months answer 500 every time, so the report says games are missing. Loading takes ${Math.round(waited / 1000)} seconds of retries. |`,
+    );
   });
 });
 
