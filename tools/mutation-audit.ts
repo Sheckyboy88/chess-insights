@@ -16,7 +16,7 @@
 // Each mutant is run twice: against the characterisation tests, which compare the code with the
 // page as it was, and against the unit tests. A mutant that both let through is a survivor: a
 // change to a number that the tests would not have caught. The run ends by listing them.
-// It takes a while (about an hour and a half for src/core on four cores) and is not part of CI.
+// It takes a while (over an hour for src/core on four cores) and is not part of CI.
 // Every verdict is written down as it is reached, in .scratch/, so a run that is cut short
 // carries on from where it stopped the next time it is started. It carries on only if nothing
 // a verdict rests on has changed since: the source, the tests, the fixtures, the tools. If
