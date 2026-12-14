@@ -8,11 +8,14 @@
 // has lost it six times gives up altogether, so that test starts a browser of its own and asks
 // it once. If a later Chromium gives a picture of that page, or refuses it in other words, the
 // test fails, and retake.ts is then looking for words the browser no longer says. The other
-// tests make the refusal up, and their first line says so.
+// tests make the refusal up, and their first line says so. The fourth kills the GPU process
+// of a browser of its own first, as a machine short of memory would, to hold what the record
+// then says of it. The last has a stand-in for the browser, to hold when it is asked.
 //
 // A warning on a run's page on GitHub has to mean that a picture was really taken again. So
 // nothing `capture` prints in this file reaches the run's output: each test keeps it and reads it.
 
+import { readFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
 import { refused } from './support/retake.ts';
 import { capture, expect, test } from './support/site.ts';
@@ -130,9 +133,10 @@ test('a picture Chromium could not give is taken again, and the run says where a
     // is another.
     expect(state?.groups?.first).toBe(String(before[0]));
     expect(state?.groups?.now).not.toContain(`process ${before[0]} `);
-    // By the browser's own count it has lost its GPU process since, and each one stopped itself.
-    // The code is the signal that ended them. On a cloud machine it was 5: another machine may
-    // count it otherwise, so the test holds only that there is one, for as many as were lost.
+    // By the browser's own count it has lost its GPU process since, and each one crashed. The
+    // exit code was 5 on a cloud machine, the number of the signal that ended them, and is 100
+    // on a machine that keeps a core dump. So the test holds only that there is one, for as
+    // many as were lost. tests/unit/e2e/retake.test.ts holds how the count is read.
     const lost = Number(state?.groups?.lost);
     expect(lost).toBeGreaterThanOrEqual(1);
     expect(state?.groups?.how).toMatch(new RegExp(`^crashed: ${lost}; exit code \\d+: ${lost}$`));
@@ -175,25 +179,125 @@ test('a picture refused twice fails its test in the words of the browser, and of
 
 test('a test has two of its pictures taken again, on whichever pages, and a third refusal fails it at once', async ({
   page,
+  browser,
 }, info) => {
-  // Two pages, as a comparison has. The limit is the test's and not each page's: the third
-  // refusal is on a page that has had only one of its pictures taken again.
-  const other = await page.context().newPage();
-  await Promise.all([page.setContent(ORDINARY), other.setContent(ORDINARY)]);
-  const lines: string[] = [];
-  const [first, second, third] = [refusedOnce(page), refusedOnce(other), refusedOnce(page)];
-  await quietly(lines, async () => {
-    expect((await capture(page, first.take)).subarray(0, 4)).toEqual(PNG);
-    expect((await capture(other, second.take)).subarray(0, 4)).toEqual(PNG);
-    const failure: unknown = await capture(page, third.take).then(
-      () => null,
-      (e: unknown) => e,
-    );
-    expect(refused(failure)).toBe(true);
-    // A picture the browser gives is still taken, on either page.
+  // Two pages, each in a context of its own, as a comparison has. The limit is the test's, and
+  // not each page's or each context's: the third refusal is on a page that has had only one of
+  // its pictures taken again.
+  const elsewhere = await browser.newContext();
+  try {
+    const other = await elsewhere.newPage();
+    await Promise.all([page.setContent(ORDINARY), other.setContent(ORDINARY)]);
+    const lines: string[] = [];
+    const [first, second, third] = [refusedOnce(page), refusedOnce(other), refusedOnce(page)];
+    await quietly(lines, async () => {
+      expect((await capture(page, first.take)).subarray(0, 4)).toEqual(PNG);
+      expect((await capture(other, second.take)).subarray(0, 4)).toEqual(PNG);
+      const failure: unknown = await capture(page, third.take).then(
+        () => null,
+        (e: unknown) => e,
+      );
+      expect(refused(failure)).toBe(true);
+      // A picture the browser gives is still taken, on either page.
+      expect((await capture(page, () => page.screenshot())).subarray(0, 4)).toEqual(PNG);
+      expect((await capture(other, () => other.screenshot())).subarray(0, 4)).toEqual(PNG);
+    });
+    expect([first.takes(), second.takes(), third.takes()]).toEqual([2, 2, 1]);
+    expect(info.annotations.filter((a) => a.type === 'picture taken again')).toHaveLength(2);
+  } finally {
+    await elsewhere.close();
+  }
+});
+
+test('a GPU process killed from outside is on the record as killed, and not as crashed', async ({
+  playwright,
+  launchOptions,
+}, info) => {
+  const own = await playwright.chromium.launch(launchOptions);
+  try {
+    const page = await own.newPage({ viewport: { width: 1440, height: 900 } });
+    await page.setContent(ORDINARY);
+    const cdp = await own.newBrowserCDPSession();
+    const gpuProcesses = async (): Promise<number[]> =>
+      (await cdp.send('SystemInfo.getProcessInfo')).processInfo
+        .filter((p) => p.type === 'GPU')
+        .map((p) => p.id);
+    // An ordinary picture first: the record's reading from before is taken with it.
     expect((await capture(page, () => page.screenshot())).subarray(0, 4)).toEqual(PNG);
-    expect((await capture(other, () => other.screenshot())).subarray(0, 4)).toEqual(PNG);
+    const before = await gpuProcesses();
+    expect(before).toHaveLength(1);
+
+    // Killed as a machine short of memory kills a process. Where a process's command line can
+    // be read, it is read first, so that nothing else is ever killed by a wrong number.
+    if (process.platform === 'linux') {
+      expect(readFileSync(`/proc/${before[0]}/cmdline`, 'utf8')).toContain('--type=gpu-process');
+    }
+    process.kill(before[0], 'SIGKILL');
+    // The browser notices, and starts another.
+    await expect
+      .poll(async () => (await gpuProcesses()).filter((id) => id !== before[0]), { timeout: 15_000 })
+      .toHaveLength(1);
+    const [after] = await gpuProcesses();
+
+    const lines: string[] = [];
+    const once = refusedOnce(page);
+    expect((await quietly(lines, () => capture(page, once.take))).subarray(0, 4)).toEqual(PNG);
+    expect(once.takes()).toBe(2);
+
+    const notes = info.annotations.filter((a) => a.type === 'picture taken again');
+    expect(notes).toHaveLength(1);
+    const seconds = /with \d+\.\d\d s of processor time/.source;
+    expect(notes[0].description).toMatch(
+      new RegExp(
+        [
+          ` The browser's GPU process: process ${after} ${seconds}; lost so far: 1 \\(killed from outside: 1\\)\\.`,
+          ` Before this browser took its first picture for this worker: process ${before[0]} ${seconds}; lost so far: none\\.`,
+        ].join(''),
+      ),
+    );
+  } finally {
+    await own.close().catch(() => undefined);
+  }
+});
+
+test('a browser is asked about its GPU process before its first picture is taken, and once', async () => {
+  // A stand-in for the page and its browser, so that the test decides when the browser answers.
+  const order: string[] = [];
+  let answer = (): void => undefined;
+  const answered = new Promise<void>((done) => {
+    answer = done;
   });
-  expect([first.takes(), second.takes(), third.takes()]).toEqual([2, 2, 1]);
-  expect(info.annotations.filter((a) => a.type === 'picture taken again')).toHaveLength(2);
+  const browser = {
+    browserType: () => ({ name: () => 'chromium' }),
+    newBrowserCDPSession: () =>
+      Promise.resolve({
+        send: async (method: string) => {
+          if (method !== 'SystemInfo.getProcessInfo') return { histograms: [] };
+          order.push('asked');
+          await answered;
+          order.push('answered');
+          return { processInfo: [{ type: 'GPU', id: 1, cpuTime: 0 }] };
+        },
+        detach: () => Promise.resolve(),
+      }),
+  };
+  const page = {
+    context: () => ({ browser: () => browser }),
+    url: () => 'about:blank',
+    waitForTimeout: () => Promise.resolve(),
+  } as unknown as Page;
+  const take = (): Promise<string> => {
+    order.push('taken');
+    return Promise.resolve('a picture');
+  };
+
+  const first = capture(page, take);
+  await new Promise((turn) => setImmediate(turn));
+  expect(order).toEqual(['asked']);
+  answer();
+  expect(await first).toBe('a picture');
+  expect(order).toEqual(['asked', 'answered', 'taken']);
+
+  expect(await capture(page, take)).toBe('a picture');
+  expect(order).toEqual(['asked', 'answered', 'taken', 'taken']);
 });

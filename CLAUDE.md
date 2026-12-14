@@ -118,8 +118,8 @@ What is in the fixtures, and what is planted in them, is in [src/fixtures/README
 
 After every merge, read the run's warnings too. A run that had to take a picture again is still green, so its conclusion does not show it:
 
-- `gh api repos/Sheckyboy88/chess-insights/actions/runs/<run>/jobs` lists the run's jobs with their ids.
-- `gh api repos/Sheckyboy88/chess-insights/check-runs/<job id>/annotations` lists the warnings of the `check` job. "A picture was taken again" is the one to act on: see the test notes above.
+- `gh api "repos/Sheckyboy88/chess-insights/actions/runs/<run>/jobs?filter=all"` lists the run's jobs with their ids. The `check` job is listed by its name, "Lint, types, tests, build, end-to-end". Without `?filter=all` only the last attempt is listed, and a first attempt that failed has warnings of its own.
+- `gh api repos/Sheckyboy88/chess-insights/check-runs/<job id>/annotations` lists that job's warnings. "A picture was taken again" is the one to act on: see the test notes above.
 
 If the `check` job fails on `main`, nothing is published and the live site stays as it was. Find out why before anything else. A failed job may be run again once (`gh api -X POST repos/Sheckyboy88/chess-insights/actions/runs/<run>/rerun-failed-jobs`), and the deploy and the live check that were skipped run after it. A second run that passes has published the site and has explained nothing: the cause still has to be looked for, and what is learned written down. The first run of `main` after step 2 failed this way, and the roadmap keeps its cause as an open question.
 

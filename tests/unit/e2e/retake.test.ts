@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import {
   allowance,
   gitHubWarning,
+  lostSoFar,
   NO_PICTURE,
   PAUSE_MS,
   PER_TEST,
@@ -247,5 +248,84 @@ describe("a warning for the run's page on GitHub", () => {
 
   it('keeps a colon and a comma out of the title, where either would end it', () => {
     expect(gitHubWarning('one, two: three', 'a, b: c')).toBe('::warning title=one%2C two%3A three::a, b: c');
+  });
+});
+
+describe('the GPU processes a browser has lost, by its own count', () => {
+  // The counts are written as Chromium 153 gave them on 14 December 2026: a bucket's `low` is
+  // the value counted, and its `high` is one more.
+  const launches = { name: 'GPU.GPUProcessLaunchTime', buckets: [{ low: 8, high: 10, count: 3 }] };
+
+  it('are none when the browser has counted no ending', () => {
+    expect(lostSoFar([])).toBe('none');
+    expect(lostSoFar([launches])).toBe('none');
+    expect(lostSoFar([{ name: 'GPU.GPUProcessTerminationStatus2', buckets: [] }])).toBe('none');
+  });
+
+  it('are said to have crashed, with the exit code, as after a page too tall', () => {
+    expect(
+      lostSoFar([
+        { name: 'GPU.GPUProcessExitCode', buckets: [{ low: 5, high: 6, count: 2 }] },
+        launches,
+        { name: 'GPU.GPUProcessTerminationStatus2', buckets: [{ low: 3, high: 4, count: 2 }] },
+      ]),
+    ).toBe('2 (crashed: 2; exit code 5: 2)');
+  });
+
+  it('are said to have been killed from outside, with no exit code, as after a kill', () => {
+    expect(
+      lostSoFar([
+        launches,
+        { name: 'GPU.GPUProcessTerminationOrigin', buckets: [{ low: 0, high: 1, count: 1 }] },
+        { name: 'GPU.GPUProcessTerminationStatus2', buckets: [{ low: 2, high: 3, count: 1 }] },
+      ]),
+    ).toBe('1 (killed from outside: 1)');
+  });
+
+  it('are added up over every way they ended', () => {
+    expect(
+      lostSoFar([
+        { name: 'GPU.GPUProcessExitCode', buckets: [{ low: 5, high: 6, count: 3 }] },
+        {
+          name: 'GPU.GPUProcessTerminationStatus2',
+          buckets: [
+            { low: 2, high: 3, count: 1 },
+            { low: 3, high: 4, count: 3 },
+          ],
+        },
+      ]),
+    ).toBe('4 (killed from outside: 1; crashed: 3; exit code 5: 3)');
+  });
+
+  it('are given by number when they ended in a way that has no word here', () => {
+    expect(
+      lostSoFar([
+        {
+          name: 'GPU.GPUProcessTerminationStatus2',
+          buckets: [
+            { low: 1, high: 2, count: 2 },
+            { low: 7, high: 8, count: 1 },
+          ],
+        },
+        {
+          name: 'GPU.GPUProcessExitCode',
+          buckets: [
+            { low: 11, high: 12, count: 1 },
+            { low: 100, high: 101, count: 1 },
+          ],
+        },
+      ]),
+    ).toBe('3 (status 1: 2; status 7: 1; exit code 11: 1; exit code 100: 1)');
+  });
+
+  it('are read from the count the browser keeps under that name and no other', () => {
+    expect(
+      lostSoFar([
+        { name: 'GPU.GPUProcessTerminationStatus', buckets: [{ low: 3, high: 4, count: 9 }] },
+        { name: 'GPU.GPUProcessTerminationStatus2.Other', buckets: [{ low: 3, high: 4, count: 9 }] },
+        { name: 'GPU.GPUProcessExitCode2', buckets: [{ low: 5, high: 6, count: 9 }] },
+        { name: 'GPU.GPUProcessTerminationStatus2', buckets: [{ low: 3, high: 4, count: 1 }] },
+      ]),
+    ).toBe('1 (crashed: 1)');
   });
 });

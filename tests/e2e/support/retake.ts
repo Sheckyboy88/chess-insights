@@ -13,8 +13,9 @@
 // What brought it about that once is not known. tests/README.md has the account.
 //
 // So a picture the browser could not take is taken again, once, after a pause, and that is put
-// on the record. A picture it refuses twice fails its test. Any other failure is passed on as
-// it comes. This file has no imports, so that tests/unit/e2e/retake.test.ts can run it in Node.
+// on the record, with the browser's own count of the GPU processes it has lost. A picture it
+// refuses twice fails its test. Any other failure is passed on as it comes. This file has no
+// imports, so that tests/unit/e2e/retake.test.ts can run it in Node.
 
 /** The words Chromium answers with when it has no picture to give. */
 export const NO_PICTURE = 'Unable to capture screenshot';
@@ -67,6 +68,36 @@ export async function retake<T>(take: () => Promise<T>, { allowed, say, pause }:
 export function allowance(limit: number = PER_TEST): () => boolean {
   let used = 0;
   return () => used++ < limit;
+}
+
+/** One of the browser's own counts, as it gives them: how often it saw each value. */
+export interface Tally {
+  name: string;
+  /** `low` is the value counted, and `count` how many times. `high`, where a bucket ends, is not read. */
+  buckets: { low: number; high: number; count: number }[];
+}
+
+/**
+ * How Chromium counts the ways a GPU process ended. Two were seen on 14 December 2026. It
+ * counts 2 for a process ended by a kill signal from outside, which is what a machine short of
+ * memory sends. It counts 3 for one ended by a signal that a fault raises, as when the process
+ * stops itself for a page too tall.
+ */
+const ENDINGS: Record<number, string> = { 2: 'killed from outside', 3: 'crashed' };
+
+/**
+ * The GPU processes a browser has lost, in words, from its own counts: how many, how each
+ * ended, and for those that crashed the exit code the browser counted. That code was the
+ * signal's number on a machine that keeps no core dump, and 100 on one that does.
+ */
+export function lostSoFar(tallies: Tally[]): string {
+  const counts = (name: string): Tally['buckets'] => tallies.find((t) => t.name === name)?.buckets ?? [];
+  const ended = counts('GPU.GPUProcessTerminationStatus2');
+  const total = ended.reduce((n, b) => n + b.count, 0);
+  if (!total) return 'none';
+  const how = ended.map((b) => `${ENDINGS[b.low] ?? `status ${b.low}`}: ${b.count}`);
+  const codes = counts('GPU.GPUProcessExitCode').map((b) => `exit code ${b.low}: ${b.count}`);
+  return `${total} (${[...how, ...codes].join('; ')})`;
 }
 
 /**
