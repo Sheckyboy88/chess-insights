@@ -28,7 +28,7 @@ In the order the playbook runs them.
 
 | Step | What | State | Pull request | Open questions |
 |---|---|---|---|---|
-| 2 | Build the safety net and a real project structure | in review | [#2](https://github.com/Sheckyboy88/chess-insights/pull/2) | For the owner: open your own report on the live site and say what it showed and how long it took. No cloud machine can load a real archive, so nothing else checks the site against one. |
+| 2 | Build the safety net and a real project structure | merged | [#2](https://github.com/Sheckyboy88/chess-insights/pull/2) | For the owner: open your own report on the live site and say what it showed and how long it took. No cloud machine can load a real archive, so nothing else checks the site against one. |
 | 3 | Rebuild how games get in | not started | | |
 | 4 | Build the evidence engine | not started | | |
 | 4b | Red-team the evidence engine | not started | | |
@@ -117,7 +117,7 @@ Step 1 and its reviewers found these in the evidence and in the code. No step's 
 
 ### Also found by step 2
 
-Step 2 moved the code without changing what it does, so it kept every defect it found. Each one below is pinned by a test, named here, so that the step that fixes it has to change that test and say so. How to do that honestly is in [tests/README.md](../tests/README.md).
+Step 2 moved the code without changing what it does, so it kept every defect it found. Each one below is pinned by a test, named here, so that the step that fixes it has to change that test and say so. A few have no test: the line then says so, and says how the defect was seen. How to do that honestly is in [tests/README.md](../tests/README.md).
 
 Loading. Fits: step 3, which rebuilds it.
 
