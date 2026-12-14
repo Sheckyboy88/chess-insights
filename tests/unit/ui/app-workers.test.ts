@@ -8,6 +8,7 @@ import { JSDOM } from 'jsdom';
 import { describe, expect, it } from 'vitest';
 import type { FromWorker, ToWorker } from '../../../src/data/protocol.ts';
 import { SAMPLE_USER, startApp } from '../../../src/ui/app.ts';
+import { boot } from '../../../src/ui/first-paint.ts';
 import { fillPage } from '../../../tools/page.ts';
 import { record } from '../../support/records.ts';
 
@@ -65,6 +66,8 @@ interface Opened {
 function open(
   search = '',
   before: (doc: Document, window: JSDOM['window']) => void = () => undefined,
+  /** The worker that loads accounts cannot be started: asking for it throws this. */
+  noLoader?: Error,
 ): Opened {
   const { window } = new JSDOM(PAGE, { url: SITE + search });
   const doc = window.document;
@@ -75,6 +78,7 @@ function open(
   const connect =
     (w: Wire) =>
     (listen: (m: FromWorker) => void, failed: (why: string) => void): ((m: ToWorker) => void) => {
+      if (w === loader && noLoader) throw noLoader;
       w.opened++;
       w.say = listen;
       w.fail = (why = '') => failed(why);
@@ -393,6 +397,22 @@ describe('a worker that fails', () => {
     expect(s.all()).toBe(building);
   });
 
+  it('ends only its own lookups: one that the other worker has is still ended when that worker fails too', () => {
+    // The sample was left for a name. The sample's worker fails first, which is nothing to
+    // the name. Then the worker that has the name fails, and that must be said: a lookup
+    // struck off with the sample's would show "Looking up" for ever.
+    const p = started('?sample');
+    p.submit('anna');
+    p.sample.fail();
+    expect(p.status()).toMatch(/^Looking up anna/);
+    p.loader.fail();
+    expect(p.status()).toBe(MISSING);
+    // "Try again" is about the name, and the sample's worker is left alone.
+    p.click('#retry');
+    expect(loads(p.loader).map((m) => (m as { user: string }).user)).toEqual(['anna', 'anna']);
+    expect(loads(p.sample)).toHaveLength(1);
+  });
+
   it('ends an engine check that was waiting for it to fetch the games', async () => {
     const p = started('?u=anna');
     p.loader.say(done(1, 'Anna'));
@@ -427,50 +447,182 @@ describe('a worker that fails', () => {
   });
 });
 
-describe('a form that was used before the app arrived', () => {
-  /** The page as the lines in the HTML leave it when a name was submitted early. */
-  const held = (name: string, search = ''): Opened =>
-    open(search, (doc) => {
-      const form = doc.getElementById('go') as HTMLFormElement;
-      form.onsubmit = (e) => e.preventDefault();
-      form.dataset.held = name;
-    });
+describe('a page that was used before the app arrived', () => {
+  const STOPPED = 'Stopped. Enter a username to start again.';
+  const BROKEN = "This page didn't finish loading. Part of it didn't download. Reload the page to try again.";
+  const form = (p: Opened): HTMLFormElement => p.doc.getElementById('go') as HTMLFormElement;
+  const box = (p: Opened): HTMLInputElement => p.doc.getElementById('user') as HTMLInputElement;
+
+  /**
+   * The page with the lines in the HTML run on it, and then whatever a visitor did before the
+   * app arrived. `loaded` is what the browser does when the page has finished loading.
+   */
+  const early = (
+    search: string,
+    did: (p: Pick<Opened, 'doc' | 'submit' | 'click'>) => void = () => undefined,
+    stored: string | null = null,
+    noLoader?: Error,
+  ): Opened & { loaded: () => void } => {
+    const onLoad: (() => void)[] = [];
+    const p = open(
+      search,
+      (doc, window) => {
+        if (stored !== null) window.localStorage.setItem('ci-users', stored);
+        try {
+          boot(
+            doc,
+            {
+              addEventListener: (type: string, f: () => void) => {
+                if (type === 'load') onLoad.push(f);
+              },
+              location: window.location,
+            } as Pick<Window, 'addEventListener' | 'location'>,
+            () => window.localStorage,
+          );
+        } catch {
+          // A browser carries on when the lines in the page throw.
+        }
+        const el = <T extends HTMLElement>(selector: string): T => doc.querySelector<T>(selector)!;
+        did({
+          doc,
+          submit: (name) => {
+            el<HTMLInputElement>('#user').value = name;
+            el('#go button').click();
+          },
+          click: (selector) => el(selector).click(),
+        });
+      },
+      noLoader,
+    );
+    return { ...p, loaded: () => onLoad.forEach((f) => f()) };
+  };
 
   it('has its name looked up when the app starts, and is the app’s from then on', () => {
-    const p = held('anna');
+    const p = early('', (v) => v.submit('Anna'));
+    expect(p.status()).toMatch(/^Looking up anna/);
+    expect(p.window.location.search).toBe('');
     expect(p.start()).toBeUndefined();
     expect(p.loader.sent).toEqual([{ type: 'load', id: 1, user: 'anna', now: NOW }]);
     expect(p.status()).toMatch(/^Looking up anna/);
     expect(p.window.location.search).toBe('?u=anna');
-    const form = p.doc.getElementById('go') as HTMLFormElement;
-    expect(form.onsubmit).toBeNull();
-    expect(form.hasAttribute('data-held')).toBe(false);
+    expect(form(p).onsubmit).toBeNull();
+    expect(p.doc.onclick).toBeNull();
+    expect(form(p).hasAttribute('data-held')).toBe(false);
+    // One lookup for each thing asked from here on: nothing is heard twice.
     p.submit('ben');
     expect(loads(p.loader)).toHaveLength(2);
+    p.loader.say(progress(2, 'Ben'));
+    p.click('#cancel');
+    expect(p.loader.sent.map((m) => m.type)).toEqual(['load', 'cancel', 'load', 'cancel']);
+    // The page has finished loading, and has nothing to say about it.
+    p.loaded();
+    expect(p.status()).toMatch(/^Loading games for Ben/);
+  });
+
+  it('looks up a name that was pressed in the recent list', () => {
+    const p = early('', (v) => v.click('#recent [data-u="ben"]'), '["anna","ben"]');
+    expect(p.status()).toMatch(/^Looking up ben/);
+    p.start();
+    expect(p.loader.sent).toEqual([{ type: 'load', id: 1, user: 'ben', now: NOW }]);
+    expect(p.window.location.search).toBe('?u=ben');
   });
 
   it.each([['?u=someone-else'], ['?sample']])('comes before what the address asks for: %s', (search) => {
-    const p = held('anna', search);
+    const p = early(search, (v) => v.submit('anna'));
     p.start();
     expect(loads(p.loader)).toEqual([{ type: 'load', id: 1, user: 'anna', now: NOW }]);
     expect(p.sample.opened).toBe(0);
     expect(p.window.location.search).toBe('?u=anna');
   });
 
-  it('is looked up even when drawing the recent list throws on what the browser has stored', () => {
-    const p = open('', (doc, window) => {
-      window.localStorage.setItem('ci-users', 'null');
-      (doc.getElementById('go') as HTMLFormElement).dataset.held = 'anna';
+  it('leaves the box as it is: what was typed after the name was submitted is the visitor’s', () => {
+    const p = early('', (v) => {
+      v.submit('anna');
+      v.doc.querySelector<HTMLInputElement>('#user')!.value = 'be';
     });
+    p.start();
+    expect(loads(p.loader)).toEqual([{ type: 'load', id: 1, user: 'anna', now: NOW }]);
+    expect(box(p).value).toBe('be');
+  });
+
+  it('is looked up even when drawing the recent list throws on what the browser has stored', () => {
+    const p = early('', (v) => v.submit('anna'), 'null');
     // The app stops there, as the old page did on such a browser, and the roadmap lists it.
     expect(p.start()).toBeInstanceOf(p.window.TypeError);
     expect(p.loader.sent).toEqual([{ type: 'load', id: 1, user: 'anna', now: NOW }]);
   });
 
-  it('is left alone when nothing was submitted: the address decides', () => {
-    const p = started('?u=someone');
+  it.each([['?u=someone'], ['?sample'], ['']])(
+    'looks nothing up when "Cancel" was pressed before the app arrived: "%s"',
+    (search) => {
+      const p = early(
+        search,
+        (v) => {
+          // On the home page there is nothing to stop until a name is waiting.
+          if (!search) v.submit('someone');
+          v.click('#cancel');
+        },
+        '["anna"]',
+      );
+      expect(p.status()).toBe(STOPPED);
+      const before = p.all();
+      expect(p.start()).toBeUndefined();
+      expect(p.loader.sent).toEqual([]);
+      expect(p.sample.opened).toBe(0);
+      expect(p.all().replace(' data-held=""', '')).toBe(before.replace(' data-held=""', ''));
+      expect(form(p).hasAttribute('data-held')).toBe(false);
+      // The app is there all the same: the next name is looked up.
+      p.click('#recent [data-u="anna"]');
+      expect(p.loader.sent).toEqual([{ type: 'load', id: 1, user: 'anna', now: NOW }]);
+    },
+  );
+
+  it('is left alone when nothing was asked: the address decides', () => {
+    const p = early('?u=Someone');
+    expect(p.start()).toBeUndefined();
     expect(p.loader.sent).toEqual([{ type: 'load', id: 1, user: 'someone', now: NOW }]);
-    const home = started();
+    expect(box(p).value).toBe('someone');
+    const s = early('?sample');
+    s.start();
+    expect(loads(s.sample)).toHaveLength(1);
+    const home = early('');
+    home.start();
     expect(home.loader.sent).toEqual([]);
+    expect(home.status()).toBe('');
+  });
+
+  it('keeps what was typed in the box of a link before the app arrived, and still opens the link', () => {
+    const p = early('?u=someone', (v) => {
+      v.doc.querySelector<HTMLInputElement>('#user')!.value = 'somebody el';
+    });
+    p.start();
+    expect(p.loader.sent).toEqual([{ type: 'load', id: 1, user: 'someone', now: NOW }]);
+    expect(box(p).value).toBe('somebody el');
+    // Without the lines in the page the box is empty, and the app fills it in.
+    const alone = started('?u=Someone');
+    expect(box(alone).value).toBe('someone');
+  });
+
+  it('stays held when the app cannot start, so that the page can say it did not finish loading', () => {
+    // Starting the worker that loads accounts throws, which a browser does where it refuses
+    // workers. Nothing on the old page could fail there. The app must not have taken the page
+    // by then: the name that waits would be gone, and nothing would ever be said.
+    const refused = new Error('Workers are refused here.');
+    const p = early('', (v) => v.submit('anna'), '["ben"]', refused);
+    expect(p.start()).toBe(refused);
+    expect(form(p).dataset.held).toBe('anna');
+    expect(form(p).onsubmit).not.toBeNull();
+    expect(p.doc.onclick).not.toBeNull();
+    expect(p.status()).toMatch(/^Looking up anna/);
+    expect(p.window.location.search).toBe('');
+    p.loaded();
+    expect(p.status()).toBe(BROKEN);
+    expect(p.doc.querySelector('#status a')!.getAttribute('href')).toBe('?u=anna');
+    // The page is still held, and held once: the app left no listener of its own behind.
+    p.click('#recent [data-u="ben"]');
+    expect(p.status()).toBe(BROKEN);
+    expect(p.doc.querySelector('#status a')!.getAttribute('href')).toBe('?u=ben');
+    expect(p.loader.sent).toEqual([]);
+    expect(p.sample.opened).toBe(0);
   });
 });

@@ -4,13 +4,13 @@
 // and the app applies them again when it starts.
 //
 // The inlined lines also look after the page until the app's script has arrived, which the
-// old page never had to wait for, because its script was in the page: they keep the form from
-// being sent off by the browser, and they say so if the script never comes.
+// old page never had to wait for, because its script was in the page: they keep what a visitor
+// asks of the page meanwhile, and they say so if the script never comes.
 
 import { cleanUser, isUsername } from '../core/username.ts';
 import { readRecent, recentHtml } from './recent.ts';
 import { sampleLookupHtml } from './sample-html.ts';
-import { badUsernameHtml, lookingUpHtml, pageBrokenHtml } from './status-html.ts';
+import { badUsernameHtml, lookingUpHtml, pageBrokenHtml, stoppedHtml } from './status-html.ts';
 
 type Store = Pick<Storage, 'getItem'>;
 
@@ -38,14 +38,19 @@ export function paintLoading(doc: Document, statusHtml: string): void {
 /**
  * What a visitor typed, or a `?u=` link carries, to a username. Shows the complaint and
  * returns null when it is not one. Otherwise puts the cleaned username in the box and returns it.
+ *
+ * With `keep`, a box that already holds something is left as it is. The app asks for that when
+ * it opens a link: the lines in the page have put the link's name in the box by then, and
+ * anything else in it was typed since.
  */
-export function acceptUsername(doc: Document, raw: string): string | null {
+export function acceptUsername(doc: Document, raw: string, keep = false): string | null {
   const u = cleanUser(raw);
   if (!isUsername(u)) {
     showStatus(doc, badUsernameHtml());
     return null;
   }
-  (el(doc, 'user') as HTMLInputElement).value = u;
+  const box = el(doc, 'user') as HTMLInputElement;
+  if (!keep || !box.value) box.value = u;
   return u;
 }
 
@@ -59,53 +64,86 @@ export function linkTarget(search: string): { user: string } | { sample: true } 
 }
 
 /**
- * Hold the form until the app is there to take it.
- *
- * Without this, a name submitted before the app's script arrives is sent off by the browser
- * itself: the page loads again at an address the site does not read, and the name is lost.
- * Held, the name is shown as being looked up and is kept on the form, where the app finds it
- * when it starts (`takeForm`).
- *
- * If the page has finished loading and the app still has not taken the form, its script did
- * not arrive or could not run. The page then says so, where it would otherwise show "Looking
- * up" for ever. On the home page that sentence is below everything else, and the page is left
- * to be read. A name submitted after that folds the page away as a lookup does, and the
- * sentence is then under the form. `win` is the window, whose `load` event comes after every
- * script of the page has run or failed.
+ * What a visitor asked of the page before the app was there to hear it: a name to look up,
+ * or that the lookup the page was showing be stopped.
  */
-export function holdForm(doc: Document, win: Pick<Window, 'addEventListener'>): void {
+export type Held = { user: string } | { stopped: true } | null;
+
+/**
+ * Hold the page until the app is there to take it.
+ *
+ * The app's script arrives a moment after the page, and a slow connection makes that moment
+ * long. Everything a visitor can press meanwhile is held here:
+ *
+ * - The form. Left alone, the browser sends it off itself: the page loads again at an address
+ *   the site does not read, and the name is lost.
+ * - A name in the recent list, which asks for the same thing as the form.
+ * - "Cancel", under a name that is waiting or on a link that opened in its loading state.
+ *   Left alone it does nothing, and the app then looks up what the visitor had stopped.
+ *
+ * A name is shown as being looked up and is kept on the form. "Cancel" says "Stopped", as it
+ * always has, and is kept on the form as an empty name. The app finds either when it starts
+ * (`takePage`).
+ *
+ * If the page has finished loading and the app still has not taken it, its script did not
+ * arrive or could not run. The page then says so, where it would otherwise show "Looking up"
+ * for ever, and offers a link that loads the page again. The link opens the name that was
+ * waiting, if one was. On the home page that sentence is below everything else, and the page
+ * is left to be read. A name asked for after that folds the page away as a lookup does, and
+ * the sentence is then under the form. `win` is the window, whose `load` event comes after
+ * every script of the page has run or failed.
+ *
+ * The page is held through `form.onsubmit` and `document.onclick`, which nothing else on the
+ * site sets, so that taking it is two assignments and leaves nothing behind.
+ */
+export function holdPage(doc: Document, win: Pick<Window, 'addEventListener'>): void {
   const form = el(doc, 'go') as HTMLFormElement;
   let broken = false;
-  const hold = (e: Event): void => {
-    e.preventDefault();
+  /** A name was asked for: in the box, or by a button of the recent list. */
+  const ask = (raw: string): void => {
     if (broken) {
       // Folded away as for a lookup, so that the sentence is under the form and not far below it.
-      paintLoading(doc, pageBrokenHtml());
+      const u = cleanUser(raw);
+      paintLoading(doc, pageBrokenHtml(isUsername(u) ? u : ''));
       return;
     }
-    const u = acceptUsername(doc, (el(doc, 'user') as HTMLInputElement).value);
+    const u = acceptUsername(doc, raw);
     if (!u) return;
     form.dataset.held = u;
     paintLoading(doc, lookingUpHtml(u));
   };
-  form.onsubmit = hold;
+  const submit = (e: Event): void => {
+    e.preventDefault();
+    ask((el(doc, 'user') as HTMLInputElement).value);
+  };
+  form.onsubmit = submit;
+  doc.onclick = (e) => {
+    const t = (e.target as Element).closest('button');
+    if (!t) return;
+    if (t.id === 'cancel') {
+      form.dataset.held = '';
+      showStatus(doc, stoppedHtml());
+    } else if (t.dataset.u) ask(t.dataset.u);
+  };
   win.addEventListener('load', () => {
-    if (form.onsubmit !== hold) return;
+    if (form.onsubmit !== submit) return;
     broken = true;
-    showStatus(doc, pageBrokenHtml());
+    showStatus(doc, pageBrokenHtml(form.dataset.held));
   });
 }
 
 /**
- * The app takes the form over. Returns the name that was submitted while the form was held,
- * if one was.
+ * The app takes the page over. Returns what was asked of the page while it was held, if
+ * anything was.
  */
-export function takeForm(doc: Document): string | null {
+export function takePage(doc: Document): Held {
   const form = el(doc, 'go') as HTMLFormElement;
   form.onsubmit = null;
+  doc.onclick = null;
   const held = form.dataset.held;
   delete form.dataset.held;
-  return held || null;
+  if (held === undefined) return null;
+  return held ? { user: held } : { stopped: true };
 }
 
 /** Everything the inlined lines paint. `storage` is a function because touching localStorage can throw. */
@@ -119,4 +157,17 @@ export function firstPaint(doc: Document, search: string, storage: () => Store):
   }
   const u = acceptUsername(doc, target.user);
   if (u) paintLoading(doc, lookingUpHtml(u));
+}
+
+/**
+ * What the lines in the page do (src/boot.ts). The page is held first, so that it is held even
+ * when painting throws on what the browser has stored.
+ */
+export function boot(
+  doc: Document,
+  win: Pick<Window, 'addEventListener' | 'location'>,
+  storage: () => Store,
+): void {
+  holdPage(doc, win);
+  firstPaint(doc, win.location.search, storage);
 }

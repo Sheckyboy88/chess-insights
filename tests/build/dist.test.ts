@@ -119,11 +119,17 @@ describe('the page', () => {
 
   it('carries the few lines that paint a link in its loading state before the script arrives', () => {
     expect(doc.querySelectorAll('script:not([src])')).toHaveLength(1);
+    // A few lines: what they paint, and what they hold of the page until the script takes it
+    // (the form, the recent names and "Cancel"). They were under 3,000 characters when they
+    // held the form alone.
     expect(boot.length).toBeGreaterThan(500);
-    expect(boot.length).toBeLessThan(3000);
+    expect(boot.length).toBeLessThan(3500);
     expect(boot).toContain('Looking up');
     expect(boot).toContain('Building the sample report');
     expect(boot).toContain('ci-users');
+    // What they say when the script never comes, and when a lookup is stopped before it comes.
+    expect(boot).toContain("This page didn't finish loading.");
+    expect(boot).toContain('Stopped.');
     // It reads the address and the list of names, and asks nobody for anything.
     expect(boot).not.toMatch(/fetch|XMLHttpRequest|import|Worker|indexedDB|setItem/);
   });

@@ -51,6 +51,9 @@ test('the home page opens with its own fonts and nothing in the console', async 
   const { page, net } = await visitor();
   await page.goto(NEW);
   await expect(page.locator('h1')).toHaveText("Find out what's really costing you games");
+  // The page has finished loading, and its script was there in time to take it: a browser
+  // that ran the script too late would be told here that the page did not finish loading.
+  await expect(page.locator('#status')).toBeHidden();
   await expect(page.locator('#go button')).toHaveText('Analyze games');
   await expect(page.locator('.note.legal')).toContainText('Not affiliated with Chess.com.');
   await expect(page.locator('footer')).toContainText(
@@ -66,6 +69,7 @@ test('the home page opens with its own fonts and nothing in the console', async 
   expect(net.console.filter((l) => /^(error|warning):/.test(l))).toEqual([]);
   expect(net.fonts).toEqual([]);
   expect(net.api.log).toEqual([]);
+  await expect(page.locator('#status')).toBeHidden();
 });
 
 test('the sample report opens and Stockfish checks five of its losses', async ({ visitor }, info) => {

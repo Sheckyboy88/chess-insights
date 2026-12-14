@@ -3,11 +3,38 @@
 // connection drops, or a release replaces a file while the page is open. The page must say
 // so, and must never wait for ever. Two of these run in every browser (smoke.spec.ts).
 
+import type { BrowserContext, Page } from '@playwright/test';
 import { expect, lose, NEW, PARTS, test, USERS } from './support/site.ts';
 
 const MISSING = "Couldn't load games. Part of this page didn't download. Try again, or reload the page.";
 const BROKEN = "This page didn't finish loading. Part of it didn't download. Reload the page to try again.";
+const STOPPED = 'Stopped. Enter a username to start again.';
 const user = USERS[300];
+
+/**
+ * Keep the app's script on its way until the test says what becomes of it: `arrive()` lets it
+ * through, and `fail()` breaks the connection. Every later request for it is answered.
+ */
+async function late(context: BrowserContext): Promise<{ arrive: () => void; fail: () => void }> {
+  let settle = (_arrives: boolean): void => undefined;
+  const settled = new Promise<boolean>((r) => (settle = r));
+  let asked = 0;
+  await context.route(PARTS.script, async (route) => {
+    if (asked++ || (await settled)) await route.fallback();
+    else await route.abort('connectionreset');
+  });
+  return { arrive: () => settle(true), fail: () => settle(false) };
+}
+
+/** Open a page whose script is still on its way: the whole page has been read, and nothing runs it yet. */
+async function openEarly(page: Page, url: string): Promise<void> {
+  await page.goto(url, { waitUntil: 'commit' });
+  await page.waitForFunction(() => document.readyState === 'interactive');
+}
+
+/** The page has finished loading: its script has run, or has failed to arrive. */
+const loaded = (page: Page): Promise<unknown> =>
+  page.waitForFunction(() => document.readyState === 'complete');
 
 test('the connection drops as the worker that loads games is fetched', async ({ visitor }) => {
   const { page, context, net } = await visitor();
@@ -79,15 +106,8 @@ test('a name submitted before the script has arrived is kept, and looked up when
   visitor,
 }) => {
   const { page, context, net } = await visitor();
-  let arrive = (): void => undefined;
-  const held = new Promise<void>((r) => (arrive = r));
-  await context.route(PARTS.script, async (route) => {
-    await held;
-    await route.fallback();
-  });
-  await page.goto(NEW, { waitUntil: 'commit' });
-  // The whole page has been read, and its script is still on its way.
-  await page.waitForFunction(() => document.readyState === 'interactive');
+  const { arrive } = await late(context);
+  await openEarly(page, NEW);
   await page.locator('#user').fill(`  ${user.toUpperCase()} `);
   await page.locator('#user').press('Enter');
   await expect(page.locator('#status h2')).toHaveText(`Looking up ${user}…`);
@@ -103,6 +123,95 @@ test('a name submitted before the script has arrived is kept, and looked up when
   // The profile, the list of months and twelve months, each asked for once.
   expect(net.api.log).toHaveLength(14);
   await expect(page.locator('#recent button')).toHaveText([user]);
+});
+
+test('a name pressed in the recent list before the script has arrived is looked up when it arrives', async ({
+  visitor,
+}) => {
+  const { page, context, net } = await visitor({
+    stored: { 'ci-users': JSON.stringify(['someone-else', user]) },
+  });
+  const { arrive } = await late(context);
+  await openEarly(page, NEW);
+  await page.locator(`#recent [data-u="${user}"]`).click();
+  await expect(page.locator('#status h2')).toHaveText(`Looking up ${user}…`);
+  await expect(page.locator('#user')).toHaveValue(user);
+  expect(net.api.log).toEqual([]);
+
+  arrive();
+  await expect(page.locator('#report')).toBeVisible({ timeout: 120_000 });
+  await expect(page.locator('#who h2')).toHaveText(user);
+  expect(page.url()).toBe(`${NEW}?u=${user}`);
+  expect(net.api.log).toHaveLength(14);
+});
+
+for (const [what, search] of [
+  ['a link to a report', `?u=${user}`],
+  ['a link to the sample', '?sample'],
+] as const)
+  test(`"Cancel" pressed on ${what} before the script has arrived stops it, and nothing is asked for when the script arrives`, async ({
+    visitor,
+  }) => {
+    const { page, context, net } = await visitor();
+    const { arrive } = await late(context);
+    await openEarly(page, NEW + search);
+    await page.locator('#cancel').click();
+    await expect(page.locator('#status')).toHaveText(STOPPED);
+
+    arrive();
+    await loaded(page);
+    await expect(page.locator('#status')).toHaveText(STOPPED);
+    await expect(page.locator('#report')).toBeHidden();
+    expect(page.url()).toBe(NEW + search);
+    expect(net.api.log).toEqual([]);
+    // The app is there all the same: a name is looked up when it is asked for.
+    await page.locator('#user').fill(user);
+    await page.locator('#go button').click();
+    await expect(page.locator('#report')).toBeVisible({ timeout: 120_000 });
+    await expect(page.locator('#who h2')).toHaveText(user);
+    expect(net.api.log).toHaveLength(14);
+  });
+
+test('a name was waiting when the script failed to arrive: the link loads the page again and opens that name', async ({
+  visitor,
+}) => {
+  const { page, context, net } = await visitor();
+  const { fail } = await late(context);
+  await openEarly(page, NEW);
+  await page.locator('#user').fill(user);
+  await page.locator('#user').press('Enter');
+  await expect(page.locator('#status h2')).toHaveText(`Looking up ${user}…`);
+
+  fail();
+  await expect(page.locator('#status')).toHaveText(BROKEN);
+  await expect(page.locator('#status a')).toHaveAttribute('href', `?u=${user}`);
+  expect(page.url()).toBe(NEW);
+  expect(net.api.log).toEqual([]);
+  await page.locator('#status a').click();
+  await expect(page.locator('#report')).toBeVisible({ timeout: 120_000 });
+  await expect(page.locator('#who h2')).toHaveText(user);
+  expect(page.url()).toBe(`${NEW}?u=${user}`);
+});
+
+test('the lines in the page stop on what the browser has stored, and the page is held all the same', async ({
+  visitor,
+}) => {
+  // What is stored under "ci-users" is not a list, and painting the recent list stops on it,
+  // as the page always has (the roadmap lists it). The page is held before that. Were it not,
+  // the browser would send the form off to an address the site does not read, and a script
+  // that never came would never be said.
+  const { page, context, net } = await visitor({ stored: { 'ci-users': 'null' } });
+  net.throws = true;
+  await lose(context, PARTS.script, 9);
+  await page.goto(NEW);
+  await expect(page.locator('#status')).toHaveText(BROKEN);
+  await page.locator('#user').fill(user);
+  await page.locator('#user').press('Enter');
+  await expect(page.locator('#hero')).toHaveClass(/compact/);
+  await expect(page.locator('#status a')).toHaveAttribute('href', `?u=${user}`);
+  expect(page.url()).toBe(NEW);
+  expect(net.uncaught).toHaveLength(1);
+  expect(net.uncaught[0]).toContain('TypeError');
 });
 
 test('the script never arrives on the home page: the page says so, and says so under the form when a name is typed', async ({
@@ -125,6 +234,35 @@ test('the script never arrives on the home page: the page says so, and says so u
   await expect(page.locator('#status')).toBeInViewport();
   expect(page.url()).toBe(NEW);
   expect(net.api.log).toEqual([]);
+  // The link opens the name that was typed, so that it is not typed twice. This time the
+  // script does not arrive either, and the page says so on the link's address.
+  await page.locator('#status a').click();
+  await expect(page).toHaveURL(`${NEW}?u=${user}`);
+  await expect(page.locator('#status')).toHaveText(BROKEN);
+  await expect(page.locator('#user')).toHaveValue(user);
+  expect(net.api.log).toEqual([]);
+});
+
+test('a browser that will not start a worker: the page says that it did not finish loading', async ({
+  visitor,
+}) => {
+  // The app stops as it starts, where nothing on the old page could fail. It has not taken the
+  // page by then, so the lines in the page still hold it and say what has happened.
+  const { page, context, net } = await visitor();
+  net.throws = true;
+  await context.addInitScript(() => {
+    window.Worker = class {
+      constructor() {
+        throw new Error('Workers are refused here.');
+      }
+    } as unknown as typeof Worker;
+  });
+  await page.goto(`${NEW}?u=${user}`);
+  await expect(page.locator('#status')).toHaveText(BROKEN);
+  await expect(page.locator('#report')).toBeHidden();
+  expect(net.api.log).toEqual([]);
+  expect(net.uncaught).toHaveLength(1);
+  expect(net.uncaught[0]).toContain('Workers are refused here.');
 });
 
 test('the script never arrives on a link to the sample', async ({ visitor }) => {

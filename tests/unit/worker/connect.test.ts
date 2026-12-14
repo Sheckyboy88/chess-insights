@@ -119,6 +119,21 @@ describe('a worker that fails', () => {
     expect(c.heard).toEqual([STOPPED]);
   });
 
+  it('is not started again only to be told to stop: it is doing nothing, and its file is not fetched for that', () => {
+    const c = wired();
+    c.made[0].onerror!({});
+    c.send(CANCEL);
+    c.send(CANCEL);
+    expect(c.made).toHaveLength(1);
+    // Every other message starts it again, and a later one that stops it is passed on.
+    const DROP: ToWorker = { type: 'drop', users: ['someone'] };
+    c.send(DROP);
+    c.send(CANCEL);
+    expect(c.made).toHaveLength(2);
+    expect(c.made[1].heard).toEqual([DROP, CANCEL]);
+    expect(c.failures).toEqual(['']);
+  });
+
   it('is heard no more: nothing it says or does afterwards reaches the page', () => {
     const c = wired();
     c.made[0].onerror!({ message: 'First.' });

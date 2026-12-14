@@ -18,7 +18,7 @@ import {
   paintLoading,
   paintRecent,
   showStatus,
-  takeForm,
+  takePage,
 } from './first-paint.ts';
 import { ratingChart } from './rating-chart.ts';
 import { rememberUser } from './recent.ts';
@@ -120,11 +120,15 @@ export function startApp(env: AppEnv): void {
       // down: it said "Stopped", or, when every month was in the cache and nothing was left to
       // ask for, it drew its report and took first place in the recent list. A worker sends
       // its replies in the order the old page did those things, so the page still does them
-      // in that order. The roadmap lists this as a defect of the old page that step 2 kept.
+      // in that order. A reply takes a moment to cross, though, so one that was already on its
+      // way when the newer load began (a line of progress, an error, a report) is now written
+      // after the newer load's first line and not before it. The roadmap lists all of this as
+      // a defect for step 3, which rebuilds loading.
       //
-      // From the other worker it is dropped. Such a reply can come at any moment, even after
-      // the newer report is drawn, which nothing could do before there were two workers.
-      if (m.id !== load.id && sample !== load.sample) return;
+      // From the other worker it is dropped, and every reply from the other worker is about
+      // a load that has been replaced. Such a reply can come at any moment, even after the
+      // newer report is drawn, which nothing could do before there were two workers.
+      if (sample !== load.sample) return;
       if (m.type === 'progress') {
         showStatus(doc, sample ? sampleLoadingHtml({ ...m }) : loadingHtml({ ...m }));
         return;
@@ -256,7 +260,8 @@ export function startApp(env: AppEnv): void {
     const want = Number($<HTMLSelectElement>('#eng-n')?.value) || 10;
     const sample = engineLosses(F).slice(-want).reverse();
     const user = state.sample ? SAMPLE_USER : state.user;
-    const from = load;
+    // A report is on the page, so a load has been started: the newest one is asked.
+    const from = load!;
     const say = (t: string, pct?: number): void => {
       box.innerHTML = enginePhaseHtml(t, pct);
     };
@@ -273,11 +278,11 @@ export function startApp(env: AppEnv): void {
       const byUrl = new Map(sample.map((g) => [g.u, g]));
       const reply = await new Promise<FromWorker & { type: 'moves' }>((res, rej) => {
         const id = ++engineSeq;
-        waitingMoves.set(id, { sample: from ? from.sample : false, res, rej });
-        (from ? from.send : sendLoader)({
+        waitingMoves.set(id, { sample: from.sample, res, rej });
+        from.send({
           type: 'moves',
           id,
-          load: from ? from.id : 0,
+          load: from.id,
           user,
           wanted: [...months].map(([month, gs]) => ({ month, games: gs.map((g) => ({ u: g.u, c: g.c })) })),
         });
@@ -310,9 +315,8 @@ export function startApp(env: AppEnv): void {
   }
 
   // ---------- events ----------
-  function go(raw: string): void {
-    const u = acceptUsername(doc, raw);
-    if (!u) return;
+  /** Look a username up, and put it in the address. */
+  function open(u: string): void {
     try {
       const url = new URL(env.location.href);
       url.searchParams.delete('sample');
@@ -322,6 +326,12 @@ export function startApp(env: AppEnv): void {
       // The address could not be changed. The report still loads.
     }
     start(u, false);
+  }
+
+  /** What was typed, pressed or carried by a link: look it up if it is a username. */
+  function go(raw: string, keepBox = false): void {
+    const u = acceptUsername(doc, raw, keepBox);
+    if (u) open(u);
   }
 
   /** The address that opens the report on the page now. */
@@ -340,9 +350,10 @@ export function startApp(env: AppEnv): void {
     return link;
   }
 
-  // The form is the app's from here on. Had anything above failed, the form would still be
-  // held, and the lines that hold it would say that the page did not finish loading.
-  const held = takeForm(doc);
+  // The page is the app's from here on. Had anything above failed, the page would still be
+  // held, and the lines that hold it would say that it did not finish loading. Nothing above
+  // could fail on the old page. What can fail below failed there too, with the form working.
+  const held = takePage(doc);
   $('#go')!.addEventListener('submit', (e) => {
     e.preventDefault();
     go($<HTMLInputElement>('#user')!.value);
@@ -397,18 +408,18 @@ export function startApp(env: AppEnv): void {
       drawRating();
     }
   });
-  // A name submitted before this script arrived comes before whatever the address asks for,
-  // and is looked up even when drawing the recent list throws on what the browser has stored.
-  if (held) {
-    try {
-      paintRecent(doc, store);
-    } finally {
-      go(held);
-    }
-    return;
+  // What the visitor asked of the page before this script arrived comes before whatever the
+  // address asks for. A name is looked up even when drawing the recent list throws on what the
+  // browser has stored. The box is left as it is: the name was put there when it was asked
+  // for, and anything typed since is the visitor's. When "Cancel" was pressed, nothing is
+  // looked up: what the address asks for stays stopped.
+  try {
+    paintRecent(doc, store);
+  } finally {
+    if (held && 'user' in held) open(held.user);
   }
-  paintRecent(doc, store);
+  if (held) return;
   const target = linkTarget(env.location.search);
-  if (target && 'user' in target) go(target.user);
+  if (target && 'user' in target) go(target.user, true);
   else if (target) start(SAMPLE_USER, true);
 }

@@ -37,10 +37,12 @@ export const PART_MISSING = "Part of this page didn't download. Try again, or re
 
 /**
  * Said when the script that runs the page never started. Nothing on the page works without
- * it, so this offers the one thing that can help.
+ * it, so this offers the one thing that can help: a link that loads the page again. An empty
+ * address is the page's own. When the visitor has asked for a name meanwhile, `user` is that
+ * name, and the link opens its report, so that what they typed is not lost on the way.
  */
-export const pageBrokenHtml = (): string =>
-  `<div class="err"><p><b>This page didn't finish loading.</b> Part of it didn't download. <a href="">Reload the page</a> to try again.</p></div>`;
+export const pageBrokenHtml = (user = ''): string =>
+  `<div class="err"><p><b>This page didn't finish loading.</b> Part of it didn't download. <a href="${user && '?u=' + encodeURIComponent(user)}">Reload the page</a> to try again.</p></div>`;
 
 export const badUsernameHtml = (): string =>
   `<div class="err"><p>That doesn't look like a chess.com username.</p></div>`;

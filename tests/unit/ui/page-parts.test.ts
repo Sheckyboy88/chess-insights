@@ -126,7 +126,9 @@ describe('the sample is left for a name while it is still being built', () => {
 });
 
 describe("the app's script has not arrived yet", () => {
-  const late = (url = SITE): Side => openNew({ url, script: 'late' }, newProfile());
+  const late = (url = SITE, stored: Record<string, string> = {}): Side =>
+    openNew({ url, script: 'late' }, newProfile(stored));
+  const STOPPED = 'Stopped. Enter a username to start again.';
 
   it('keeps a name that is submitted, and looks it up when the script arrives', async () => {
     const side = late();
@@ -176,6 +178,52 @@ describe("the app's script has not arrived yet", () => {
     expect(status(side)).toBe("That doesn't look like a chess.com username.");
     expect(side.net.log).toEqual([]);
   });
+
+  it('looks up a name that is pressed in the recent list, when the script arrives', async () => {
+    const side = late(SITE, { 'ci-users': JSON.stringify(['someone-else', U300]) });
+    ui.click(side, `#recent [data-u="${U300}"]`);
+    expect(status(side)).toContain(`Looking up ${U300}`);
+    expect(side.net.log).toEqual([]);
+    side.arrive!();
+    await side.clock.runAll();
+    expect(text(side, '#who h2')).toBe(U300);
+    expect(side.window.location.search).toBe(`?u=${U300}`);
+    expect(side.net.log).toHaveLength(14);
+    expect(side.errors).toEqual([]);
+  });
+
+  it.each([
+    ['a link to a report', `${SITE}?u=${U300}`],
+    ['a link to the sample', `${SITE}?sample`],
+  ])(
+    'stops %s when "Cancel" is pressed, and asks chess.com for nothing when the script arrives',
+    async (_what, url) => {
+      const side = late(url);
+      ui.click(side, '#cancel');
+      expect(status(side)).toBe(STOPPED);
+      side.arrive!();
+      await side.clock.runAll();
+      expect(status(side)).toBe(STOPPED);
+      expect(reportShowing(side)).toBe(false);
+      expect(side.net.log).toEqual([]);
+      expect(snapshot(side).storage).toEqual([]);
+      expect(side.window.location.href).toBe(url);
+      expect(side.errors).toEqual([]);
+      // The page works from here as it does after any lookup is stopped.
+      await act(side, (s) => ui.submit(s, U300));
+      expect(text(side, '#who h2')).toBe(U300);
+    },
+  );
+
+  it('stops a name that was waiting when "Cancel" is pressed, and the address is not looked up in its place', async () => {
+    const side = late(`${SITE}?u=synthetic-player-3000-games`);
+    ui.submit(side, U300);
+    ui.click(side, '#cancel');
+    side.arrive!();
+    await side.clock.runAll();
+    expect(status(side)).toBe(STOPPED);
+    expect(side.net.log).toEqual([]);
+  });
 });
 
 describe("the app's script never arrives", () => {
@@ -209,10 +257,16 @@ describe("the app's script never arrives", () => {
     expect(status(side)).toBe(BROKEN);
   });
 
-  it('says so in place of a name that was waiting', async () => {
+  it('says so in place of a name that was waiting, and the link opens that name', async () => {
     const side = await never(SITE, (s) => ui.submit(s, U300));
     expect(status(side)).toBe(BROKEN);
+    expect(side.doc.querySelector<HTMLAnchorElement>('#status a')!.href).toBe(`${SITE}?u=${U300}`);
     expect(side.net.log).toEqual([]);
+  });
+
+  it('opens the name that was submitted, and not the one the address carried', async () => {
+    const side = await never(`${SITE}?u=synthetic-player-3000-games`, (s) => ui.submit(s, U300));
+    expect(side.doc.querySelector<HTMLAnchorElement>('#status a')!.href).toBe(`${SITE}?u=${U300}`);
   });
 
   it('says so under the form when a name is submitted afterwards, and the form still goes nowhere', async () => {
@@ -222,6 +276,7 @@ describe("the app's script never arrives", () => {
     expect(status(side)).toBe(BROKEN);
     expect(side.doc.querySelector('#hero')!.classList.contains('compact')).toBe(true);
     expect(side.window.location.href).toBe(SITE);
+    expect(side.doc.querySelector<HTMLAnchorElement>('#status a')!.href).toBe(`${SITE}?u=${U300}`);
     expect(side.net.log).toEqual([]);
     expect(side.errors).toEqual([]);
   });

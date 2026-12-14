@@ -21,7 +21,7 @@ import { createMockApi, type MockPlayer } from '../../src/fixtures/mock-api.ts';
 import { sampleFetch } from '../../src/fixtures/sample.ts';
 import { FIXTURE_NOW } from '../../src/fixtures/standard.ts';
 import { startApp, type AppEnv } from '../../src/ui/app.ts';
-import { firstPaint, holdForm } from '../../src/ui/first-paint.ts';
+import { boot } from '../../src/ui/first-paint.ts';
 import { connect, type Connect, type WorkerLike } from '../../src/worker/connect.ts';
 import { createHost, type HostDeps } from '../../src/worker/host.ts';
 import { fillPage } from '../../tools/page.ts';
@@ -313,12 +313,16 @@ export function openNew(v: Visit, profile: Profile): Side {
   const onLoad: (() => void)[] = [];
   const loaded = (): void => onLoad.forEach((f) => f());
   try {
-    holdForm(doc, {
-      addEventListener: (type: string, f: () => void) => {
-        if (type === 'load') onLoad.push(f);
-      },
-    } as Pick<Window, 'addEventListener'>);
-    firstPaint(doc, window.location.search, () => window.localStorage);
+    boot(
+      doc,
+      {
+        addEventListener: (type: string, f: () => void) => {
+          if (type === 'load') onLoad.push(f);
+        },
+        location: window.location,
+      } as Pick<Window, 'addEventListener' | 'location'>,
+      () => window.localStorage,
+    );
   } catch {
     // The app below meets the same trouble and reports it.
   }

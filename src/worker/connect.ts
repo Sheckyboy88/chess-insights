@@ -23,7 +23,8 @@ export type Connect = (
 
 /**
  * `make` starts the worker. It is started at once, and started again by the next message
- * after it has failed.
+ * after it has failed. A message that only stops what the worker is doing is the exception: a
+ * worker that has failed is doing nothing, and its file is not fetched again to be told so.
  *
  * A worker fails when its file does not arrive (the connection dropped, or a release replaced
  * the file while the page was open) or when it throws. Either way it will never answer, and
@@ -54,5 +55,8 @@ export const connect =
       return made;
     };
     w = open();
-    return (m) => (w ??= open()).postMessage(m);
+    return (m) => {
+      if (!w && m.type === 'cancel') return;
+      (w ??= open()).postMessage(m);
+    };
   };
