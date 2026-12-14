@@ -29,6 +29,69 @@ describe('the frozen page', () => {
   });
 });
 
+describe('the golden files', () => {
+  it('are the only snapshots the tests keep, so `npm run goldens` can rewrite nothing but them', () => {
+    // `npm run goldens` is Vitest told to write its snapshots again. The golden files are
+    // written from the old code. Any other snapshot under tests/ would be written again by the
+    // same command, from whatever code it was a snapshot of.
+    const taken = under('tests')
+      .filter((f) => f.endsWith('.ts'))
+      .flatMap((f) =>
+        read(f)
+          .split('\n')
+          .filter((line) => /toMatch\w*Snapshot\(/.test(line))
+          .map((line) => `${f}: ${line.trim()}`),
+      );
+    const golden = 'toMatchFile' + 'Snapshot';
+    expect(taken).toEqual([
+      `tests/characterisation/core.test.ts: await expect(was).${golden}(\`./golden/\${name}.txt\`);`,
+    ]);
+    expect(read('package.json')).toContain('"goldens": "vitest run tests/characterisation -u"');
+    // And in that test, what is written to the file is what the old code said.
+    expect(read('tests/characterisation/core.test.ts')).toContain('const was = golden(d, o, OLD);');
+  });
+});
+
+describe('the way back to the page from before step 2', () => {
+  // The workflow can publish the frozen page as the live site (see "Deploy" in CLAUDE.md).
+  // That job runs only by hand, on main, so nothing would notice if it fell out of step
+  // with the files it publishes. These tests read the workflow as text and hold it to them.
+  const workflow = read('.github/workflows/ci.yml');
+  const uses = (action: string): string[] =>
+    [...workflow.matchAll(new RegExp(`uses: ${action}@(\\S+)`, 'g'))].map((m) => m[1]);
+
+  it('publishes the frozen page, and refuses any page but the one these tests pin', () => {
+    expect([...workflow.matchAll(/OLD_PAGE_SHA256: (\S+)/g)].map((m) => m[1])).toEqual([LEGACY_SHA256]);
+    expect(workflow).toContain('cp tests/legacy/index.html old-site/index.html');
+    expect(workflow).toContain('echo "$OLD_PAGE_SHA256  old-site/index.html" | sha256sum --check');
+  });
+
+  it('puts the engine where the old page looks for it', () => {
+    expect(workflow).toContain('cp -r public/engine old-site/engine');
+    // The old page starts the engine from this address, beside itself, and the engine
+    // fetches its other half from beside itself in turn.
+    expect(legacyHtml()).toContain("'engine/stockfish-18-lite-single'");
+    expect(under('public/engine')).toEqual(
+      expect.arrayContaining([
+        'public/engine/stockfish-18-lite-single.js',
+        'public/engine/stockfish-18-lite-single.wasm',
+      ]),
+    );
+  });
+
+  it('uses the same version of each publishing action as the job that every pull request runs', () => {
+    // A pull request never publishes, so it would not notice a version that does not exist.
+    // The "publish-actions" job makes GitHub fetch the two actions on every pull request.
+    // That proves something only while every job names the same versions.
+    for (const action of ['actions/upload-pages-artifact', 'actions/deploy-pages']) {
+      const versions = uses(action);
+      // The deploy of main, the way back, and the job on pull requests.
+      expect(versions, action).toHaveLength(3);
+      expect(new Set(versions).size, action).toBe(1);
+    }
+  });
+});
+
 describe('the stylesheet', () => {
   const styles = read('src/styles.css');
   const old = '@import "./fonts.css";' + legacyStyle();
