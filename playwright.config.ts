@@ -9,6 +9,23 @@ import { DEV, DEV_PORT, NOWHERE, ORIGIN, PORT } from './tests/e2e/support/addres
 // runs the smoke tests in them. E2E_ALL_BROWSERS=1 does the same on a machine that has them.
 const everyBrowser = !!process.env.CI || !!process.env.E2E_ALL_BROWSERS;
 
+// A proxy address where nothing listens, so that a request that slipped past the stand-ins
+// would fail on this machine. tests/e2e/smoke.spec.ts proves it is in force in each browser.
+const launch = { proxy: { server: NOWHERE, bypass: 'localhost,127.0.0.1' } };
+
+// The Chromium the tests run in is the one Playwright finds for its own version, and a machine
+// may keep another build in that place. A cloud session does: on 14 December 2026 it ran
+// Chromium 158 where CI downloads Chromium 153 for the same Playwright. E2E_CHROMIUM names the
+// browser to run instead, for a run that has to be in the build CI uses:
+//   E2E_CHROMIUM=/path/to/chrome-headless-shell npm run e2e
+// The first test of tests/e2e/smoke.spec.ts writes down which browser a run was in.
+const chromium = {
+  ...devices['Desktop Chrome'],
+  ...(process.env.E2E_CHROMIUM
+    ? { launchOptions: { ...launch, executablePath: process.env.E2E_CHROMIUM } }
+    : {}),
+};
+
 export default defineConfig({
   testDir: 'tests/e2e',
   outputDir: 'test-results',
@@ -23,7 +40,7 @@ export default defineConfig({
   use: {
     baseURL: ORIGIN,
     trace: 'off',
-    launchOptions: { proxy: { server: NOWHERE, bypass: 'localhost,127.0.0.1' } },
+    launchOptions: launch,
   },
   webServer: [
     {
@@ -48,7 +65,7 @@ export default defineConfig({
     {
       name: 'chromium',
       testIgnore: /screenshots\.spec\.ts$/,
-      use: { ...devices['Desktop Chrome'] },
+      use: chromium,
     },
     {
       // Writes the pictures in tests/screenshots/ that the pull request shows. It runs
@@ -57,7 +74,7 @@ export default defineConfig({
       name: 'screenshots',
       testMatch: /screenshots\.spec\.ts$/,
       dependencies: ['chromium'],
-      use: { ...devices['Desktop Chrome'] },
+      use: chromium,
     },
     ...(everyBrowser
       ? [

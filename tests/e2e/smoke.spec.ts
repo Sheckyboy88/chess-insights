@@ -7,6 +7,9 @@ import { networkInterfaces } from 'node:os';
 import { expect, lose, NEW, note, openReport, PARTS, runEngine, test, USERS } from './support/site.ts';
 
 test('a request the stand-ins do not answer never leaves the browser', async ({ browser }, info) => {
+  // Which browser this run is in. A machine can hold another build than CI downloads, and a
+  // test that fails in one place only is easier to understand with both written down.
+  note(info, 'browser', `${browser.browserType().name()} ${browser.version()}`);
   // The browsers are started with a proxy where nothing listens (playwright.config.ts). This
   // test asks for a server on this machine by an address that is not "localhost". Without
   // that proxy the request would arrive. With it, the request fails and the server hears nothing.

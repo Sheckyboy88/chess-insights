@@ -4,10 +4,12 @@
 // a test fails if its pages asked for anything that was refused.
 
 import { readFileSync } from 'node:fs';
+import { freemem, loadavg, totalmem } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import {
   test as base,
   expect,
+  type Browser,
   type BrowserContext,
   type BrowserContextOptions,
   type Page,
@@ -18,6 +20,7 @@ import { createMockApi, type MockApi } from '../../../src/fixtures/mock-api.ts';
 import { FIXTURE_NOW, FIXTURES } from '../../../src/fixtures/standard.ts';
 import { API, ORIGIN } from './address.ts';
 import { FAKE_ENGINE } from './fake-engine.ts';
+import { allowance, gitHubWarning, gpuProcess, retake } from './retake.ts';
 
 export { expect };
 export * from './address.ts';
@@ -348,6 +351,55 @@ export function cachedMonths(page: Page): Promise<string[]> {
 export function note(info: TestInfo, type: string, description: string): void {
   info.annotations.push({ type, description });
   console.info(`  ${info.project.name} · ${info.title} · ${type}: ${description}`);
+}
+
+/** What each test has left of its allowance of pictures taken again (retake.ts). */
+const allowances = new WeakMap<TestInfo, () => boolean>();
+
+/** What each browser said of its GPU process before a test of this worker first took a picture in it. */
+const gpuAtFirst = new WeakMap<Browser, Promise<string>>();
+
+/**
+ * Take a picture of `page` with `take`, and take it again, once, if the browser answers that
+ * it had none to give: see retake.ts. `take` is the whole of the taking. A picture taken again
+ * is put on the record with what may explain it, and on GitHub it is a warning on the run's
+ * own page, so that nobody has to read a log to learn that it happened.
+ */
+export async function capture<T>(page: Page, take: () => Promise<T>): Promise<T> {
+  const info = base.info();
+  const allowed = allowances.get(info) ?? allowance();
+  allowances.set(info, allowed);
+  const browser = page.context().browser();
+  const chromium = browser?.browserType().name() === 'chromium' ? browser : null;
+  if (chromium) {
+    // Read before the browser's first picture is asked for, so that it is the process the
+    // browser had before any picture could cost it one. After that it is there already.
+    if (!gpuAtFirst.has(chromium)) gpuAtFirst.set(chromium, gpuProcess(chromium));
+    await gpuAtFirst.get(chromium);
+  }
+  return retake(take, {
+    allowed,
+    say: async (what) => {
+      // Chromium refuses a picture when its GPU process dies while the picture is taken. So
+      // the record says which process the browser has now and which it had to begin with, and
+      // how many it has lost by its own count, with how each ended. Another number, with next
+      // to no processor time, is a process that has just been started.
+      const gpu = chromium
+        ? ` The browser's GPU process: ${await gpuProcess(chromium)}. Before this browser took its first picture for this worker: ${await gpuAtFirst.get(chromium)}.`
+        : '';
+      // What might have stopped that process.
+      const mb = (bytes: number): number => Math.round(bytes / 2 ** 20);
+      const machine = ` The machine: load ${loadavg()[0].toFixed(1)}, ${mb(freemem())} of ${mb(totalmem())} MB free.`;
+      const said = `${what}, at ${page.url()}.${gpu}${machine}`;
+      note(info, 'picture taken again', said);
+      if (process.env.GITHUB_ACTIONS) {
+        const where = [info.project.name, ...info.titlePath].join(' › ');
+        console.info(gitHubWarning('A picture was taken again', `${where}: ${said}`));
+      }
+    },
+    // The one place where a test waits for a clock. It is the browser that needs the time.
+    pause: (ms) => page.waitForTimeout(ms),
+  });
 }
 
 /**
