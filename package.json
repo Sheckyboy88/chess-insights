@@ -18,7 +18,7 @@
     "test:watch": "vitest",
     "test:build": "vitest run --config vitest.build.config.ts",
     "e2e": "npm run build && playwright test",
-    "screenshots": "npm run build && playwright test --project=screenshots",
+    "screenshots": "npm run build && playwright test --project=screenshots --no-deps --workers=1",
     "fixtures:pool": "node tools/build-pool.ts",
     "goldens": "vitest run tests/characterisation -u",
     "audit:mutations": "node tools/mutation-audit.ts",

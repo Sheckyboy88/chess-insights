@@ -51,9 +51,12 @@ export default defineConfig({
       use: { ...devices['Desktop Chrome'] },
     },
     {
-      // Writes the pictures in tests/screenshots/ that the pull request shows.
+      // Writes the pictures in tests/screenshots/ that the pull request shows. It runs
+      // Stockfish itself eighteen times, so it waits for the comparisons to finish: the one
+      // that puts the old page's Stockfish beside the new page's needs the processor to itself.
       name: 'screenshots',
       testMatch: /screenshots\.spec\.ts$/,
+      dependencies: ['chromium'],
       use: { ...devices['Desktop Chrome'] },
     },
     ...(everyBrowser
