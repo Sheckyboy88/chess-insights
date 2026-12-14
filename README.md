@@ -1,8 +1,12 @@
 # Chess Insights
 
-Free analysis of any chess.com player's full game history, right in the browser.
+Analysis of a chess.com player's whole game history, in the browser. Live at https://sheckyboy88.github.io/chess-insights/.
 
-Enter a chess.com username and the page pulls every public game from chess.com's Published-Data API, then shows:
+"Chess Insights" is a working title. The site is being rebuilt as a career retrospective for online chess players. The plan is in [docs/PLAYBOOK.md](docs/PLAYBOOK.md), its state in [docs/ROADMAP.md](docs/ROADMAP.md), and the rules every change follows in [CLAUDE.md](CLAUDE.md).
+
+## What it does today
+
+Enter a chess.com username and the page fetches every public game from chess.com's Published-Data API, then shows:
 
 - Score with White and with Black
 - Best and worst openings for each color, with the moves usually played
@@ -12,22 +16,39 @@ Enter a chess.com username and the page pulls every public game from chess.com's
 - Rating history by month
 - An optional engine check: Stockfish replays recent losses, flags blunders and shows how much time was left
 
-Filters cover game type (bullet, blitz, rapid, daily), exact time control, period and rated games.
+Filters cover game type (bullet, blitz, rapid, daily), exact time control, period and rated games. A report can be shared with a link like `?u=username`. A sample report, built from 3,000 synthetic games, is one click from the home page.
 
 ## How it works
 
-Everything runs client-side in one static page, `index.html`. There is no server, no account and no build step. The browser fetches games from `api.chess.com` directly and caches finished months in IndexedDB, so repeat visits load quickly. Reports can be shared with a link like `?u=username`.
+A static site with no server and no account. The browser fetches games from `api.chess.com` directly, a Web Worker parses them, and finished months are cached in IndexedDB so that repeat visits load quickly. Game data never leaves the browser. The page sends requests to chess.com's public API and to the address of the player's chess.com picture, and to nothing else: the fonts and the engine are served by the site itself.
 
-The engine is Stockfish 18 lite (WebAssembly) in `engine/`. If those files can't load, for example when the page is opened straight from disk, it falls back to the same build on unpkg.
+The engine is Stockfish 18 lite (WebAssembly), in `public/engine/`.
 
-## Run it locally
+## Develop
 
-Open `index.html` in a browser, or serve the folder (`python3 -m http.server`) and visit http://localhost:8000.
+Node 22, at 22.22.2 or later, then:
 
-## Publish with GitHub Pages
+```
+npm ci
+npm run dev
+```
 
-Settings → Pages → Build and deployment → Deploy from a branch → `main`, folder `/ (root)`.
+`npm run dev` serves the site at http://localhost:8000/ with a stand-in for chess.com's API, which answers from synthetic game histories ("fixtures") of 300, 3,000 and 20,000 games. Try http://localhost:8000/?u=synthetic-player-3000-games. Nothing is fetched from chess.com in this mode. The fixtures are described in [src/fixtures/README.md](src/fixtures/README.md).
 
-## Credits
+```
+npm run check
+```
 
-Game data comes from the [chess.com Published-Data API](https://www.chess.com/news/view/published-data-api). This project is not affiliated with or endorsed by Chess.com. Engine: [Stockfish](https://stockfishchess.org/) (GPLv3) via [stockfish.js](https://github.com/nmrugg/stockfish.js); see `engine/README.md`.
+runs everything CI runs: lint, type checks, unit and characterisation tests, the build, tests of the build, and end-to-end tests in a real browser. The tests are described in [tests/README.md](tests/README.md). The layout of the code is in [CLAUDE.md](CLAUDE.md) under "Architecture today".
+
+## Deploy
+
+A merge to `main` is a deploy. The workflow in `.github/workflows/ci.yml` tests the commit, publishes `dist/` to GitHub Pages, then loads the live site and checks it. In the repository's settings, Pages must publish from GitHub Actions (Settings → Pages → Build and deployment → Source → GitHub Actions).
+
+## Credits and licences
+
+Game data comes from the [chess.com Published-Data API](https://www.chess.com/news/view/published-data-api). This project is not affiliated with or endorsed by Chess.com.
+
+Engine: [Stockfish](https://stockfishchess.org/) (GPLv3) via [stockfish.js](https://github.com/nmrugg/stockfish.js). See `public/engine/README.md` and `public/engine/Copying.txt`.
+
+Fonts: [Inter](https://github.com/rsms/inter) and [Space Grotesk](https://github.com/floriankarsten/space-grotesk), both under the SIL Open Font License. The licence texts are in `public/licenses/`.

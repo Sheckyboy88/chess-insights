@@ -1,0 +1,38 @@
+// Start-up: connect the page to its workers and hand over to the app.
+
+import { ENGINE_FILE, createEngine, type EngineWorker } from './engine/engine.ts';
+import { startApp } from './ui/app.ts';
+import { connect, type WorkerLike } from './worker/connect.ts';
+
+// The development server serves a worker as the modules it is written in, and only a module
+// worker can import those. The build bundles each worker into one classic script, which every
+// browser the site supports can run, and drops the development branch below.
+const loaderWorker = (): WorkerLike =>
+  import.meta.env.DEV
+    ? (new Worker(new URL('./worker/loader.worker.ts', import.meta.url), { type: 'module' }) as WorkerLike)
+    : (new Worker(new URL('./worker/loader.worker.ts', import.meta.url)) as WorkerLike);
+const sampleWorker = (): WorkerLike =>
+  import.meta.env.DEV
+    ? (new Worker(new URL('./worker/sample.worker.ts', import.meta.url), { type: 'module' }) as WorkerLike)
+    : (new Worker(new URL('./worker/sample.worker.ts', import.meta.url)) as WorkerLike);
+
+startApp({
+  doc: document,
+  location,
+  history,
+  storage: () => localStorage,
+  clipboard: () => navigator.clipboard,
+  now: () => Date.now(),
+  setTimeout: (fn, ms) => setTimeout(fn, ms),
+  onResize: (fn) => new ResizeObserver(fn).observe(document.body),
+  log: (line) => console.info(line),
+  // Started with the page, not on the first lookup: a tab left open across a release
+  // would otherwise ask for a worker file that is no longer there.
+  loader: connect(loaderWorker),
+  sampleLoader: connect(sampleWorker),
+  engine: createEngine({
+    make: () => new Worker(new URL(ENGINE_FILE, location.href)) as unknown as EngineWorker,
+    setTimeout: (fn, ms) => setTimeout(fn, ms),
+    clearTimeout: (id) => clearTimeout(id as number),
+  }),
+});

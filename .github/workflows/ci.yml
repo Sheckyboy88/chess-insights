@@ -1,0 +1,247 @@
+# Every pull request: lint, type checks, unit and characterisation tests, the build and the
+# tests of the build, and the end-to-end tests (Chromium, with the smoke tests in Firefox
+# and WebKit as well).
+#
+# Every push to main: the same, and then the build that was tested is published to GitHub
+# Pages and the live site is checked against it.
+#
+# By hand (Actions > CI > Run workflow, on main) it can also publish:
+#   build               this commit's build, after all the tests.
+#   page-before-step-2  the single-file page the site was before step 2, as it is, with no
+#                       tests. This is the way back if step 2 itself breaks the live site.
+#                       It starts at once: a run of main that is still going is cancelled.
+#                       The old page then stays only until the next push to main, which
+#                       publishes main again, so merge nothing but the fix until it is in.
+#
+# Settings > Pages > Source must stay "GitHub Actions". Set to "Deploy from a branch",
+# GitHub would publish the repository's source files, which are not a site any more.
+#
+# Nothing here sends chess.com a request. The tests answer for it from the fixtures, and
+# the check of the live site opens only the home page and the sample report.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: What to publish to the live site (only from main)
+        type: choice
+        default: nothing
+        options:
+          - nothing
+          - build
+          - page-before-step-2
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  # A newer push to a pull request replaces the run before it. A run on main is never cut
+  # short, with one exception: the way back does not wait behind the release it undoes.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || inputs.publish == 'page-before-step-2' }}
+
+jobs:
+  check:
+    name: Lint, types, tests, build, end-to-end
+    if: inputs.publish != 'page-before-step-2'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    outputs:
+      files: ${{ steps.list.outputs.files }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Install
+        run: npm ci
+      - name: Lint and formatting
+        run: npm run lint
+      - name: Type checks
+        run: npm run typecheck
+      - name: Unit and characterisation tests
+        run: npm test
+      - name: Build
+        run: npm run build
+      - name: Tests of the build
+        run: npm run test:build
+      - name: List the build
+        id: list
+        # Every file with its SHA-256. After a deploy, the live site is compared with this list.
+        run: |
+          {
+            echo 'files<<END_OF_FILES'
+            (cd dist && find . -type f | sort | xargs sha256sum)
+            echo 'END_OF_FILES'
+          } >> "$GITHUB_OUTPUT"
+      - name: Install the browsers
+        run: npx playwright install --with-deps chromium firefox webkit
+      - name: End-to-end tests
+        run: npx playwright test
+      - name: Keep the test report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report
+          path: |
+            playwright-report/
+            test-results/
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Keep the screenshots
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: screenshots
+          path: tests/screenshots/
+          if-no-files-found: ignore
+          retention-days: 30
+      - name: Hand the build to the deploy
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.publish == 'build')
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: dist
+
+  deploy:
+    name: Publish to GitHub Pages
+    needs: check
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.publish == 'build')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    # One deploy at a time, and none is cut short.
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    outputs:
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Check that Pages publishes from GitHub Actions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          type=$(gh api "repos/${{ github.repository }}/pages" --jq .build_type)
+          if [ "$type" != workflow ]; then
+            echo "::error title=Pages source::Settings > Pages > Source is not \"GitHub Actions\" (build_type=$type). This workflow published nothing. If the source is a branch, GitHub itself has published that branch's files, which are source code and not the site. Set the source to \"GitHub Actions\" and run this workflow again."
+            exit 1
+          fi
+      - name: Publish
+        id: deployment
+        uses: actions/deploy-pages@v5
+
+  verify-live:
+    name: Check the live site
+    needs: [check, deploy]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Install
+        run: npm ci
+      - name: Install the browser
+        run: npx playwright install --with-deps chromium
+      - name: Check the live site against the build that was tested
+        # Shorter than the job's limit, so that a check that hangs fails here and the two
+        # steps below still run.
+        timeout-minutes: 24
+        env:
+          LIVE_URL: ${{ needs.deploy.outputs.url }}
+          EXPECT_COMMIT: ${{ github.sha }}
+          EXPECT_FILES: ${{ needs.check.outputs.files }}
+        run: npx playwright test --config playwright.live.config.ts
+      - name: Keep what the check saw
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: live-check
+          path: test-results-live/
+          if-no-files-found: ignore
+          retention-days: 30
+      - name: Say what to do if the live site is broken
+        if: failure()
+        run: |
+          echo "::error title=Live site::The live site did not pass its check after this deploy. Look at the failed step first: it says what differed. To put a working site back, revert the pull request on main (that push publishes the code as it was). If the pull request is step 2 itself, a revert would remove this workflow, so instead: Actions > CI > Run workflow, on main, publish \"page-before-step-2\"."
+
+  # The two jobs that publish never run on a pull request, so a pull request would not notice
+  # that a version of one of their actions does not exist. This job names the same actions and
+  # runs none of them: GitHub fetches every action a job names before the job's first step,
+  # so a version that cannot be fetched fails here, on the pull request, and not on main.
+  publish-actions:
+    name: The actions that publish can be fetched
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Nothing is published from a pull request
+        run: echo "This job only makes GitHub fetch the actions named below. See the comment above it in ci.yml."
+      - uses: actions/upload-pages-artifact@v5
+        if: ${{ false }}
+        with:
+          path: dist
+      - uses: actions/deploy-pages@v5
+        if: ${{ false }}
+
+  rollback:
+    name: Publish the page from before step 2
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish == 'page-before-step-2'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    env:
+      # The page as it was at commit 086c8f4. The tests refuse to run against any other (tests/support/legacy.ts).
+      OLD_PAGE_SHA256: 20471575684db8c5e7da32b9dbcb833b5fed2feef2b76002d2075a44e2d0f5a6
+    steps:
+      - uses: actions/checkout@v7
+      - name: Put the old site together
+        # The old site was one page with the engine in a folder beside it.
+        run: |
+          mkdir old-site
+          cp tests/legacy/index.html old-site/index.html
+          cp -r public/engine old-site/engine
+          echo "$OLD_PAGE_SHA256  old-site/index.html" | sha256sum --check
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: old-site
+      - name: Publish
+        id: deployment
+        uses: actions/deploy-pages@v5
+      - name: Check that the old page is live
+        env:
+          LIVE_URL: ${{ steps.deployment.outputs.page_url }}
+        run: |
+          # With pipefail, a request that fails is "unreachable" and not the hash of nothing.
+          set -o pipefail
+          site="${LIVE_URL%/}/"
+          for attempt in $(seq 1 36); do
+            got=$(curl -fsS "${site}index.html?check=$attempt-$RANDOM" | sha256sum | cut -d' ' -f1) || got=unreachable
+            if [ "$got" = "$OLD_PAGE_SHA256" ]; then
+              echo "::notice title=Live site::The live site is the page from before step 2 again."
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error title=Live site::After six minutes the live page is still not the old one (last answer: $got)."
+          exit 1

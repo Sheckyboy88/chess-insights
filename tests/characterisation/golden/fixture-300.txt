@@ -1,0 +1,407 @@
+What the analysis in the page of commit 086c8f4 makes of synthetic-player-300-games.
+Written from that old code by `npm run goldens`. Never edit this file by hand.
+The clock is set to 2026-12-13T12:00:00.000Z.
+
+archive: 309 games in 12 months, 2026/01 to 2026/12
+archive as JSON, sha256: c97b5cb1aaaf134424c4bdc9ced9ae456436313ac8cafd14a3a4614d9c723046
+read: 300 standard games, 9 variants left out, 0 not counted
+every record, sha256: aa123324e1a07e6c730cbe0e05d11011aa210cf4a0854ff7bc6f967b343420cb
+kept: 300 games in 80 sittings
+every kept game with its place in a sitting, sha256: 2b71790a3c1bdf48247861eb99eb3265d3a0959e9d9f456113216e9b2138fb5a
+
+the first three games and the last three, as the site keeps them:
+  {"u":"https://www.chess.com/game/live/900000001932473","t":1768589716,"s":1768588589,"c":"w","r":0,"m":"checkmated","k":"rapid","tc":"600","ra":true,"me":957,"op":956,"e":"Ruy-Lopez-Opening-Exchange-Variation","p":"e4 e5 Nf3 Nc6 Bb5 a6 Bxc6 dxc6","n":68,"ck":[422.9,243,53.4,449.7,239.8,112.7,12,72.3],"sn":1,"pv":-1,"lb":0}
+  {"u":"https://www.chess.com/game/live/900000001974617","t":1768590930,"s":1768589728,"c":"w","r":0,"m":"timeout","k":"rapid","tc":"600","ra":true,"me":928,"op":969,"e":"Giuoco-Piano-Game-Giuoco-Pianissimo-Variation","p":"e4 e5 Nf3 Nc6 Bc4 Bc5 d3 Nf6","n":88,"ck":[498.5,354.9,210.1,508.5,325,200.3,0,12.2],"sn":2,"pv":0,"lb":1}
+  {"u":"https://www.chess.com/game/live/900000002155955","t":1768594823,"s":1768594629,"c":"w","r":0,"m":"checkmated","k":"blitz","tc":"180","ra":true,"me":865,"op":891,"e":"Four-Knights-Game-Spanish-Variation","p":"e4 e5 Nf3 Nc6 Nc3 Nf6 Bb5 Bb4","n":46,"ck":[136.6,85.5,-1,150.4,115,-1,67.8,105.4],"sn":1,"pv":-1,"lb":0}
+  {"u":"https://www.chess.com/game/live/900001024081592","t":1796214359,"s":1796214233,"c":"w","r":1,"m":"resigned","k":"blitz","tc":"180","ra":true,"me":1019,"op":977,"e":"Philidor-Defense-Exchange-Variation","p":"e4 e5 Nf3 d6 d4 exd4 Nxd4 Nf6","n":42,"ck":[157.9,114.9,-1,156.5,133.8,-1,110.5,131],"sn":2,"pv":1,"lb":0}
+  {"u":"https://www.chess.com/game/live/900001044417422","t":1796763978,"s":1796763850,"c":"w","r":0,"m":"checkmated","k":"bullet","tc":"60","ra":true,"me":852,"op":913,"e":"Pirc-Defense-Classical-Variation","p":"e4 d6 d4 Nf6 Nc3 g6 Nf3 Bg7","n":114,"ck":[53.6,41,31,54.6,43.3,32.5,0.8,8.8],"sn":1,"pv":-1,"lb":0}
+  {"u":"https://www.chess.com/game/live/900001044424342","t":1796764070,"s":1796764037,"c":"w","r":1,"m":"resigned","k":"bullet","tc":"60","ra":true,"me":861,"op":861,"e":"Van-Geet-Opening","p":"Nc3 d5 e4 d4 Nce2 e5 f3 Ba3","n":25,"ck":[46.8,-1,-1,52.4,-1,-1,41.7,50],"sn":2,"pv":0,"lb":1}
+
+=== every game: {"cls":"all","tc":"all","per":"all","rated":false}, 300 games
+findings (weight, kind, sentence):
+    8.55  time    34% of your 5|0 losses are on time.
+    7.63  color   You score 57.3% with White but 49.6% with Black.
+    4.43  clock   In your 5|0 losses you're down to 2:33 by move 20, while your opponent still has 2:59.
+    0.00  rating  You're at your blitz peak right now: 1019.
+stats:
+  {
+    "all": {"n":300,"w":152,"d":18,"l":130},
+    "col": {"w":{"n":158,"w":85,"d":11,"l":62},"b":{"n":142,"w":67,"d":7,"l":68}},
+    "len": [
+      {"n":49,"w":25,"d":2,"l":22},
+      {"n":86,"w":41,"d":5,"l":40},
+      {"n":64,"w":35,"d":4,"l":25},
+      {"n":74,"w":34,"d":7,"l":33},
+      {"n":27,"w":17,"d":0,"l":10}
+    ],
+    "ses": [
+      {"n":80,"w":39,"d":3,"l":38},
+      {"n":62,"w":32,"d":4,"l":26},
+      {"n":44,"w":21,"d":1,"l":22},
+      {"n":31,"w":17,"d":3,"l":11},
+      {"n":23,"w":11,"d":2,"l":10},
+      {"n":45,"w":25,"d":2,"l":18}
+    ],
+    "tilt": {
+      "start": {"n":80,"w":39,"d":3,"l":38},
+      "win": {"n":106,"w":53,"d":7,"l":46},
+      "draw": {"n":10,"w":4,"d":1,"l":5},
+      "l1": {"n":69,"w":36,"d":4,"l":29},
+      "l2": {"n":17,"w":12,"d":0,"l":5},
+      "l3": {"n":3,"w":1,"d":0,"l":2}
+    },
+    "end": {
+      "0": {"checkmated":26,"timeout":47,"resigned":54,"abandoned":3},
+      "1": {"timeout":43,"resigned":76,"checkmated":31,"abandoned":2},
+      "0.5": {"agreed":18}
+    },
+    "openings": {
+      "w": {
+        "rows": [
+          {"n":18,"w":12,"d":1,"l":5,"name":"French Defense","line":"e4 e6 Nf3 d5 exd5 exd5 d4"},
+          {"n":17,"w":10,"d":0,"l":7,"name":"Scotch Game","line":"e4 e5 Nf3 Nc6 d4 exd4 Nxd4 Nf6"},
+          {"n":17,"w":7,"d":0,"l":10,"name":"Sicilian Defense","line":"e4 c5 Nf3"},
+          {"n":11,"w":3,"d":1,"l":7,"name":"Ruy Lopez Opening","line":"e4 e5 Nf3 Nc6 Bb5 a6"},
+          {"n":11,"w":8,"d":1,"l":2,"name":"Caro-Kann Defense","line":"e4 c6 d4 d5"},
+          {
+            "n": 11,
+            "w": 6,
+            "d": 1,
+            "l": 4,
+            "name": "Scandinavian Defense",
+            "line": "e4 d5 exd5 Qxd5 Nc3 Qa5 d4 Nf6"
+          },
+          {"n":9,"w":5,"d":1,"l":3,"name":"Four Knights Game","line":"e4 e5 Nf3 Nc6 Nc3 Nf6 Bb5 Bb4"},
+          {"n":7,"w":4,"d":0,"l":3,"name":"Giuoco Piano Game","line":"e4 e5 Nf3 Nc6 Bc4 Bc5 d3 Nf6"},
+          {"n":6,"w":5,"d":0,"l":1,"name":"Philidor Defense","line":"e4 e5 Nf3 d6 d4 exd4 Nxd4 Nf6"},
+          {"n":6,"w":2,"d":1,"l":3,"name":"Van Geet Opening","line":"Nc3 d5 e4 d4 Nce2 e5"},
+          {"n":6,"w":3,"d":0,"l":3,"name":"Italian Game","line":"e4 e5 Nf3 Nc6 Bc4 Nf6 d3 Bc5"}
+        ],
+        "more": 0,
+        "best": null,
+        "worst": null,
+        "firsts": [
+          {"n":129,"w":69,"d":5,"l":55,"mv":"e4"},
+          {"n":7,"w":5,"d":2,"l":0,"mv":"d4"},
+          {"n":6,"w":2,"d":1,"l":3,"mv":"Nc3"}
+        ],
+        "min": 5
+      },
+      "b": {
+        "rows": [
+          {"n":19,"w":10,"d":0,"l":9,"name":"Sicilian Defense","line":"e4 c5"},
+          {
+            "n": 16,
+            "w": 6,
+            "d": 0,
+            "l": 10,
+            "name": "Scandinavian Defense",
+            "line": "e4 d5 exd5 Qxd5 Nc3 Qa5 d4 Nf6"
+          },
+          {"n":14,"w":8,"d":1,"l":5,"name":"Caro-Kann Defense","line":"e4 c6 d4 d5 exd5 cxd5 Bd3 Nc6"},
+          {"n":12,"w":3,"d":0,"l":9,"name":"Philidor Defense","line":"e4 e5 Nf3 d6 d4 exd4 Nxd4 Nf6"},
+          {"n":7,"w":4,"d":1,"l":2,"name":"French Defense","line":"e4 e6 d4 d5"},
+          {"n":5,"w":1,"d":1,"l":3,"name":"English Opening","line":"c4 Nf6 Nc3 e6 e4 d5 cxd5 exd5"}
+        ],
+        "more": 0,
+        "best": null,
+        "worst": null,
+        "firsts": [
+          {"n":97,"w":45,"d":3,"l":49,"mv":"e4"},
+          {"n":28,"w":14,"d":2,"l":12,"mv":"d4"},
+          {"n":5,"w":1,"d":1,"l":3,"mv":"c4"}
+        ],
+        "min": 5
+      }
+    },
+    "clock": {
+      "tc": "300",
+      "base": 300,
+      "thr": 30,
+      "n": 92,
+      "L": 38,
+      "W": 51,
+      "rows": [
+        {"res":1,"mv":10,"my":246.59375,"op":238.4083333333334,"n":48},
+        {"res":1,"mv":20,"my":167.32439024390243,"op":150.93170731707318,"n":41},
+        {"res":1,"mv":30,"my":118.70740740740742,"op":106.94444444444446,"n":27},
+        {"res":0,"mv":10,"my":223.91081081081083,"op":249.12432432432428,"n":37},
+        {"res":0,"mv":20,"my":152.56774193548392,"op":179.1225806451613,"n":31},
+        {"res":0,"mv":30,"my":106.72105263157896,"op":128.80526315789473,"n":19}
+      ],
+      "lessT": 0.8421052631578947,
+      "under": 0.6052631578947368,
+      "onTime": 0.34210526315789475,
+      "wOnTime": 0.39215686274509803
+    },
+    "rating": {
+      "cls": "blitz",
+      "months": [
+        {"key":24312,"lo":825,"hi":894,"close":825,"n":12},
+        {"key":24313,"lo":799,"hi":857,"close":857,"n":20},
+        {"key":24314,"lo":806,"hi":852,"close":852,"n":21},
+        {"key":24315,"lo":820,"hi":848,"close":836,"n":7},
+        {"key":24316,"lo":818,"hi":900,"close":900,"n":20},
+        {"key":24317,"lo":913,"hi":991,"close":958,"n":32},
+        {"key":24318,"lo":947,"hi":992,"close":956,"n":21},
+        {"key":24319,"lo":950,"hi":965,"close":961,"n":8},
+        {"key":24320,"lo":940,"hi":1000,"close":986,"n":18},
+        {"key":24321,"lo":997,"hi":1014,"close":997,"n":4},
+        {"key":24322,"lo":978,"hi":995,"close":995,"n":7},
+        {"key":24323,"lo":1012,"hi":1019,"close":1019,"n":2}
+      ],
+      "peak": {"v":1019,"t":1796214359},
+      "now": 1019,
+      "nowT": 1796214359,
+      "n": 172,
+      "years": {"$":"Map","entries":[[2026,1019]]}
+    },
+    "clsN": {"rapid":69,"blitz":172,"daily":15,"bullet":44},
+    "tcN": {"60":32,"180":39,"300":92,"600":62,"1800":3,"180+2":26,"300+5":15,"900+10":4,"120+1":12},
+    "nSess": 80
+  }
+
+=== rated rapid games: {"cls":"rapid","tc":"all","per":"all","rated":true}, 68 games
+findings (weight, kind, sentence):
+    0.00  base    You score 53.7% across 68 games.
+    0.00  rating  Your rapid peak was 1030 in Jul 2026; you're at 999 now.
+stats:
+  {
+    "all": {"n":68,"w":34,"d":5,"l":29},
+    "col": {"w":{"n":40,"w":22,"d":2,"l":16},"b":{"n":28,"w":12,"d":3,"l":13}},
+    "len": [
+      {"n":8,"w":4,"d":1,"l":3},
+      {"n":17,"w":8,"d":2,"l":7},
+      {"n":14,"w":8,"d":1,"l":5},
+      {"n":21,"w":10,"d":1,"l":10},
+      {"n":8,"w":4,"d":0,"l":4}
+    ],
+    "ses": [
+      {"n":22,"w":13,"d":1,"l":8},
+      {"n":15,"w":5,"d":2,"l":8},
+      {"n":10,"w":4,"d":1,"l":5},
+      {"n":8,"w":4,"d":1,"l":3},
+      {"n":3,"w":2,"d":0,"l":1},
+      {"n":10,"w":6,"d":0,"l":4}
+    ],
+    "tilt": {
+      "start": {"n":22,"w":13,"d":1,"l":8},
+      "win": {"n":24,"w":10,"d":2,"l":12},
+      "draw": {"n":3,"w":0,"d":0,"l":3},
+      "l1": {"n":15,"w":7,"d":2,"l":6},
+      "l2": {"n":4,"w":4,"d":0,"l":0},
+      "l3": {"n":0,"w":0,"d":0,"l":0}
+    },
+    "end": {
+      "0": {"checkmated":6,"timeout":10,"resigned":13},
+      "1": {"resigned":17,"timeout":6,"checkmated":11},
+      "0.5": {"agreed":5}
+    },
+    "openings": {
+      "w": {
+        "rows": [
+          {"n":6,"w":4,"d":0,"l":2,"name":"Sicilian Defense","line":"e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6"},
+          {"n":5,"w":3,"d":0,"l":2,"name":"French Defense","line":"e4 e6 Nf3 d5 exd5 exd5 d4"}
+        ],
+        "more": 0,
+        "best": null,
+        "worst": null,
+        "firsts": [{"n":37,"w":20,"d":1,"l":16,"mv":"e4"}],
+        "min": 5
+      },
+      "b": {
+        "rows": [{"n":8,"w":4,"d":0,"l":4,"name":"Sicilian Defense","line":"e4 c5 Nf3"}],
+        "more": 0,
+        "best": null,
+        "worst": null,
+        "firsts": [{"n":20,"w":9,"d":0,"l":11,"mv":"e4"},{"n":5,"w":2,"d":2,"l":1,"mv":"d4"}],
+        "min": 5
+      }
+    },
+    "clock": {
+      "tc": "600",
+      "base": 600,
+      "thr": 60,
+      "n": 61,
+      "L": 25,
+      "W": 32,
+      "rows": [
+        {"res":1,"mv":10,"my":485.5281250000001,"op":499.5218749999999,"n":32},
+        {"res":1,"mv":20,"my":327.59999999999997,"op":339.4428571428571,"n":28},
+        {"res":1,"mv":30,"my":225.43333333333334,"op":224.54285714285717,"n":21},
+        {"res":0,"mv":10,"my":488.36666666666656,"op":498.0374999999999,"n":24},
+        {"res":0,"mv":20,"my":329.5173913043478,"op":343.9826086956522,"n":23},
+        {"res":0,"mv":30,"my":225.79999999999995,"op":242.4176470588235,"n":17}
+      ],
+      "lessT": 0.76,
+      "under": 0.76,
+      "onTime": 0.36,
+      "wOnTime": 0.15625
+    },
+    "rating": {
+      "cls": "rapid",
+      "months": [
+        {"key":24312,"lo":928,"hi":957,"close":928,"n":2},
+        {"key":24313,"lo":899,"hi":925,"close":924,"n":5},
+        {"key":24314,"lo":885,"hi":962,"close":953,"n":15},
+        {"key":24315,"lo":928,"hi":972,"close":966,"n":16},
+        {"key":24316,"lo":966,"hi":1000,"close":1000,"n":10},
+        {"key":24317,"lo":1015,"hi":1023,"close":1015,"n":3},
+        {"key":24318,"lo":1030,"hi":1030,"close":1030,"n":1},
+        {"key":24319,"lo":994,"hi":1012,"close":1012,"n":6},
+        {"key":24320,"lo":985,"hi":1010,"close":1010,"n":5},
+        {"key":24321,"lo":999,"hi":1023,"close":999,"n":5}
+      ],
+      "peak": {"v":1030,"t":1782908746},
+      "now": 999,
+      "nowT": 1793212506,
+      "n": 68,
+      "years": {"$":"Map","entries":[[2026,999]]}
+    },
+    "clsN": {"rapid":68},
+    "tcN": {"600":61,"1800":3,"900+10":4},
+    "nSess": 22
+  }
+
+=== the second most played live control, in the last 12 months: {"cls":"all","tc":"600","per":"12m","rated":false}, 62 games
+findings (weight, kind, sentence):
+    0.00  base    You score 54.8% across 62 games.
+    0.00  rating  Your rapid peak was 1030 in Jul 2026; you're at 1014 now.
+stats:
+  {
+    "all": {"n":62,"w":32,"d":4,"l":26},
+    "col": {"w":{"n":38,"w":22,"d":2,"l":14},"b":{"n":24,"w":10,"d":2,"l":12}},
+    "len": [
+      {"n":7,"w":4,"d":1,"l":2},
+      {"n":15,"w":7,"d":1,"l":7},
+      {"n":12,"w":7,"d":1,"l":4},
+      {"n":20,"w":10,"d":1,"l":9},
+      {"n":8,"w":4,"d":0,"l":4}
+    ],
+    "ses": [
+      {"n":19,"w":12,"d":0,"l":7},
+      {"n":13,"w":4,"d":2,"l":7},
+      {"n":9,"w":4,"d":1,"l":4},
+      {"n":8,"w":4,"d":1,"l":3},
+      {"n":3,"w":2,"d":0,"l":1},
+      {"n":10,"w":6,"d":0,"l":4}
+    ],
+    "tilt": {
+      "start": {"n":19,"w":12,"d":0,"l":7},
+      "win": {"n":24,"w":10,"d":2,"l":12},
+      "draw": {"n":2,"w":0,"d":0,"l":2},
+      "l1": {"n":13,"w":6,"d":2,"l":5},
+      "l2": {"n":4,"w":4,"d":0,"l":0},
+      "l3": {"n":0,"w":0,"d":0,"l":0}
+    },
+    "end": {
+      "0": {"checkmated":5,"timeout":9,"resigned":12},
+      "1": {"resigned":17,"timeout":5,"checkmated":10},
+      "0.5": {"agreed":4}
+    },
+    "openings": {
+      "w": {
+        "rows": [{"n":6,"w":4,"d":0,"l":2,"name":"Sicilian Defense","line":"e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6"}],
+        "more": 0,
+        "best": null,
+        "worst": null,
+        "firsts": [{"n":35,"w":20,"d":1,"l":14,"mv":"e4"}],
+        "min": 5
+      },
+      "b": {
+        "rows": [{"n":6,"w":2,"d":0,"l":4,"name":"Sicilian Defense","line":"e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6"}],
+        "more": 0,
+        "best": null,
+        "worst": null,
+        "firsts": [{"n":18,"w":7,"d":0,"l":11,"mv":"e4"}],
+        "min": 5
+      }
+    },
+    "clock": {
+      "tc": "600",
+      "base": 600,
+      "thr": 60,
+      "n": 62,
+      "L": 26,
+      "W": 32,
+      "rows": [
+        {"res":1,"mv":10,"my":485.5281250000001,"op":499.5218749999999,"n":32},
+        {"res":1,"mv":20,"my":327.59999999999997,"op":339.4428571428571,"n":28},
+        {"res":1,"mv":30,"my":225.43333333333334,"op":224.54285714285717,"n":21},
+        {"res":0,"mv":10,"my":485.29999999999995,"op":499.61599999999993,"n":25},
+        {"res":0,"mv":20,"my":321.62500000000006,"op":347,"n":24},
+        {"res":0,"mv":30,"my":225.79999999999995,"op":242.4176470588235,"n":17}
+      ],
+      "lessT": 0.7692307692307693,
+      "under": 0.7307692307692307,
+      "onTime": 0.34615384615384615,
+      "wOnTime": 0.15625
+    },
+    "rating": {
+      "cls": "rapid",
+      "months": [
+        {"key":24312,"lo":928,"hi":957,"close":928,"n":2},
+        {"key":24313,"lo":899,"hi":925,"close":924,"n":5},
+        {"key":24314,"lo":885,"hi":962,"close":953,"n":15},
+        {"key":24315,"lo":928,"hi":972,"close":972,"n":14},
+        {"key":24316,"lo":966,"hi":1000,"close":1000,"n":10},
+        {"key":24317,"lo":1000,"hi":1023,"close":1015,"n":4},
+        {"key":24318,"lo":1030,"hi":1030,"close":1030,"n":1},
+        {"key":24319,"lo":1003,"hi":1012,"close":1012,"n":3},
+        {"key":24320,"lo":985,"hi":994,"close":994,"n":4},
+        {"key":24321,"lo":1014,"hi":1023,"close":1014,"n":4}
+      ],
+      "peak": {"v":1030,"t":1782908746},
+      "now": 1014,
+      "nowT": 1791464723,
+      "n": 62,
+      "years": {"$":"Map","entries":[[2026,1014]]}
+    },
+    "clsN": {"rapid":62},
+    "tcN": {"600":62},
+    "nSess": 19
+  }
+
+=== other selections: class, control, period, rated only | games | fingerprint of the stats | headline
+  all    all       all  any   |    300 | 0fc0354bf6ca56eb | 34% of your 5|0 losses are on time.
+  all    all       all  rated |    294 | cadf614b8b33ae3e | 34% of your 5|0 losses are on time.
+  all    all       12m  any   |    300 | 0fc0354bf6ca56eb | 34% of your 5|0 losses are on time.
+  all    all       12m  rated |    294 | cadf614b8b33ae3e | 34% of your 5|0 losses are on time.
+  all    all       3m   any   |     43 | d3827f02c87a432a | You score 53.5% across 43 games.
+  all    all       3m   rated |     42 | 2f7ec4c394c5b332 | You score 52.4% across 42 games.
+  bullet all       all  any   |     44 | 3176b299a791b904 | You score 50.0% across 44 games.
+  bullet all       all  rated |     43 | 18fbb10228c17e3e | You score 48.8% across 43 games.
+  bullet all       12m  any   |     44 | 3176b299a791b904 | You score 50.0% across 44 games.
+  bullet all       12m  rated |     43 | 18fbb10228c17e3e | You score 48.8% across 43 games.
+  bullet all       3m   any   |      7 | 4064a5765f978b27 | You score 42.9% across 7 games.
+  bullet all       3m   rated |      6 | ee236fa953d866d6 | You score 33.3% across 6 games.
+  blitz  all       all  any   |    172 | 49d2276e8dd8910f | You score 59.6% with White but 50.5% with Black.
+  blitz  all       all  rated |    168 | 4b31a1811addf079 | You score 60.7% with White but 51.1% with Black.
+  blitz  all       12m  any   |    172 | 49d2276e8dd8910f | You score 59.6% with White but 50.5% with Black.
+  blitz  all       12m  rated |    168 | 4b31a1811addf079 | You score 60.7% with White but 51.1% with Black.
+  blitz  all       3m   any   |     25 | 65e70d76c57b421f | You score 60.0% across 25 games.
+  blitz  all       3m   rated |     25 | 65e70d76c57b421f | You score 60.0% across 25 games.
+  rapid  all       all  any   |     69 | 01b7cbc5e1d0ec18 | You score 52.9% across 69 games.
+  rapid  all       all  rated |     68 | ffca2f0d4e621cac | You score 53.7% across 68 games.
+  rapid  all       12m  any   |     69 | 01b7cbc5e1d0ec18 | You score 52.9% across 69 games.
+  rapid  all       12m  rated |     68 | ffca2f0d4e621cac | You score 53.7% across 68 games.
+  rapid  all       3m   any   |     10 | 6befb6959a4d0d82 | You score 45.0% across 10 games.
+  rapid  all       3m   rated |     10 | 6befb6959a4d0d82 | You score 45.0% across 10 games.
+  daily  all       all  any   |     15 | 7520e2eef5c99168 | You score 56.7% across 15 games.
+  daily  all       all  rated |     15 | 7520e2eef5c99168 | You score 56.7% across 15 games.
+  daily  all       12m  any   |     15 | 7520e2eef5c99168 | You score 56.7% across 15 games.
+  daily  all       12m  rated |     15 | 7520e2eef5c99168 | You score 56.7% across 15 games.
+  daily  all       3m   any   |      1 | 76e507d21def24de | You score 50.0% across 1 games.
+  daily  all       3m   rated |      1 | 76e507d21def24de | You score 50.0% across 1 games.
+  all    all       2026 any   |    300 | 0fc0354bf6ca56eb | 34% of your 5|0 losses are on time.
+  all    1/259200  all  any   |      4 | 3db3a89e29c4f970 | You score 62.5% across 4 games.
+  all    1/86400   all  any   |     11 | 7650bfa9a869bd63 | You score 54.5% across 11 games.
+  all    120+1     all  any   |     12 | 59d1413bc14797bc | You score 58.3% across 12 games.
+  all    180       all  any   |     39 | 3451153b786e5e58 | You score 51.3% across 39 games.
+  all    180+2     all  any   |     26 | 49083d6181d63d2b | You score 53.8% across 26 games.
+  all    1800      all  any   |      3 | 778122a0fff65efe | You score 16.7% across 3 games.
+  all    300       all  any   |     92 | 6c491aa32aab5b38 | You score 61.7% with White but 52.2% with Black.
+  all    300+5     all  any   |     15 | 86421a872ce97ae2 | You score 50.0% across 15 games.
+  all    60        all  any   |     32 | ffde47a66bdb5028 | You score 46.9% across 32 games.
+  all    600       all  any   |     62 | 0f5a02a5c3c90816 | You score 54.8% across 62 games.
+  all    900+10    all  any   |      4 | 8168660a2a59b414 | You score 50.0% across 4 games.

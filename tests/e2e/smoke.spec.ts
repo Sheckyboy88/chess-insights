@@ -1,0 +1,154 @@
+// The few things that must work in every browser. CI runs this file in Firefox and WebKit as
+// well as in Chromium; everything else runs in Chromium alone.
+
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { networkInterfaces } from 'node:os';
+import { expect, lose, NEW, note, openReport, PARTS, runEngine, test, USERS } from './support/site.ts';
+
+test('a request the stand-ins do not answer never leaves the browser', async ({ browser }, info) => {
+  // The browsers are started with a proxy where nothing listens (playwright.config.ts). This
+  // test asks for a server on this machine by an address that is not "localhost". Without
+  // that proxy the request would arrive. With it, the request fails and the server hears nothing.
+  const address = Object.values(networkInterfaces())
+    .flat()
+    .find((a) => a && !a.internal && a.family === 'IPv4')?.address;
+  test.skip(!address, 'This machine has no address but its own loopback, so there is nothing to ask.');
+  let heard = 0;
+  const server = createServer((_req, res) => {
+    heard++;
+    res.writeHead(200, { 'access-control-allow-origin': '*' }).end('reached');
+  });
+  await new Promise<void>((r) => server.listen(0, '0.0.0.0', r));
+  const context = await browser.newContext();
+  try {
+    const page = await context.newPage();
+    // The site itself is reached: requests for this machine by name do not go through the proxy.
+    await page.goto(NEW);
+    await expect(page.locator('h1')).toHaveText("Find out what's really costing you games");
+    const url = `http://${address}:${(server.address() as AddressInfo).port}/`;
+    const failed = page.waitForEvent('requestfailed', (r) => r.url() === url);
+    const outcome = await page.evaluate(
+      (u) =>
+        fetch(u).then(
+          () => 'answered',
+          () => 'failed',
+        ),
+      url,
+    );
+    expect(outcome).toBe('failed');
+    expect(heard).toBe(0);
+    const why = (await failed).failure()?.errorText ?? '';
+    note(info, 'refused', why);
+    if (browser.browserType().name() === 'chromium') expect(why).toBe('net::ERR_PROXY_CONNECTION_FAILED');
+  } finally {
+    await context.close();
+    server.close();
+  }
+});
+
+test('the home page opens with its own fonts and nothing in the console', async ({ visitor }) => {
+  const { page, net } = await visitor();
+  await page.goto(NEW);
+  await expect(page.locator('h1')).toHaveText("Find out what's really costing you games");
+  // The page has finished loading, and its script was there in time to take it: a browser
+  // that ran the script too late would be told here that the page did not finish loading.
+  await expect(page.locator('#status')).toBeHidden();
+  await expect(page.locator('#go button')).toHaveText('Analyze games');
+  await expect(page.locator('.note.legal')).toContainText('Not affiliated with Chess.com.');
+  await expect(page.locator('footer')).toContainText(
+    'Chess Insights is not affiliated with or endorsed by Chess.com.',
+  );
+  await page.evaluate(() => document.fonts.ready);
+  expect(
+    await page.evaluate(() => [
+      document.fonts.check('16px Inter'),
+      document.fonts.check('700 40px "Space Grotesk"'),
+    ]),
+  ).toEqual([true, true]);
+  expect(net.console.filter((l) => /^(error|warning):/.test(l))).toEqual([]);
+  expect(net.fonts).toEqual([]);
+  expect(net.api.log).toEqual([]);
+  await expect(page.locator('#status')).toBeHidden();
+});
+
+test('the sample report opens and Stockfish checks five of its losses', async ({ visitor }, info) => {
+  test.setTimeout(420_000);
+  const { page, net } = await visitor();
+  await page.goto(NEW);
+  await page.locator('.note.sample a').click();
+  await expect(page.locator('#report')).toBeVisible({ timeout: 120_000 });
+  await expect(page.locator('#who h2')).toHaveText('Sample Player');
+  await expect(page.locator('#body .card')).toHaveCount(8);
+  const started = Date.now();
+  await runEngine(page, 5, 360_000);
+  note(info, 'engine', `five losses checked in ${Date.now() - started} ms`);
+  await expect(page.locator('#eng .eg')).toHaveCount(5);
+  expect(net.api.log).toEqual([]);
+  expect(net.console.filter((l) => l.startsWith('error:'))).toEqual([]);
+});
+
+test("a username opens its report, and a second visit reads the browser's cache", async ({
+  visitor,
+}, info) => {
+  const { page, net } = await visitor();
+  const user = USERS[300];
+  await page.goto(NEW);
+  await page.locator('#user').fill(user);
+  await page.locator('#go button').click();
+  await expect(page.locator('#report')).toBeVisible({ timeout: 120_000 });
+  await expect(page.locator('#who p')).toContainText('300 games from Jan 2026 to Dec 2026');
+  expect(page.url()).toBe(`${NEW}?u=${user}`);
+  // The profile, the list of months and twelve months.
+  expect(net.api.log).toHaveLength(14);
+
+  await openReport(page, NEW, user);
+  const again = net.api.log.slice(14).filter((p) => /\/games\/\d{4}\/\d\d$/.test(p));
+  note(info, 'cache', `${again.length} of 12 months downloaded again on the second visit`);
+  // A browser may refuse the cache to a private window. The site then downloads everything
+  // again, which is what the old page did too. Chromium does not refuse.
+  if (page.context().browser()?.browserType().name() === 'chromium')
+    expect(again).toEqual([`/pub/player/${user}/games/2026/12`]);
+  else expect([1, 12]).toContain(again.length);
+  expect(net.console.filter((l) => l.startsWith('error:'))).toEqual([]);
+});
+
+// The page is a page, a stylesheet, a script and two workers, and any of them can fail to
+// arrive. How a browser says that a script or a worker did is its own business, so these two
+// run in every browser. The rest of what happens then is in tests/e2e/parts.spec.ts.
+
+test('a worker that does not arrive is said to be missing, and "Try again" asks for it again', async ({
+  visitor,
+}) => {
+  const { page, context, net } = await visitor();
+  const lost = await lose(context, PARTS.loader, 1);
+  await page.goto(`${NEW}?u=${USERS[300]}`);
+  await expect(page.locator('#status .err')).toHaveText(
+    "Couldn't load games. Part of this page didn't download. Try again, or reload the page.",
+  );
+  expect(lost.asked).toBe(1);
+  expect(net.api.log).toEqual([]);
+  await page.locator('#retry').click();
+  await expect(page.locator('#report')).toBeVisible({ timeout: 120_000 });
+  await expect(page.locator('#who h2')).toHaveText(USERS[300]);
+  expect(lost.asked).toBe(2);
+});
+
+test('a script that does not arrive is said to be missing, and the link there loads the page again', async ({
+  visitor,
+}) => {
+  const { page, context, net } = await visitor();
+  const lost = await lose(context, PARTS.script, 1);
+  await page.goto(`${NEW}?u=${USERS[300]}`);
+  await expect(page.locator('#status')).toHaveText(
+    "This page didn't finish loading. Part of it didn't download. Reload the page to try again.",
+  );
+  await expect(page.locator('#report')).toBeHidden();
+  expect(lost.asked).toBe(1);
+  expect(net.api.log).toEqual([]);
+  await page.locator('#status a').click();
+  await expect(page.locator('#report')).toBeVisible({ timeout: 120_000 });
+  await expect(page.locator('#who h2')).toHaveText(USERS[300]);
+  expect(page.url()).toBe(`${NEW}?u=${USERS[300]}`);
+  expect(lost.asked).toBe(2);
+});

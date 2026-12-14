@@ -1,0 +1,62 @@
+// The page's side of a worker: start it, pass messages both ways, and notice when it fails.
+// It takes the worker as an argument, so the same code runs in the browser and in tests.
+
+import type { FromWorker, ToWorker } from '../data/protocol.ts';
+
+/** The part of a Worker the page uses. */
+export interface WorkerLike {
+  postMessage(m: ToWorker): void;
+  terminate(): void;
+  onmessage: ((e: { data: FromWorker }) => void) | null;
+  /** The browser's event carries its own words when the worker threw, and none when its file did not arrive. */
+  onerror: ((e: { message?: string }) => void) | null;
+}
+
+/**
+ * A connection to a worker: hand it a listener, and a function to call when the worker fails,
+ * and get back a way to send.
+ */
+export type Connect = (
+  listen: (m: FromWorker) => void,
+  failed: (why: string) => void,
+) => (m: ToWorker) => void;
+
+/**
+ * `make` starts the worker. It is started at once, and started again by the next message
+ * after it has failed. A message that only stops what the worker is doing is the exception: a
+ * worker that has failed is doing nothing, and its file is not fetched again to be told so.
+ *
+ * A worker fails when its file does not arrive (the connection dropped, or a release replaced
+ * the file while the page was open) or when it throws. Either way it will never answer, and
+ * before this was handled the page waited for it for ever. `failed` is told the browser's own
+ * words, which are empty when a file did not arrive. The event is not cancelled, so the
+ * browser goes on to treat the error as it treats any other.
+ */
+export const connect =
+  (make: () => WorkerLike): Connect =>
+  (listen, failed) => {
+    let w: WorkerLike | null = null;
+    const open = (): WorkerLike => {
+      const made = make();
+      // A worker that has failed is finished with: nothing more is heard from it.
+      made.onmessage = (e) => {
+        if (w === made) listen(e.data);
+      };
+      made.onerror = (e) => {
+        if (w !== made) return;
+        w = null;
+        try {
+          made.terminate();
+        } catch {
+          // It is already gone.
+        }
+        failed(e.message || '');
+      };
+      return made;
+    };
+    w = open();
+    return (m) => {
+      if (!w && m.type === 'cancel') return;
+      (w ??= open()).postMessage(m);
+    };
+  };

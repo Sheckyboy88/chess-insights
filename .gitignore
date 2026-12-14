@@ -1,0 +1,13 @@
+node_modules/
+dist/
+test-results/
+test-results-live/
+playwright-report/
+blob-report/
+coverage/
+.vite/
+*.local
+.DS_Store
+.scratch/
+# Written by `npm run screenshots`. A pull request shows them; the repository does not keep them.
+tests/screenshots/

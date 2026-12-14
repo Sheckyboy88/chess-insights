@@ -1,0 +1,20 @@
+# The owner's text and the standing documents. Never reformat them.
+docs/
+CLAUDE.md
+README.md
+# The page as it was at commit 086c8f4, frozen byte for byte.
+tests/legacy/
+# Copied from that page and compared with it by a test.
+/index.html
+src/styles.css
+src/fonts.css
+src/fonts/
+# The engine build and licence texts.
+public/
+# Generated.
+src/fixtures/pool.data.ts
+tests/characterisation/golden/
+tests/e2e/support/google-fonts.css
+tests/screenshots/
+dist/
+package-lock.json
