@@ -356,7 +356,7 @@ export function note(info: TestInfo, type: string, description: string): void {
 /** What each test has left of its allowance of pictures taken again (retake.ts). */
 const allowances = new WeakMap<TestInfo, () => boolean>();
 
-/** The GPU process each browser had before a test of this worker first took a picture in it. */
+/** What each browser said of its GPU process before a test of this worker first took a picture in it. */
 const gpuAtFirst = new WeakMap<Browser, Promise<string>>();
 
 /**
@@ -381,8 +381,9 @@ export async function capture<T>(page: Page, take: () => Promise<T>): Promise<T>
     allowed,
     say: async (what) => {
       // Chromium refuses a picture when its GPU process dies while the picture is taken. So
-      // the record says which process the browser has now, and which it had to begin with.
-      // Another number, with next to no processor time, is a process that has just been started.
+      // the record says which process the browser has now and which it had to begin with, and
+      // how many it has lost by its own count, with how each ended. Another number, with next
+      // to no processor time, is a process that has just been started.
       const gpu = chromium
         ? ` The browser's GPU process: ${await gpuProcess(chromium)}. Before this browser took its first picture for this worker: ${await gpuAtFirst.get(chromium)}.`
         : '';
@@ -402,11 +403,21 @@ export async function capture<T>(page: Page, take: () => Promise<T>): Promise<T>
 }
 
 /**
- * The browser's GPU process as the browser reports it, by its process number. A browser in
- * trouble may not answer, and a picture is not kept waiting for it: this never fails, and
+ * How Chromium counts the ways a GPU process ended (its GPU.GPUProcessTerminationStatus2). Two
+ * were seen on 14 December 2026: 2 for a process killed from outside, which is what a machine
+ * short of memory does, and 3 for one that stopped itself, as it does for a page too tall. For
+ * those it also counts an exit code (GPU.GPUProcessExitCode), which was the signal's number.
+ */
+const ENDINGS: Record<number, string> = { 2: 'killed from outside', 3: 'crashed' };
+
+/**
+ * The browser's GPU process as the browser reports it: its process number and processor time,
+ * and the browser's own count of the GPU processes it has lost, with how each ended. A browser
+ * in trouble may not answer, and a picture is not kept waiting for it: this never fails, and
  * gives up after two seconds.
  */
 async function gpuProcess(browser: Browser): Promise<string> {
+  const firstLine = (e: unknown): string => (e instanceof Error ? e.message.split('\n')[0] : String(e));
   const ask = async (): Promise<string> => {
     const cdp = await browser.newBrowserCDPSession();
     try {
@@ -414,14 +425,27 @@ async function gpuProcess(browser: Browser): Promise<string> {
       const found = processInfo
         .filter((p) => p.type === 'GPU')
         .map((p) => `process ${p.id} with ${p.cpuTime.toFixed(2)} s of processor time`);
-      return found.length ? found.join(', ') : 'none';
+      const lost = await cdp.send('Browser.getHistograms', { query: 'GPU.GPUProcess' }).then(
+        ({ histograms }) => {
+          const counts = (name: string): { low: number; count: number }[] =>
+            histograms.find((h) => h.name === name)?.buckets ?? [];
+          const ended = counts('GPU.GPUProcessTerminationStatus2');
+          const total = ended.reduce((n, b) => n + b.count, 0);
+          if (!total) return 'none';
+          const how = ended.map((b) => `${ENDINGS[b.low] ?? `status ${b.low}`}: ${b.count}`);
+          const codes = counts('GPU.GPUProcessExitCode').map((b) => `exit code ${b.low}: ${b.count}`);
+          return `${total} (${[...how, ...codes].join('; ')})`;
+        },
+        (e: unknown) => `not learned (${firstLine(e)})`,
+      );
+      return `${found.length ? found.join(', ') : 'none'}; lost so far: ${lost}`;
     } finally {
       await cdp.detach().catch(() => undefined);
     }
   };
   let timer: ReturnType<typeof setTimeout> | undefined;
   const answer = await Promise.race([
-    ask().catch((e: unknown) => `not learned (${e instanceof Error ? e.message.split('\n')[0] : String(e)})`),
+    ask().catch((e: unknown) => `not learned (${firstLine(e)})`),
     new Promise<string>((done) => {
       timer = setTimeout(() => done('not learned in two seconds'), 2_000);
     }),

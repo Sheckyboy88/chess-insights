@@ -2,8 +2,8 @@
 // in a real browser. tests/unit/e2e/retake.test.ts holds the rule itself, with a stand-in.
 //
 // The first test brings about a real refusal. A page far too tall for Chromium to draw is
-// refused every time, in the words retake.ts looks for: the limit is a size the browser will
-// not set aside in one piece, the same on every machine (tests/README.md has the sum). Each
+// refused every time, in the words retake.ts looks for. As far as one machine can show, the
+// limit is a size, and the build's and not the machine's (tests/README.md has the sum). Each
 // such refusal costs the browser its GPU process two or three times over, and a browser that
 // has lost it six times gives up altogether, so that test starts a browser of its own and asks
 // it once. If a later Chromium gives a picture of that page, or refuses it in other words, the
@@ -118,17 +118,24 @@ test('a picture Chromium could not give is taken again, and the run says where a
         /^the browser had no picture to give \("page\.screenshot: Protocol error \(Page\.captureScreenshot\): Unable to capture screenshot"\), at about:blank\./
           .source,
         // Asked in the moment between two GPU processes, the browser has none to name.
-        ` The browser's GPU process: (?<now>none|${gpu}(?:, ${gpu})*)\\.`,
-        / Before this browser took its first picture for this worker: process (?<first>\d+) with \d+\.\d\d s of processor time\./
+        ` The browser's GPU process: (?<now>none|${gpu}(?:, ${gpu})*); lost so far: (?<lost>\\d+) \\((?<how>[^)]*)\\)\\.`,
+        / Before this browser took its first picture for this worker: process (?<first>\d+) with \d+\.\d\d s of processor time; lost so far: none\./
           .source,
         / The machine: load \d+\.\d, \d+ of \d+ MB free\.$/.source,
       ].join(''),
     ).exec(said);
     expect(state, said).not.toBeNull();
-    // Before its first picture the browser had the process it was started with. That one died
-    // of the page, so the process the browser has now, if it has one yet, is another.
+    // Before its first picture the browser had the process it was started with, and had lost
+    // none. That one died of the page, so the process the browser has now, if it has one yet,
+    // is another.
     expect(state?.groups?.first).toBe(String(before[0]));
     expect(state?.groups?.now).not.toContain(`process ${before[0]} `);
+    // By the browser's own count it has lost its GPU process since, and each one stopped itself.
+    // The code is the signal that ended them. On a cloud machine it was 5: another machine may
+    // count it otherwise, so the test holds only that there is one, for as many as were lost.
+    const lost = Number(state?.groups?.lost);
+    expect(lost).toBeGreaterThanOrEqual(1);
+    expect(state?.groups?.how).toMatch(new RegExp(`^crashed: ${lost}; exit code \\d+: ${lost}$`));
 
     // In the run's output: the note, and for GitHub a warning that names the test.
     expect(lines).toEqual([
@@ -166,22 +173,26 @@ test('a picture refused twice fails its test in the words of the browser, and of
   expect(lines).toEqual([`  chromium · ${info.title} · picture taken again: ${notes[0].description}`]);
 });
 
-test('a test has two of its pictures taken again, and a third refusal fails it at once', async ({
+test('a test has two of its pictures taken again, on whichever pages, and a third refusal fails it at once', async ({
   page,
 }, info) => {
-  await page.setContent(ORDINARY);
+  // Two pages, as a comparison has. The limit is the test's and not each page's: the third
+  // refusal is on a page that has had only one of its pictures taken again.
+  const other = await page.context().newPage();
+  await Promise.all([page.setContent(ORDINARY), other.setContent(ORDINARY)]);
   const lines: string[] = [];
-  const [first, second, third] = [refusedOnce(page), refusedOnce(page), refusedOnce(page)];
+  const [first, second, third] = [refusedOnce(page), refusedOnce(other), refusedOnce(page)];
   await quietly(lines, async () => {
     expect((await capture(page, first.take)).subarray(0, 4)).toEqual(PNG);
-    expect((await capture(page, second.take)).subarray(0, 4)).toEqual(PNG);
+    expect((await capture(other, second.take)).subarray(0, 4)).toEqual(PNG);
     const failure: unknown = await capture(page, third.take).then(
       () => null,
       (e: unknown) => e,
     );
     expect(refused(failure)).toBe(true);
-    // A picture the browser gives is still taken.
+    // A picture the browser gives is still taken, on either page.
     expect((await capture(page, () => page.screenshot())).subarray(0, 4)).toEqual(PNG);
+    expect((await capture(other, () => other.screenshot())).subarray(0, 4)).toEqual(PNG);
   });
   expect([first.takes(), second.takes(), third.takes()]).toEqual([2, 2, 1]);
   expect(info.annotations.filter((a) => a.type === 'picture taken again')).toHaveLength(2);
