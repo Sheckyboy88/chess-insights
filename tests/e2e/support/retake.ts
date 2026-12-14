@@ -1,56 +1,72 @@
 // What to do when the browser has no picture to give.
 //
-// To take a picture of a whole page, Chromium makes the page's view as large as the picture
-// and copies what was drawn there. When the copy comes back empty, it answers the command
-// with "Unable to capture screenshot". The words are sent from one place in Chromium, the
-// branch that finds the captured image empty (PageHandler::ScreenshotCaptured, in
-// content/browser/devtools/protocol/page_handler.cc). Nothing of the page has been looked at
-// by then: a test that stops there has learned nothing about it. The change that brought that
-// copy into Chromium, in 2017, already tried an empty copy again five times at once, because
-// a copy "may fail for some reason and retrying would likely help" (Chromium code review
-// 2732923002).
+// Chromium answers a screenshot command with "Unable to capture screenshot" when its copy of
+// what was drawn comes back empty. The words are sent from one place in Chromium, the branch
+// that finds the captured image empty (PageHandler::ScreenshotCaptured, in
+// content/browser/devtools/protocol/page_handler.cc). Two things are known to bring them, and
+// in both the browser's GPU process dies while the picture is being taken: a page too tall for
+// it to draw, every time, and that process being killed several times during one picture.
 //
-// It happened on CI on 14 December 2026, in the first run of `main` after step 2. One
-// comparison of the home page stopped on those words, on files that had passed a quarter of
-// an hour before, and the deploy had to wait for a second run. tests/README.md has the account.
+// It happened on CI on 14 December 2026, in the first run of `main` after step 2. The two pages
+// of one comparison had been read and found the same, and the first picture of them stopped on
+// those words, on files that had passed 17 minutes before. The deploy waited for a second run.
+// What brought it about that once is not known. tests/README.md has the account.
 //
-// So a picture the browser could not take is taken again after a pause, a set number of
-// times, and every such time is put on the record. A picture that can never be taken still
-// fails its test, in the browser's own words. Any other failure is passed on as it comes.
+// So a picture the browser could not take is taken again, once, after a pause, and that is put
+// on the record. A picture it refuses twice fails its test. Any other failure is passed on as
+// it comes. This file has no imports, so that tests/unit/e2e/retake.test.ts can run it in Node.
 
 /** The words Chromium answers with when it has no picture to give. */
 export const NO_PICTURE = 'Unable to capture screenshot';
 
-/** How many times a picture is taken before the browser's answer is believed. */
-export const TAKES = 3;
-
-/** The pause before the second take, in milliseconds. The pause before the third is twice as long. */
+/** The pause before a picture is taken again, in milliseconds. */
 export const PAUSE_MS = 250;
 
+/**
+ * How many pictures one test may have taken again. A comparison takes its two pictures at the
+ * same moment in one browser, so two is one comparison's worth.
+ */
+export const PER_TEST = 2;
+
 export interface Retaking {
+  /** Asked when the browser had no picture to give: may this one be taken again? */
+  allowed: () => boolean;
+  /** Told that a picture is about to be taken again, in words a person can read in a log. Waited for. */
+  say: (what: string) => unknown;
   /** Wait this many milliseconds. A test of this function passes a stand-in, and no time goes by. */
   pause: (ms: number) => Promise<unknown>;
-  /** Told each time a picture has to be taken again, in words a person can read in a log. */
-  say: (what: string) => void;
 }
 
 const firstLine = (e: Error): string => e.message.split('\n')[0].trim();
 
 /**
- * Take a picture with `take`. If the browser answers that it had none to give, pause and take
- * it again, up to `TAKES` times in all. `take` is the whole of the taking, with whatever is
- * done to the page first, so that a second picture is taken as the first one was.
+ * Whether a failure is the browser saying that it had no picture to give: Playwright's first
+ * line ends with Chromium's words. The same words further down, in a call log, are another failure.
  */
-export async function retake<T>(take: () => Promise<T>, { pause, say }: Retaking): Promise<T> {
-  for (let n = 1; ; n++) {
-    try {
-      return await take();
-    } catch (e) {
-      if (n === TAKES || !(e instanceof Error) || !e.message.includes(NO_PICTURE)) throw e;
-      say(`the browser had no picture to give on take ${n} of ${TAKES} ("${firstLine(e)}")`);
-      await pause(PAUSE_MS * n);
-    }
+export function refused(e: unknown): e is Error {
+  return e instanceof Error && firstLine(e).endsWith(NO_PICTURE);
+}
+
+/**
+ * Take a picture with `take`. If the browser answers that it had none to give, and one more
+ * is allowed, say so, pause, and take it again, once. `take` is the whole of the taking, with
+ * whatever is done to the page first, so that the second picture is taken as the first was.
+ */
+export async function retake<T>(take: () => Promise<T>, { allowed, say, pause }: Retaking): Promise<T> {
+  try {
+    return await take();
+  } catch (e) {
+    if (!refused(e) || !allowed()) throw e;
+    await say(`the browser had no picture to give ("${firstLine(e)}")`);
+    await pause(PAUSE_MS);
+    return take();
   }
+}
+
+/** Says yes `limit` times, and then no: what `allowed` is for one test. */
+export function allowance(limit: number = PER_TEST): () => boolean {
+  let used = 0;
+  return () => used++ < limit;
 }
 
 /**

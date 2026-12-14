@@ -16,7 +16,7 @@ const launch = { proxy: { server: NOWHERE, bypass: 'localhost,127.0.0.1' } };
 // The Chromium the tests run in is the one Playwright finds for its own version, and a machine
 // may keep another build in that place. A cloud session does: on 14 December 2026 it ran
 // Chromium 158 where CI downloads Chromium 153 for the same Playwright. E2E_CHROMIUM names the
-// browser to run instead, for a run that has to be CI's:
+// browser to run instead, for a run that has to be in the build CI uses:
 //   E2E_CHROMIUM=/path/to/chrome-headless-shell npm run e2e
 // The first test of tests/e2e/smoke.spec.ts writes down which browser a run was in.
 const chromium = {
