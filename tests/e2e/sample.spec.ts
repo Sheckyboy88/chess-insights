@@ -126,11 +126,14 @@ test('gives way to a real report, and a link to it opens it again', async ({ vis
   await expect(page.locator('#sample-note')).toHaveCount(0);
   expect(page.url()).toBe(`${NEW}?u=${USERS[300]}`);
   expect(net.api.log[0]).toBe(`/pub/player/${USERS[300]}`);
-  // The sample line is still under the form, and leads back.
-  await page.locator('.note.sample a').click();
+  // The line that offers the sample is for the home page. Once a lookup has started it is
+  // hidden with the rest of the small print there, so a report looks as it did before step 2.
+  await expect(page.locator('.note.sample')).toBeHidden();
+  // The sample's own address opens it again.
+  await page.goto(`${NEW}?sample`);
   await sampleShown(page);
-  expect(page.url()).toBe(`${NEW}?sample`);
   await expect(page.locator('#who h2')).toHaveText('Sample Player');
+  await expect(page.locator('.note.sample')).toBeHidden();
   // The real player was remembered. The sample was not.
   expect(await page.evaluate(() => localStorage.getItem('ci-users'))).toBe(JSON.stringify([USERS[300]]));
 });

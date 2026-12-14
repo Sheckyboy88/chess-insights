@@ -232,6 +232,49 @@ test('the month that came in last is all that differs when the months arrive in 
   expect(p.neuNet.api.log.slice().sort()).toEqual(p.oldNet.api.log.slice().sort());
 });
 
+test('a page draws its chart again when it is next drawn after a change of width, not at the change', async ({
+  pair,
+}) => {
+  // Both pages watch their own width and draw the rating chart again when it changes. The
+  // browser tells them as part of drawing the next frame, so for a moment a page knows its new
+  // width and still holds the chart of the old one. This is why `same` lets both pages be drawn
+  // before it reads them: read in that moment, the two pages can differ by a chart.
+  const p = await pair('desktop', `?u=${USERS[300]}`);
+  await p.both(reportShown);
+  await p.same('the report');
+  const seen: [string, string, string][] = [];
+  for (const page of [p.old, p.neu]) {
+    // In the page: note the chart as it is when the window says it has changed size, and again
+    // two frames later.
+    const before = await page.evaluate(() => {
+      const chart = (): string => document.querySelector('#rchart svg')?.getAttribute('viewBox') ?? 'none';
+      (window as unknown as { __resized: Promise<[string, string]> }).__resized = new Promise((resolve) => {
+        addEventListener(
+          'resize',
+          () => {
+            const atTheChange = chart();
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve([atTheChange, chart()])));
+          },
+          { once: true },
+        );
+      });
+      return chart();
+    });
+    await page.setViewportSize(LOOKS.phone.viewport);
+    const [atTheChange, onceDrawn] = await page.evaluate(
+      () => (window as unknown as { __resized: Promise<[string, string]> }).__resized,
+    );
+    seen.push([before, atTheChange, onceDrawn]);
+    // Still the chart of the wide window at the moment of the change, and a narrower one after.
+    expect(atTheChange).toBe(before);
+    expect(onceDrawn).not.toBe(before);
+    expect(Number(onceDrawn.split(' ')[2])).toBeLessThan(390);
+  }
+  expect(seen[1]).toEqual(seen[0]);
+  await p.look('phone');
+  await p.same('the report on a phone');
+});
+
 test('an archive full of games that are hard to read', async ({ pair }) => {
   const p = await pair('desktop', '?u=synthetic-awkward-archive-1', { engine: 'stand-in' });
   await p.both(reportShown);

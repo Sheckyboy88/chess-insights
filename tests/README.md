@@ -53,13 +53,18 @@ The last group of tests in `page-load.test.ts` breaks one page on purpose in eig
 
 **In a real browser** (`tests/e2e/parity.spec.ts`). The `pair` fixture opens the old page and the build side by side. `p.both(...)` does the same to each, and `p.same('...')` compares what the two hold and what they look like, pixel for pixel. Fewer moments than the twin, but with a real browser's layout, fonts and network.
 
-A real network answers four requests in an order of its own, so one thing in the page is not the page's doing: the month that the loading status named last, which stays in the page, hidden, once the report is up. The same page can end on a different month on two visits. `p.same` leaves that one name out, and a test makes the two pages end on different months to show that nothing else moves. This was found the honest way: the comparison failed once on CI, in a run that changed no code. Do not let a test retry. A test that passes on its second try has something to say.
+Two things in a real browser are not the page's doing, and `p.same` allows for both. Each was found the honest way: the comparison failed once on CI, between runs that passed.
+
+- **Which month arrived last.** A real network answers four requests in an order of its own. The loading status names the month that came in last, and that line stays in the page, hidden, once the report is up. The same page can end on a different month on two visits. `p.same` leaves that one name out, and a test makes the two pages end on different months to show that nothing else moves.
+- **When the page was last drawn.** A page draws its rating chart again as part of the frame after its width changes, and lays its text out again when its fonts arrive. Read between the change and the frame, a page still holds the chart of the old width. `p.same` lets both pages be drawn before it reads them, and a test shows the moment in which they would differ.
+
+Do not let a test retry. A test that passes on its second try has something to say.
 
 ## Deliberate differences
 
 Step 2 changed the structure and, on purpose, these things. Nothing else may differ. Each has a test that says so.
 
-1. **The sample report.** The line under the form that offers it, `?sample`, and the note above a sample report exist only in the new page. The comparisons leave exactly those two elements out (`tests/support/twin.ts`, `tests/e2e/support/compare.ts`). The sample has tests of its own: `tests/unit/ui/sample-report.test.ts`, `tests/e2e/sample.spec.ts`.
+1. **The sample report.** The line under the form that offers it, `?sample`, and the note above a sample report exist only in the new page. The line shows on the home page alone: once a lookup starts it is hidden with the rest of the small print there, as the old page hid its own, so a report and a load on its way look as they did. The comparisons leave exactly those two elements out (`tests/support/twin.ts`, `tests/e2e/support/compare.ts`). The sample has tests of its own: `tests/unit/ui/sample-report.test.ts`, `tests/e2e/sample.spec.ts`.
 2. **The engine has one source.** The old page fell back to a copy on unpkg.com when its own copy failed. The new page serves its own copy only, and gives it the 135 seconds the two attempts had between them. Where the fallback would have worked, the new page says the engine could not start and offers "Try again". (`page-engine.test.ts`, the last group.)
 3. **The fonts come from the site.** The same font files Google served, now in the build. The page asks Google for nothing any more. (`static.test.ts`. In the end-to-end tests, a stand-in answers the old page's requests for Google Fonts with those same files, so the pictures can be compared.)
 4. **One value is escaped that was not.** The kind of game (`time_class`) is written into the rating card escaped. The old page wrote it as it came from the archive. No fixture has a kind of game with markup in it, so no comparison sees this. (`tests/unit/ui/report-html.test.ts`.)

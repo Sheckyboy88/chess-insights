@@ -213,11 +213,18 @@ export const test = base.extend<Fixtures>({
             [o.page, n.page].map(async (page) => {
               await page.setViewportSize(LOOKS[next].viewport);
               await page.emulateMedia({ colorScheme: LOOKS[next].colorScheme });
+              // The browser has been told. Wait until the page knows.
+              await page.waitForFunction((width) => window.innerWidth === width, LOOKS[next].viewport.width);
             }),
           );
         },
         same: async (what) => {
           const label = `${what}, ${now}`;
+          // A page draws its rating chart again when it is next drawn after a change of width,
+          // not at the moment of the change, and its text is laid out again when its fonts
+          // arrive. Reading a page before it has been drawn compares a moment, not the page: on
+          // CI the old page was once read with its chart still drawn for the width before.
+          await Promise.all([settled(o.page), settled(n.page)]);
           const [before, after] = await Promise.all([reading(o.page), reading(n.page)]);
           expect(after, label).toEqual(before);
           const [was, is] = await Promise.all([picture(o.page), picture(n.page)]);

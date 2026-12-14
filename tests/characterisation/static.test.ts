@@ -45,7 +45,15 @@ describe('the stylesheet', () => {
     // Nothing is left over between the rules, and every rule is about the sample and nothing else.
     expect(rules.map((r) => r[0].trim()).join('\n') + '\n').toBe(added.slice(SAMPLE_MARK.length));
     for (const [, selector] of rules)
-      for (const one of selector.split(',')) expect(one.trim()).toMatch(/^(\.note\.sample|\.sample-note)\b/);
+      for (const one of selector.split(','))
+        expect(one.trim()).toMatch(/^(\.hero\.compact )?(\.note\.sample|\.sample-note)\b/);
+  });
+
+  it('hides the line that offers the sample wherever the old page hid its other notes', () => {
+    // Once a lookup starts the hero shrinks, and the old page hid its small print there. The
+    // new line goes with it, so that a report, and a load on its way, look as they did.
+    expect(old).toContain('.hero.compact .note.legal{display:none}');
+    expect(styles.slice(old.length)).toContain('.hero.compact .note.sample{display:none}');
   });
 
   it('has no colour that depends on the page being light or dark outside the custom properties, beyond what the old page had', () => {

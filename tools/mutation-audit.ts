@@ -4,6 +4,7 @@
 //   npm run audit:mutations                    the analysis (src/core) against its tests
 //   npm run audit:mutations -- src/data        another folder
 //   npm run audit:mutations -- --jobs 2 --out .scratch/audit.json
+//   npm run audit:mutations -- --fresh         forget a run that was cut short, and start again
 //
 // A mistake ("mutant") is one operator turned into its neighbour (< into <=, && into ||,
 // + into -), one number nudged, one `!` dropped, or one true turned false. Nothing on disk is
@@ -13,9 +14,20 @@
 // page as it was, and against the unit tests. A mutant that both let through is a survivor: a
 // change to a number that the tests would not have caught. The run ends by listing them.
 // It takes a while (about an hour and a half for src/core on four cores) and is not part of CI.
+// Every verdict is written down as it is reached, in .scratch/, so a run that is cut short
+// carries on from where it stopped the next time it is started, as long as the code has not
+// changed under it.
 
 import { spawn } from 'node:child_process';
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { cpus } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -212,6 +224,8 @@ async function main(): Promise<void> {
   const jobs = Number(flag('--jobs')) || Math.max(1, cpus().length - 1);
   const out = flag('--out');
   const only = flag('--only');
+  const fresh = args.includes('--fresh');
+  if (fresh) args.splice(args.indexOf('--fresh'), 1);
   const dir = (args[0] ?? 'src/core').replace(/\/$/, '');
   if (!(dir in SUITES))
     throw new Error(`No tests are listed for ${dir}. Known: ${Object.keys(SUITES).join(', ')}.`);
@@ -222,7 +236,24 @@ async function main(): Promise<void> {
   const mutants = sourceFiles(dir)
     .filter((f) => !only || f.includes(only))
     .flatMap((f) => mutantsOf(f, readFileSync(join(ROOT, f), 'utf8')));
-  console.info(`${mutants.length} mutants in ${dir}, ${jobs} at a time.`);
+
+  // What an earlier run of the same mutants found, if it was cut short. A verdict is kept only
+  // for a mutant that is still exactly where it was: same file, same place, same text.
+  const progress = join(ROOT, '.scratch', `mutation-audit.${dir.replace(/\W+/g, '-')}.jsonl`);
+  const name = (m: Mutant): string => `${m.file}:${m.start}:${m.end}:${m.from}:${m.to}`;
+  const known = new Map<string, Result>();
+  if (fresh) rmSync(progress, { force: true });
+  if (existsSync(progress))
+    for (const line of readFileSync(progress, 'utf8').split('\n')) {
+      if (!line.trim()) continue;
+      const r = JSON.parse(line) as Result;
+      known.set(name(r), r);
+    }
+  const kept = mutants.filter((m) => known.has(name(m))).length;
+  console.info(
+    `${mutants.length} mutants in ${dir}, ${jobs} at a time.` +
+      (kept ? ` ${kept} have their verdict from a run that was cut short.` : ''),
+  );
 
   // The tests must pass on the code as it is, or a failure says nothing about a mutant.
   for (const tests of [characterisation, unit]) {
@@ -246,9 +277,15 @@ async function main(): Promise<void> {
         const i = next++;
         if (i >= mutants.length) return;
         const m = mutants[i];
+        const before = known.get(name(m));
+        if (before) {
+          results[i] = before;
+          continue;
+        }
         const c = await run(characterisation, m, marker);
         const u = await run(unit, m, marker);
         results[i] = { ...m, source: sourceLine(m), characterisation: c, unit: u };
+        appendFileSync(progress, JSON.stringify(results[i]) + '\n');
         const doneCount = results.filter(Boolean).length;
         if (doneCount % 25 === 0)
           console.info(
@@ -258,6 +295,7 @@ async function main(): Promise<void> {
     }),
   );
   rmSync(scratch, { recursive: true, force: true });
+  rmSync(progress, { force: true });
 
   const caught = (v: Verdict): boolean => v === 'caught' || v === 'timed out';
   const survivors = results.filter((r) => !caught(r.characterisation) && !caught(r.unit));
@@ -279,6 +317,13 @@ async function main(): Promise<void> {
   console.info(
     `\n${total} mutants. The characterisation tests caught ${c}, the unit tests ${u}, one or the other ${total - survivors.length}. ${survivors.length} survived.`,
   );
+  // A mutant that makes a loop run for ever is caught too: the tests never finish.
+  const endless = results.filter((r) => r.characterisation === 'timed out' || r.unit === 'timed out').length;
+  const unloaded = results.filter(
+    (r) => r.characterisation === 'not loaded' && r.unit === 'not loaded',
+  ).length;
+  if (endless) console.info(`${endless} of those caught were caught by tests that never finished.`);
+  if (unloaded) console.info(`${unloaded} sit in code that neither set of tests loads at all.`);
   if (survivors.length) {
     console.info('\nSurvivors (file:line  from -> to   source):');
     for (const s of survivors)
