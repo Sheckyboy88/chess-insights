@@ -357,21 +357,9 @@ export function note(info: TestInfo, type: string, description: string): void {
  * be taken again is put on the record, and on GitHub it is a warning on the run's own page, so
  * that nobody has to read a log to learn how often it happens.
  */
-// FOR ONE RUN ONLY. The first picture of one test fails as Chromium's did on CI, so that the
-// run on GitHub shows what a picture taken again looks like there. The next commit removes this.
-let madeUp = false;
-
 export function capture<T>(page: Page, take: () => Promise<T>): Promise<T> {
   const info = base.info();
-  const once = (): Promise<T> => {
-    if (madeUp || info.project.name !== 'chromium' || info.title !== 'the home page, dark') return take();
-    madeUp = true;
-    throw new Error(
-      'page.screenshot: Protocol error (Page.captureScreenshot): Unable to capture screenshot\n' +
-        'Call log:\n  - made up for one run, to show a picture taken again',
-    );
-  };
-  return retake(once, {
+  return retake(take, {
     pause: (ms) => page.waitForTimeout(ms),
     say: (what) => {
       note(info, 'picture taken again', `${what}, at ${page.url()}`);
