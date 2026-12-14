@@ -1,7 +1,14 @@
 // Asking for JSON, and trying again when chess.com or the connection says "not now".
 
 import { describe, expect, it, vi } from 'vitest';
-import { CHESS_COM_API, getJSON, HttpError, makeSleep, type Net } from '../../../src/data/api.ts';
+import {
+  CHESS_COM_API,
+  getJSON,
+  HttpError,
+  makeSleep,
+  sameOriginOnly,
+  type Net,
+} from '../../../src/data/api.ts';
 import { reply, scripted } from '../../support/net.ts';
 
 const URL_ = `${CHESS_COM_API}/player/someone`;
@@ -153,5 +160,55 @@ describe('waiting', () => {
     const e = await failure(p);
     expect(e.name).toBe('AbortError');
     expect(t.clearTimeout).toHaveBeenCalledWith(7);
+  });
+});
+
+describe('a fetch that asks only the machine the page came from', () => {
+  const HERE = 'http://localhost:8000/src/worker/loader.worker.ts';
+  const fenced = (): { fetch: Net['fetch']; asked: string[] } => {
+    const asked: string[] = [];
+    const fetch = sameOriginOnly((url) => {
+      asked.push(url);
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ from: url }) });
+    }, HERE);
+    return { fetch, asked };
+  };
+
+  it.each([
+    ['an address on the same machine', 'http://localhost:8000/mock-api/pub/player/someone'],
+    ['an address without a machine in it', '/mock-api/pub/player/someone'],
+  ])('lets through %s', async (_what, url) => {
+    const f = fenced();
+    const r = await f.fetch(url, {});
+    expect(await r.json()).toEqual({ from: url });
+    expect(f.asked).toEqual([url]);
+  });
+
+  it.each([
+    ['chess.com', `${CHESS_COM_API}/player/someone`],
+    ['another port of this machine', 'http://localhost:4173/mock-api/pub/player/someone'],
+    ['this machine by another name', 'http://127.0.0.1:8000/mock-api/pub/player/someone'],
+    ['the same machine over https', 'https://localhost:8000/mock-api/pub/player/someone'],
+    ['an address that names its machine without a scheme', '//api.chess.com/pub/player/someone'],
+  ])('refuses %s before any request is made', async (_what, url) => {
+    const f = fenced();
+    const e = await failure(f.fetch(url, {}));
+    expect(e).toBeInstanceOf(TypeError);
+    expect(e.message).toBe('Development mode talks to the mock API only.');
+    expect(f.asked).toEqual([]);
+  });
+
+  it('is retried like a dropped connection by the loader, and ends as a network error', async () => {
+    const waits: number[] = [];
+    const net: Net = {
+      fetch: fenced().fetch,
+      sleep: (ms) => {
+        waits.push(ms);
+        return Promise.resolve();
+      },
+    };
+    const e = await failure(getJSON(net, `${CHESS_COM_API}/player/someone`));
+    expect(e.message).toBe('Network error');
+    expect(waits).toEqual([700, 1400, 2800, 5600]);
   });
 });

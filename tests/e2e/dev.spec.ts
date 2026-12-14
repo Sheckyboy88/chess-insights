@@ -88,6 +88,37 @@ test('a name the mock does not know is not found, in the words the site uses for
   expect(mock(seen)).toEqual(['/mock-api/pub/player/nobody-by-this-name']);
 });
 
+test('a month whose address is on another machine is refused before any request is made', async ({
+  page,
+  seen,
+}) => {
+  const user = FIXTURES[300].user;
+  // The mock's own list of archives, with May's address changed to the one chess.com would give.
+  await page.context().route('**/mock-api/pub/player/*/games/archives', async (route) => {
+    const response = await route.fetch();
+    const list = (await response.json()) as { archives: string[] };
+    await route.fulfill({
+      response,
+      json: {
+        archives: list.archives.map((a) =>
+          a.endsWith('/2026/05') ? `https://api.chess.com/pub/player/${user}/games/2026/05` : a,
+        ),
+      },
+    });
+  });
+  await page.goto(`${DEV}?u=${user}`);
+  // The page tries a month five times, a little longer apart each time, before it gives it up.
+  await reportOn(page);
+  await expect(page.locator('.warn')).toContainText(
+    "Couldn't load 1 month (2026/05), so those games are missing.",
+  );
+  // Eleven months came from the mock. The twelfth was asked of nobody: the worker refused it
+  // itself, so not even an attempt reached the browser's network, where this test would have
+  // seen it and stopped it.
+  expect(mock(seen).filter((p) => /\/games\/2026\/\d\d$/.test(p))).toHaveLength(11);
+  expect(seen.elsewhere).toEqual([]);
+});
+
 test('the sample report is built without asking even the mock API', async ({ page, seen }) => {
   await page.goto(DEV);
   await page.getByRole('link', { name: 'See a sample report' }).click();

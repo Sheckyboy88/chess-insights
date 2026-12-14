@@ -18,6 +18,20 @@ export interface Net {
   sleep(ms: number, signal?: AbortSignal): Promise<void>;
 }
 
+/**
+ * A `fetch` that asks only the machine the page came from. Development mode uses it: there
+ * the site talks to the stand-in for chess.com that the development server provides, and a
+ * request for any other origin is refused before it is made. A cloud machine must never
+ * send chess.com a request, and this makes that the default. `here` is the address the
+ * script itself was loaded from.
+ */
+export const sameOriginOnly =
+  (fetch: Net['fetch'], here: string): Net['fetch'] =>
+  (url, init) =>
+    new URL(url, here).origin === new URL(here).origin
+      ? fetch(url, init)
+      : Promise.reject(new TypeError('Development mode talks to the mock API only.'));
+
 /** An error that carries the HTTP status that caused it. */
 export class HttpError extends Error {
   status: number;

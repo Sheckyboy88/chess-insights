@@ -1,10 +1,8 @@
 import { execSync } from 'node:child_process';
 import { build, defineConfig, type Plugin } from 'vite';
 import type * as DevServer from './src/fixtures/dev-server.ts';
+import { apiBase, MOCK_API } from './tools/dev-api.ts';
 import { fillPage } from './tools/page.ts';
-
-/** Where the development server answers in place of api.chess.com. */
-const MOCK_API = '/mock-api/pub';
 
 /**
  * Fills in the page: the name (held in src/config/site.ts and nowhere else), the hero board,
@@ -100,10 +98,11 @@ function mockApiServer(): Plugin {
 }
 
 /**
- * The browsers today's page runs in: it needs ResizeObserver and object spread, which
- * gives these versions. Vite's default would raise that floor.
+ * The browsers the old page ran in. It needs ResizeObserver (Chrome 64, Firefox 69,
+ * Safari 13.1), AbortController (Chrome 66) and object spread, which gives these versions.
+ * Vite's default would raise that floor.
  */
-const TARGET = ['es2018', 'chrome64', 'edge79', 'firefox69', 'safari13.1'];
+const TARGET = ['es2018', 'chrome66', 'edge79', 'firefox69', 'safari13.1'];
 
 /**
  * The scripts are made smaller but their names are kept. Where the old page showed the
@@ -120,9 +119,7 @@ export default defineConfig(({ command }) => ({
   plugins: [page(), versionStamp(), mockApiServer()],
   define: {
     // `npm run dev` talks to the mock API. LIVE_API=1 points it at chess.com, for use on a personal machine only.
-    'import.meta.env.VITE_API_BASE': JSON.stringify(
-      command === 'serve' && !process.env.LIVE_API ? MOCK_API : '',
-    ),
+    'import.meta.env.VITE_API_BASE': JSON.stringify(apiBase(command, process.env.LIVE_API)),
   },
   build: {
     outDir: 'dist',

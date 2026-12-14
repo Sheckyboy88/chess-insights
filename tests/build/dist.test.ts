@@ -197,7 +197,8 @@ describe('what the scripts can reach', () => {
 });
 
 describe('the browsers the scripts run in', () => {
-  // The old page ran wherever ResizeObserver exists: Chrome 64, Firefox 69, Safari 13.1.
+  // The old page ran wherever ResizeObserver and AbortController exist: Chrome 66, Firefox 69,
+  // Safari 13.1.
   // The compiler holds the source to the ES2018 library (tsconfig.app.json). These tests
   // hold the built scripts to ES2018 syntax, and to regular expressions those browsers read.
   const K = ts.SyntaxKind;

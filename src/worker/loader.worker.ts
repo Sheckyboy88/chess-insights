@@ -2,7 +2,7 @@
 // The worker that loads a real account: it fetches from chess.com's public API,
 // parses each month into compact records and keeps finished months in IndexedDB.
 
-import { CHESS_COM_API, sleep, type Net } from '../data/api.ts';
+import { CHESS_COM_API, sameOriginOnly, sleep, type Net } from '../data/api.ts';
 import { idbCache } from '../data/cache.ts';
 import type { ToWorker } from '../data/protocol.ts';
 import { createHost } from './host.ts';
@@ -15,10 +15,8 @@ declare const self: DedicatedWorkerGlobalScope;
 const mock = import.meta.env.VITE_API_BASE;
 const api = mock || CHESS_COM_API;
 const cache = idbCache(() => ({ indexedDB: self.indexedDB, IDBKeyRange }));
-const request: Net['fetch'] = (url, init) =>
-  mock && new URL(url, self.location.href).origin !== self.location.origin
-    ? Promise.reject(new TypeError('Development mode talks to the mock API only.'))
-    : fetch(url, init);
+const ask: Net['fetch'] = (url, init) => fetch(url, init);
+const request = mock ? sameOriginOnly(ask, self.location.href) : ask;
 
 const handle = createHost(
   () => ({
