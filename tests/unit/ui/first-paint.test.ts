@@ -4,7 +4,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   acceptUsername,
   boot,
@@ -24,8 +24,20 @@ const PAGE = fillPage(
 );
 
 let doc: Document;
+/** What a handler threw. A browser reports such an error and carries on, and so does jsdom: nothing is thrown at the test. */
+let thrown: string[];
 beforeEach(() => {
-  doc = new JSDOM(PAGE).window.document;
+  const { window } = new JSDOM(PAGE);
+  doc = window.document;
+  thrown = [];
+  window.addEventListener('error', (e) => {
+    thrown.push(e.message);
+    // Seen and kept for the check below. Left alone, jsdom would also print it.
+    e.preventDefault();
+  });
+});
+afterEach(() => {
+  expect(thrown, 'errors thrown by the page while it handled what was pressed').toEqual([]);
 });
 
 const el = (id: string): HTMLElement => doc.getElementById(id)!;

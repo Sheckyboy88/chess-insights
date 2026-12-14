@@ -1,7 +1,8 @@
 // When a part of the page does not arrive. The old page was one file. The new one is a page,
-// a script and two workers, and a visitor can have some of them and not the others: the
-// connection drops, or a release replaces a file while the page is open. The page must say
-// so, and must never wait for ever. Two of these run in every browser (smoke.spec.ts).
+// a stylesheet, a script and two workers, and a visitor can have some of them and not the
+// others: the connection drops, or a release replaces a file while the page is open. These
+// tests are about the script and the workers: the page must say that one is missing, and must
+// never wait for it for ever. Two of these run in every browser (smoke.spec.ts).
 
 import type { BrowserContext, Page } from '@playwright/test';
 import { expect, lose, NEW, PARTS, test, USERS } from './support/site.ts';

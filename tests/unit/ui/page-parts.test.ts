@@ -1,8 +1,9 @@
 // When a part of the page does not arrive. The old page was one file, so it was all there or
-// not there at all. The new page is a page, a script and two workers, and a visitor can have
-// some of them and not others: the connection drops, or a release replaces a file while the
-// page is open. These tests run the new page alone, in the stand-in browser the side-by-side
-// tests use (tests/support/twin.ts), with the site's own code on both sides of each worker.
+// not there at all. The new page is a page, a stylesheet, a script and two workers, and a
+// visitor can have some of them and not others: the connection drops, or a release replaces a
+// file while the page is open. These tests are about the script and the workers. They run the
+// new page alone, in the stand-in browser the side-by-side tests use (tests/support/twin.ts),
+// with the site's own code on both sides of each worker.
 
 import { describe, expect, it } from 'vitest';
 import { dumpCache, newProfile, type Profile } from '../../support/browser.ts';

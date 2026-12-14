@@ -113,9 +113,9 @@ test("a username opens its report, and a second visit reads the browser's cache"
   expect(net.console.filter((l) => l.startsWith('error:'))).toEqual([]);
 });
 
-// The page is a page, a script and two workers, and any of them can fail to arrive. How a
-// browser says so is its own business, so these two run in every browser. The rest of what
-// happens then is in tests/e2e/parts.spec.ts.
+// The page is a page, a stylesheet, a script and two workers, and any of them can fail to
+// arrive. How a browser says that a script or a worker did is its own business, so these two
+// run in every browser. The rest of what happens then is in tests/e2e/parts.spec.ts.
 
 test('a worker that does not arrive is said to be missing, and "Try again" asks for it again', async ({
   visitor,
