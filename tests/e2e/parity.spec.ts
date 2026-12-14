@@ -7,7 +7,7 @@
 // These compare fewer moments, but with a real browser's layout, fonts and network.
 
 import type { Page } from '@playwright/test';
-import { test } from './support/compare.ts';
+import { reading, test } from './support/compare.ts';
 import {
   engineSearches,
   expect,
@@ -71,16 +71,53 @@ test('every filter gives the same report', async ({ pair }) => {
     await p.both((page) => page.locator('#f-per').selectOption(period));
     await p.same(`period ${period}`);
   }
-  await p.both((page) => page.locator('#f-rated').uncheck());
-  await p.same('unrated games counted');
   await p.both((page) => page.locator('#f-tc').selectOption('all'));
-  await p.same('all time controls, unrated games counted');
+  await p.same('all time controls');
+  // "Rated only" starts unticked. About one game in fifty of the fixture is unrated, so
+  // ticking the box takes games away, and unticking it brings them back.
+  const games = (page: Page): Promise<string> => page.locator('.kpi b').first().innerText();
+  const counted = await games(p.old);
+  await p.both((page) => expect(page.locator('#f-rated')).not.toBeChecked());
+  await p.both((page) => page.locator('#f-rated').check());
+  await p.same('rated games only');
+  expect(await games(p.old)).not.toBe(counted);
+  await p.both((page) => page.locator('#f-rated').uncheck());
+  await p.same('unrated games counted again');
+  expect(await games(p.old)).toBe(counted);
   // A selection with no games at all.
   await p.both((page) => page.locator('#filters [data-cls="daily"]').click());
   await p.both((page) => page.locator('#f-per').selectOption('3m'));
   await p.same('daily games in the last three months');
   await p.look('phone');
   await p.same('the same selection on a phone');
+});
+
+test('choosing a game type from the keyboard takes the focus out of the row of filters, as it always has', async ({
+  pair,
+}) => {
+  // A game type draws the whole row again, so the button that was pressed is gone and the
+  // focus falls back to the page: a keyboard user starts again from the top. The two boxes
+  // and the tick draw only the report, and keep the focus. The roadmap lists this for step 9b.
+  const p = await pair('desktop', `?u=${USERS[300]}`);
+  await p.both(reportShown);
+  await p.both(async (page) => {
+    await page.locator('#filters [data-cls="rapid"]').focus();
+    await page.keyboard.press('Enter');
+  });
+  await p.same('rapid games, chosen from the keyboard');
+  for (const page of [p.old, p.neu]) {
+    await expect(page.locator('#filters [data-cls="rapid"]')).toHaveAttribute('aria-checked', 'true');
+    expect((await reading(page)).focus).toBe('body');
+  }
+  await p.both(async (page) => {
+    await page.locator('#f-rated').focus();
+    await page.keyboard.press('Space');
+  });
+  await p.same('rated games only, chosen from the keyboard');
+  for (const page of [p.old, p.neu]) {
+    await expect(page.locator('#f-rated')).toBeChecked();
+    expect((await reading(page)).focus).toMatch(/ input#f-rated\[0\]$/);
+  }
 });
 
 test('the engine check gives the same result', async ({ pair }) => {

@@ -115,7 +115,7 @@ describe('the rating card', () => {
   });
 
   it('escapes the kind of game, which comes from the archive', () => {
-    // The old page wrote it as it came. This is the one place where the new page's markup differs.
+    // As the old page did here. The tile above the cards is where it did not: see "the whole report".
     const card = ratingCard(plain({ rating: rating({ cls: '<b>"x"' }) }));
     expect(card).toContain('Your &lt;b&gt;&quot;x&quot; rating after each game');
     expect(card).toContain('aria-label="&lt;b&gt;&quot;x&quot; rating by month"');
@@ -646,6 +646,16 @@ describe('the whole report', () => {
       '1239 | blitz rating now',
       '1239 | peak, Jul 2026',
     ]);
+  });
+
+  it('escapes the kind of game in the rating tile, which the old page wrote as it came from the archive', () => {
+    // The one place where the new page's markup differs from the old page's on the same games.
+    const F = games().map((g) => ({ ...g, k: '<b>"x"' }));
+    const html = view({ F }).html;
+    expect(html).toContain(
+      '<div class="kpi"><b>1239</b><span>&lt;b&gt;&quot;x&quot; rating now</span></div>',
+    );
+    expect(html).not.toContain('<b>"x"');
   });
 
   it('has the eight cards, in their order', () => {

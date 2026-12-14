@@ -184,6 +184,26 @@ describe('the cache', () => {
     expect(store).toEqual({ [`${USER}|2026/10`]: { s: 3, g: r.games, v: 1 } });
   });
 
+  it('is handed each month and not waited for: the games come back while a write is still under way, as they always have', async () => {
+    // A visitor who leaves the moment the report appears can lose the month that was being written.
+    const s = account(months);
+    const writing: string[] = [];
+    const cache: MonthCache = {
+      getMany: () => Promise.resolve(new Map()),
+      put: (k) => {
+        writing.push(k);
+        // A write that never finishes.
+        return new Promise<void>(() => undefined);
+      },
+      drop: () => Promise.resolve(),
+    };
+    const waited = new Promise<'still waiting'>((res) => setTimeout(() => res('still waiting'), 1000));
+    const r = await Promise.race([load(s, cache), waited]);
+    if (r === 'still waiting') throw new Error('The load waited for the cache to finish writing.');
+    expect(r.games).toHaveLength(3);
+    expect(writing.sort()).toEqual([`${USER}|2026/10`, `${USER}|2026/11`]);
+  });
+
   it('goes by the moment the list of months arrived, which can be in a later month than the click', async () => {
     // The visitor clicked one second before midnight on 2 December. The list took two seconds.
     const clicked = Date.UTC(2026, 11, 2, 23, 59, 59);

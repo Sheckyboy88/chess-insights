@@ -24,6 +24,12 @@ export interface Reading {
   body: string;
   /** What every control is set to. */
   controls: string[];
+  /**
+   * Where the keyboard is: the element that has the focus, as the way to it from the body.
+   * Neither page moves the focus itself, but a page that draws a part again takes the focus
+   * away from whatever was in it, and a keyboard user then starts again from the top.
+   */
+  focus: string;
   /** The recent usernames as the browser keeps them. */
   recent: string | null;
   /** How tall the page is, in CSS pixels. */
@@ -51,6 +57,15 @@ const LAST_MONTH = / · [A-Z][a-z]{2} \d{4}$/;
 export function reading(page: Page): Promise<Reading> {
   return page.evaluate(
     ([newOnly, lastMonth]) => {
+      // The way from the body to the element with the focus, counting only what both pages have.
+      const steps: string[] = [];
+      for (let el = document.activeElement; el && el !== document.body; el = el.parentElement) {
+        const siblings = [...(el.parentElement?.children ?? [])];
+        const before = siblings
+          .slice(0, siblings.indexOf(el))
+          .filter((n) => !n.matches(`script, ${newOnly}`)).length;
+        steps.unshift(`${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ''}[${before}]`);
+      }
       const body = document.body.cloneNode(true) as HTMLElement;
       for (const n of body.querySelectorAll(`script, ${newOnly}`)) n.remove();
       const progress = body.querySelector('#status[hidden] .prog + p');
@@ -68,6 +83,7 @@ export function reading(page: Page): Promise<Reading> {
           (c) =>
             `${c.id}=${c instanceof HTMLInputElement && c.type === 'checkbox' ? String(c.checked) : c.value}`,
         ),
+        focus: document.activeElement ? `body ${steps.join(' ')}`.trim() : 'nowhere',
         recent: localStorage.getItem('ci-users'),
         height: document.documentElement.scrollHeight,
       };

@@ -2,7 +2,9 @@
 // once it is on the screen. See tests/support/twin.ts.
 
 import { describe, expect, it } from 'vitest';
-import { Twin, ui, SITE, type Side } from '../support/twin.ts';
+import { download, json, standardPlayer } from '../support/archives.ts';
+import { newProfile } from '../support/browser.ts';
+import { openNew, openOld, snapshot, Twin, ui, SITE, type Side, type Visit } from '../support/twin.ts';
 
 const U300 = 'synthetic-player-300-games';
 const U3000 = 'synthetic-player-3000-games';
@@ -208,5 +210,54 @@ describe('copying the link', () => {
     expect(t.old.copied).toEqual([`${SITE}?u=${U300}`]);
     await t.finish();
     await t.close();
+  });
+});
+
+describe('changed on purpose', () => {
+  it('writes the kind of game into the rating tile as text, where the old page wrote it as markup', async () => {
+    // The kind of game (`time_class`) comes from the archive and goes into the filter bar,
+    // into the rating card and into the tile that says "blitz rating now". The old page
+    // escaped it in the first two and not in the tile. No fixture has markup there, and no
+    // archive anyone has seen, so this test writes one: every game of the 300-game fixture
+    // with a kind of game that is markup.
+    const KIND = '<i>x</i>';
+    const months = new Map(
+      download(standardPlayer(300)).months.map((m) => [
+        `/pub/player/${U300}/games/${m.ym}`,
+        { games: m.games.map((g) => ({ ...g, time_class: KIND })) },
+      ]),
+    );
+    const visit: Visit = {
+      url: `${SITE}?u=${U300}`,
+      net: { respond: (path) => (months.has(path) ? json(months.get(path)) : undefined) },
+    };
+    const open = async (f: typeof openOld): Promise<Side> => {
+      const side = f(visit, newProfile());
+      await side.clock.runAll();
+      return side;
+    };
+    const old = await open(openOld);
+    const neu = await open(openNew);
+    const tile = (side: Side): Element =>
+      [...side.doc.querySelectorAll('.kpi span')].find((el) => el.textContent.endsWith(' rating now'))!;
+
+    // The old page made an element of what the archive held.
+    expect(tile(old).innerHTML).toBe('<i>x</i> rating now');
+    expect(tile(old).querySelector('i')).not.toBeNull();
+    // The new page writes it as the text it is.
+    expect(tile(neu).textContent).toBe('<i>x</i> rating now');
+    expect(tile(neu).querySelector('i')).toBeNull();
+
+    // And that is all that differs between the two pages, on such an archive.
+    const whole = (side: Side): string => snapshot(side).body.join('\n');
+    expect(whole(old)).toContain('<span>\n<i>x</i> rating now</span>');
+    expect(whole(neu)).toBe(
+      whole(old).replace(
+        '<span>\n<i>x</i> rating now</span>',
+        '<span>&lt;i&gt;x&lt;/i&gt; rating now</span>',
+      ),
+    );
+    expect(neu.errors).toEqual([]);
+    expect(old.errors).toEqual([]);
   });
 });
