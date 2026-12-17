@@ -5,9 +5,10 @@
 // A lookup goes like this. What this browser has kept of each account is read first, and drawn at
 // once, so a returning visitor sees their report before anything is asked of a site. Then each
 // account is brought up to date, newest month first. The report is drawn after the first month
-// arrives and again every two seconds while more arrive, with its numbers but without the
-// sentences that draw conclusions, and in full once nothing more is coming. The line above the
-// report says how far it has got, what it is waiting for, and what went wrong.
+// arrives, or the first second of a Lichess month that takes longer, and again every two seconds
+// while more arrive, with its numbers but without the sentences that draw conclusions, and in full
+// once nothing more is coming. The line above the report says how far it has got, what it is
+// waiting for, and what went wrong.
 
 import { replayTcn } from '../core/chess.ts';
 import { collect } from '../core/collect.ts';
@@ -93,6 +94,11 @@ interface Held {
   profile: Profile | null;
   /** Every month in: kept, or arrived. */
   months: Map<string, MonthEntry>;
+  /**
+   * Months the report had nothing of when they began to arrive in part, and has not had whole
+   * since: still arriving, or stopped part-way. They are not counted among the months that are in.
+   */
+  part: Set<string>;
   /** Every month the account can have, once the source has said. */
   plan: string[] | null;
   failed: Set<string>;
@@ -184,6 +190,7 @@ export function createHost(
           key,
           profile: null,
           months: new Map(),
+          part: new Set(),
           plan: null,
           failed: new Set(),
           state: 'new',
@@ -269,10 +276,13 @@ export function createHost(
   const display = (h: Held): string =>
     h.account.site === 'file' ? h.file?.file || 'a PGN file' : h.profile?.username || h.account.name;
 
+  /** Whether a month counts among those that are in: arrived, and not only in part. */
+  const isIn = (h: Held, ym: string): boolean => h.months.has(ym) && !h.part.has(ym);
+
   function lines(j: Job): AccountLine[] {
     return j.career.map((a) => {
       const h = held.get(keyOf(a))!;
-      const months = h.plan ? h.plan.filter((ym) => h.months.has(ym)).length : h.months.size;
+      const months = h.plan ? h.plan.filter((ym) => isIn(h, ym)).length : h.months.size;
       return {
         site: a.site,
         name: display(h),
@@ -353,7 +363,7 @@ export function createHost(
     for (const a of j.career) {
       const h = held.get(keyOf(a))!;
       if (final && (h.state === 'stopped' || h.state === 'trouble') && h.plan) {
-        const left = h.plan.filter((ym) => !h.months.has(ym) && !h.failed.has(ym)).length;
+        const left = h.plan.filter((ym) => !isIn(h, ym) && !h.failed.has(ym)).length;
         if (left)
           notes.push(
             `${left} month${left > 1 ? 's' : ''} of ${display(h)} on ${SITE_NAME[a.site]} ${left > 1 ? "haven't" : "hasn't"} loaded, so ${left > 1 ? 'their' : 'its'} games are missing.`,
@@ -492,7 +502,11 @@ export function createHost(
         h.plan = months;
         stripSoon(j);
       },
-      month: (ym, m) => {
+      month: (ym, m, part) => {
+        // A month the report had nothing of is not in until it has come whole. One this browser
+        // kept before, read again, stays in meanwhile: the count never goes back.
+        if (!part) h.part.delete(ym);
+        else if (!h.months.has(ym)) h.part.add(ym);
         h.months.set(ym, m);
         h.failed.delete(ym);
         version++;

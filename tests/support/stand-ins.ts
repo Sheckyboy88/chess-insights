@@ -290,28 +290,34 @@ export function plainTurn(give: () => void = () => undefined): Turn {
 
 /** What a source told the career, kept in the order it was told. */
 export interface Told extends Feed {
-  /** Everything, in words: "profile", "plan 12", "month 2026/12", "failed 2026/09", "waiting slow-down 2000 1", "waiting over", "signed out". */
+  /** Everything, in words: "profile", "plan 12", "month 2026/12", "part 2026/11", "failed 2026/09", "waiting slow-down 2000 1", "waiting over", "signed out". */
   log: string[];
   profiles: Profile[];
   plans: string[][];
-  /** Each month as it was last told. */
+  /** Each month as it was last told, whole or in part. */
   months: Map<string, MonthEntry>;
-  /** The months in the order they were told. */
+  /** The months in the order they were told whole. */
   order: string[];
+  /** The months told in part, while more of their games were on their way, in the order they were told. */
+  parts: string[];
   /** The months it could not load, in the order it said so. */
   failures: string[];
   /** Every wait it was told of, in order. */
   waits: Waiting[];
 }
 
-/** A career that writes down what it is told. `onMonth` is called after a month is written down. */
-export function told(onMonth?: (ym: string, m: MonthEntry) => void): Told {
+/**
+ * A career that writes down what it is told. `onMonth` is called after a month is written down,
+ * whole or, when `part` is true, in part.
+ */
+export function told(onMonth?: (ym: string, m: MonthEntry, part: boolean) => void): Told {
   const t: Told = {
     log: [],
     profiles: [],
     plans: [],
     months: new Map(),
     order: [],
+    parts: [],
     failures: [],
     waits: [],
     profile: (p) => {
@@ -322,11 +328,11 @@ export function told(onMonth?: (ym: string, m: MonthEntry) => void): Told {
       t.log.push(`plan ${months.length}`);
       t.plans.push([...months]);
     },
-    month: (ym, m) => {
-      t.log.push(`month ${ym}`);
+    month: (ym: string, m: MonthEntry, part?: boolean) => {
+      t.log.push(`${part ? 'part' : 'month'} ${ym}`);
       t.months.set(ym, m);
-      t.order.push(ym);
-      onMonth?.(ym, m);
+      (part ? t.parts : t.order).push(ym);
+      onMonth?.(ym, m, !!part);
     },
     failed: (ym) => {
       t.log.push(`failed ${ym}`);
