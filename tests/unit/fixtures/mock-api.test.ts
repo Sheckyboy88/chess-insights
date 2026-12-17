@@ -219,7 +219,7 @@ describe('two mocks for the same games', () => {
 describe('the accounts the development server and the end-to-end tests know', () => {
   const names = mockPlayers(API).map((p) => p.user);
 
-  it('are the three fixtures, five accounts that misbehave and an archive written by hand', () => {
+  it('are the three fixtures, six accounts that misbehave and an archive written by hand', () => {
     expect(names).toEqual([
       'synthetic-player-300-games',
       'synthetic-player-3000-games',
@@ -229,6 +229,7 @@ describe('the accounts the development server and the end-to-end tests know', ()
       'synthetic-archives-refused',
       'synthetic-rate-limited-once',
       'synthetic-connection-drops',
+      'synthetic-never-answers',
       'synthetic-awkward-archive-1',
     ]);
   });
@@ -253,6 +254,12 @@ describe('the accounts the development server and the end-to-end tests know', ()
     expect(ok(month('synthetic-rate-limited-once', '2026/07')).status).toBe(200);
     expect(month('synthetic-connection-drops', '2026/07')).toBe('network');
     expect(ok(month('synthetic-connection-drops', '2026/07')).status).toBe(200);
+    // Every request, every time: the profile, the list of months and a month.
+    for (let attempt = 1; attempt <= 5; attempt++) {
+      expect(api('/pub/player/synthetic-never-answers')).toBe('network');
+      expect(api('/pub/player/synthetic-never-answers/games/archives')).toBe('network');
+      expect(month('synthetic-never-answers', '2026/07')).toBe('network');
+    }
   });
 
   it('serve the hand-written archive as it was written', () => {
@@ -275,7 +282,10 @@ describe('the accounts the development server and the end-to-end tests know', ()
     // The tests do see a picture: one fixture's profile names one on chess.com's image host.
     expect(withPicture.map((p) => p.user)).toEqual(['synthetic-player-300-games']);
     for (const p of mockPlayers(API)) {
-      const text = ok(api(`/pub/player/${p.user}`)).body;
+      const r = api(`/pub/player/${p.user}`);
+      // An account that never answers has no profile to show.
+      if (r === 'network' && p.user === 'synthetic-never-answers') continue;
+      const text = ok(r).body;
       // The page draws a picture only from an https address.
       expect((JSON.parse(text) as { avatar?: string }).avatar ?? '').not.toMatch(/^https:/);
       expect(text).not.toContain('chesscomfiles');

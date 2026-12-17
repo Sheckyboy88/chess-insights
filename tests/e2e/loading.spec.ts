@@ -6,6 +6,7 @@
 // pauses the site, until the visitor presses "Try now".
 
 import type { Page } from '@playwright/test';
+import { FIXTURE_NOW } from '../../src/fixtures/standard.ts';
 import {
   DB,
   expect,
@@ -13,6 +14,7 @@ import {
   NEW,
   note,
   openReport,
+  PARTS,
   putStored,
   reportDone,
   storedFor,
@@ -268,6 +270,76 @@ test('two months in a row that do not load end the download, and say so', async 
   );
 });
 
+/** An account the stand-in for chess.com never answers: every request is cut off (src/fixtures/dev-server.ts). */
+const SILENT = 'synthetic-never-answers';
+/** The pauses the browser keeps (src/data/breaker.ts): each site's, as [key, value] pairs. */
+const pausesKept = async (page: Page): Promise<[string, unknown][]> =>
+  (await storeEntries(page, DB.now, 'state')).filter(([key]) => key.startsWith('breaker|'));
+/** The address the page's worker that loads games was started from. */
+const loaderOf = (page: Page): string | undefined =>
+  page
+    .workers()
+    .map((w) => w.url())
+    .find((url) => PARTS.loader.test(url));
+
+test("chess.com never answering, while this site's own server does: the worker asks its own address, says chess.com stopped answering, and pauses chess.com alone, for 5 minutes", async ({
+  visitor,
+}) => {
+  const started = Date.now();
+  const { context, page, net } = await visitor();
+  const heads: { url: string; at: number }[] = [];
+  context.on('request', (r) => {
+    if (r.method() === 'HEAD') heads.push({ url: r.url(), at: Date.now() });
+  });
+  await page.goto(`${NEW}?u=${SILENT}`);
+  await expect
+    .poll(() => stripText(page), { timeout: 30_000 })
+    .toContain("chess.com didn't answer. Asking again in 4 seconds.");
+  await expect
+    .poll(() => stripText(page), { timeout: 30_000 })
+    .toBe('chess.com stopped answering · Nothing has loaded yet. · Try again in a few minutes.');
+  await expect(page.locator('#strip-try')).toBeVisible();
+  // The profile, four times, a second, two and four seconds apart, and nothing after it.
+  expect(net.api.log).toEqual(Array<string>(4).fill(`/pub/player/${SILENT}`));
+  // Then, once, the site's own server, at the address the worker came from: it answered, so the
+  // browser is online and the silence is chess.com's.
+  expect(heads.map((h) => h.url)).toEqual([loaderOf(page)]);
+  expect(heads[0].at).toBeGreaterThanOrEqual(net.sent[3].at);
+  // chess.com is paused for every tab, as after any other trouble with the profile, for 5 minutes
+  // from the moment the download ended, by the visitor's clock. Lichess is not paused.
+  const kept = await pausesKept(page);
+  expect(kept.map(([key]) => key)).toEqual(['breaker|chess.com']);
+  const pause = (kept[0][1] as { v: { until: number; why: string } }).v;
+  expect(pause.why).toBe('no-answer');
+  const ended = pause.until - 5 * 60 * 1000 - FIXTURE_NOW;
+  expect(ended).toBeGreaterThanOrEqual(1000 + 2000 + 4000);
+  expect(ended).toBeLessThanOrEqual(Date.now() - started);
+});
+
+test("nothing answering, this site's own server included: the line says the browser seems to be offline, and nothing is paused", async ({
+  visitor,
+}) => {
+  const { context, page, net } = await visitor();
+  // The site's own server does not answer the worker either: the one request it is asked, the
+  // worker's own address with HEAD, fails as it would with the connection gone. The worker's
+  // script still arrives.
+  const heads: string[] = [];
+  await context.route(PARTS.loader, async (route) => {
+    if (route.request().method() !== 'HEAD') return route.fallback();
+    heads.push(route.request().url());
+    await route.abort('internetdisconnected');
+  });
+  await page.goto(`${NEW}?u=${SILENT}`);
+  await expect
+    .poll(() => stripText(page), { timeout: 30_000 })
+    .toBe('This browser seems to be offline · Nothing has loaded yet. · Try again once it is back online.');
+  await expect(page.locator('#strip-try')).toBeVisible();
+  expect(net.api.log).toEqual(Array<string>(4).fill(`/pub/player/${SILENT}`));
+  expect(heads).toEqual([loaderOf(page)]);
+  // No fault of chess.com's, and no pause for any site.
+  expect(await pausesKept(page)).toEqual([]);
+});
+
 test('a second visit asks for the month in progress again, and reads the finished months from the browser', async ({
   visitor,
 }) => {
@@ -283,8 +355,10 @@ test('a second visit asks for the month in progress again, and reads the finishe
     `/pub/player/${USERS[300]}/games/2026/12`,
   ]);
   // The page asks for the month in progress with the browser's cache told to check with
-  // chess.com first (`cache: 'no-cache'`). The browser adds that below where a test can see a
-  // request, so it is held by the client's unit tests (tests/unit/data/client.test.ts).
+  // chess.com first (`cache: 'no-cache'`). The routes that answer for chess.com here turn the
+  // browser's cache off, so the If-None-Match and the 304 are seen by a test with nothing routed,
+  // in development (tests/e2e/dev.spec.ts), and the cache mode by the client's unit tests
+  // (tests/unit/data/client.test.ts).
 
   // A finished month the browser holds in a form this page did not write is asked for again.
   await putStored(page, 'months', `chess.com:${USERS[300]}|2026/03`, { f: 1, g: 'not a list' });

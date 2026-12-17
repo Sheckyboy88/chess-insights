@@ -31,6 +31,7 @@ const troubled = (name: string, extra: Partial<MockPlayer>): MockPlayer =>
  *   synthetic-archives-refused    every month is refused with chess.com's 403 for cloud machines
  *   synthetic-rate-limited-once   every month answers 429 once and then succeeds
  *   synthetic-connection-drops    every month's first request is cut off, the second succeeds
+ *   synthetic-never-answers       every request is cut off, every time, the profile's included
  *   synthetic-awkward-archive-1   a small archive written by hand, full of games that are hard to read
  *
  * `api` is the address the mock is served at. It appears inside the hand-written archive.
@@ -52,6 +53,7 @@ export function mockPlayers(api: string): MockPlayer[] {
     troubled('connection-drops', {
       fault: (what, _m, attempt) => (what === 'month' && attempt === 1 ? 'network' : null),
     }),
+    troubled('never-answers', { fault: () => 'network' }),
     { user: AWKWARD_USER, username: AWKWARD_USERNAME, naming: 'fixture', written: awkwardArchive(api) },
   ];
 }

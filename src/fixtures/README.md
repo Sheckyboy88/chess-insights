@@ -106,7 +106,10 @@ To test an analysis against the truth, compare what it reports with `game.truth`
 | `synthetic-archives-refused` | Every month is refused with the 403 and the text chess.com sends to cloud machines. The site stops at the first month and then asks chess.com nothing for an hour, for any account, unless the visitor presses "Try now". |
 | `synthetic-rate-limited-once` | Every month answers 429 once and then succeeds. Loading takes 24 seconds of retries. |
 | `synthetic-connection-drops` | Every month's first request is cut off. The second succeeds. Loading takes 12 seconds of retries. |
+| `synthetic-never-answers` | Every request is cut off, the profile's included, every time. After 7 seconds of retries the site asks its own server, which answers, so it says chess.com stopped answering, and then asks chess.com nothing for 5 minutes, for any account, unless the visitor presses "Try now". |
 | `synthetic-awkward-archive-1` | A small archive written by hand (`awkward.ts`), full of games that are hard to read: fields missing, result codes the site does not know, clocks with holes, a duplicate, a game that is not the player's, lengths and gaps that sit exactly on the site's thresholds. |
+
+In development, Chromium sends a request cut off on a connection it has used before once more, at once and by itself, so there `synthetic-connection-drops` loads in about two seconds with no retry. The roadmap lists it.
 
 A first visit to a fixture sends 14 requests to the stand-in for the 300-game fixture, 53 for the 3,000-game one and 196 for the 20,000-game one: the profile, the list of months, and then each month once.
 

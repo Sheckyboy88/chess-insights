@@ -425,6 +425,38 @@ describe('what the document says beside its tables', () => {
     );
   });
 
+  it('how long the account that never answers is asked, and how long the site then leaves chess.com alone', async () => {
+    // The profile gets no answer, after each of the client's waits too. Then the site asks its own
+    // server, which answers: the silence is chess.com's, and chess.com is paused.
+    const s = standIns({
+      chessCom: createMockApi(CHESS_COM, mockPlayers(CHESS_COM)),
+      latency: 0,
+      probe: () => Promise.resolve(true),
+    });
+    const { value, at } = await ended(
+      s.clock,
+      syncChessCom(
+        'synthetic-never-answers',
+        CHESS_COM,
+        new Map(),
+        s.env(),
+        new AbortController().signal,
+        told(),
+      ),
+    );
+    expect(value).toMatchObject({ end: 'trouble', why: 'no-answer', pause: { why: 'no-answer' } });
+    expect(s.requests.map((r) => [r.url, r.status])).toEqual(
+      Array.from({ length: 4 }, () => [`${CHESS_COM}/player/synthetic-never-answers`, 0]),
+    );
+    const waited = at! - FIXTURE_NOW;
+    expect(waited).toBe(s.waits.reduce((a, b) => a + b, 0));
+    const pause = (value as { pause: { until: number } }).pause;
+    expect(pause.until - at!).toBe(PAUSE_MS['no-answer']);
+    expect(README).toContain(
+      `| \`synthetic-never-answers\` | Every request is cut off, the profile's included, every time. After ${Math.round(waited / 1000)} seconds of retries the site asks its own server, which answers, so it says chess.com stopped answering, and then asks chess.com nothing for ${PAUSE_MS['no-answer'] / MINUTE} minutes, for any account, unless the visitor presses "Try now". |`,
+    );
+  });
+
   it('how long the site leaves chess.com alone once every month is refused', () => {
     expect(PAUSE_MS.blocked).toBe(HOUR);
     expect(README).toContain(
