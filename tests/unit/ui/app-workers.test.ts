@@ -1447,6 +1447,40 @@ describe('reading a PGN file', () => {
     choose(p, '#pgn', games());
     expect(box.value).toBe('');
   });
+
+  it('reads the same file again when "Try again" is pressed after its worker failed, whatever the username box holds', () => {
+    const p = started();
+    p.el<HTMLInputElement>('#user').value = 'someone';
+    const blob = games();
+    choose(p, '#pgn', blob);
+    p.loader.fail();
+    expect(p.status()).toBe(MISSING);
+    p.click('#retry');
+    expect(p.loader.sent).toEqual([
+      { type: 'file', id: 1, file: blob, now: NOW },
+      { type: 'file', id: 2, file: blob, now: NOW },
+    ]);
+    expect(p.status()).toBe('Looking up your file…\u00a0Cancel');
+  });
+
+  it('adds the same file again when "Try again" is pressed after its worker failed', () => {
+    const p = started('?u=anna');
+    p.loader.say(report(1, 'Anna'));
+    const blob = games();
+    choose(p, '#add-pgn', blob);
+    p.loader.fail();
+    expect(p.status()).toBe(MISSING);
+    p.click('#retry');
+    expect(p.loader.sent.slice(1)).toEqual([
+      { type: 'file', id: 2, file: blob, now: NOW },
+      { type: 'file', id: 3, file: blob, now: NOW },
+    ]);
+    // What went wrong the first time is not left up while the file is read again.
+    expect(p.status()).toBe('');
+    expect(p.who()).toBe('Anna');
+    p.loader.say({ type: 'file', id: 3, account: file(), message: '' });
+    expect(p.loader.sent[3]).toEqual(opening(4, [chess('anna'), file()]));
+  });
 });
 
 describe('the engine check', () => {
