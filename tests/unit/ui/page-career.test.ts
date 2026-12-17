@@ -29,6 +29,40 @@ const notPgn = (): Blob => new Blob(['these are my notes, not games\n'], { type:
 const checked = (p: Page): string =>
   p.doc.querySelector('#filters [aria-checked="true"]')?.getAttribute('data-cls') ?? '';
 
+/** Add a chess.com account to the report showing, with the form, as a visitor does. */
+const addAccount = (p: Page, name: string): void => {
+  ui.click(p, '#add-open');
+  p.doc.querySelector<HTMLInputElement>('#add-user')!.value = name;
+  ui.click(p, '#add button[type="submit"]');
+};
+/** Move the clock on, a little at a time, until `done` is true. */
+const until = async (p: Page, done: () => boolean): Promise<void> => {
+  for (let i = 0; i < 2000 && !done(); i++) await p.clock.advance(10);
+  expect(done()).toBe(true);
+};
+/** How many games the line at the top of the report counts, and how many the body counts. */
+const counts = (p: Page): { top: string; body: string } => ({
+  top: /^([\d,]+) games/.exec(text(p, '#who p'))?.[1] ?? '',
+  body: text(p, '#body .kpis .kpi b'),
+});
+const loading = (p: Page): boolean => !p.doc.getElementById('strip')!.hidden;
+const PARTIAL = 'Findings come once every game is in.';
+/** Run the engine check on the five newest losses of the report showing, and wait for its result. */
+const checkFive = async (p: Page): Promise<void> => {
+  await act(p, (q) => ui.choose(q, '#eng-n', '5'));
+  await act(p, (q) => ui.click(q, '#eng-go'));
+  expect(text(p, '#eng .facts li')).toMatch(/in 5 losses\)$/);
+};
+/** Whether the body of the report is the body of a report whose games are still arriving, and of the same games as the line at the top. */
+const partialBody = (p: Page): void => {
+  const { top, body } = counts(p);
+  expect(body).toBe(top);
+  expect(text(p, '#headline')).toBe(PARTIAL);
+  expect(p.doc.querySelector('#body .finds')).toBeNull();
+  expect(p.doc.querySelector('#eng')).toBeNull();
+  expect(text(p, '#c-eng .empty')).toBe('The engine check opens once every game is in.');
+};
+
 describe('a PGN file added to a report that cannot be read', () => {
   it('leaves the filters of the report showing working', async () => {
     const page = await loadedPage({ url: `${SITE}?u=${U300}` });
@@ -91,5 +125,95 @@ describe('an account of a career that turns out to have nothing to load', () => 
     // The address, and the recent list, still hold the account.
     expect(page.window.location.search).toBe(`?u=${U300}&u=nobody-here`);
     expect(page.doc.querySelector('#who .drop[data-drop="chess.com:nobody-here"]')).not.toBeNull();
+  });
+});
+
+describe('a report on which the engine check was run, when its career changes', () => {
+  it('draws the body of the bigger career, and not the check or the findings of the smaller one, once an account is added', async () => {
+    const page = await loadedPage({ url: `${SITE}?u=${U300}` });
+    await checkFive(page);
+    addAccount(page, U20K);
+    // Some months of the new account are in, and more are on their way.
+    await until(page, () => text(page, '#who p').includes('from 2 accounts'));
+    await page.clock.advance(5000);
+    expect(loading(page)).toBe(true);
+    expect(page.window.location.search).toBe(`?u=${U300}&u=${U20K}`);
+    expect(Number(counts(page).top.replace(/,/g, ''))).toBeGreaterThan(300);
+    partialBody(page);
+    // Once every game is in, the check is offered on the games of the bigger career.
+    await page.clock.runAll();
+    expect(text(page, '#eng-go')).toBe('Run engine check');
+    expect(counts(page).body).toBe(counts(page).top);
+  });
+
+  it('draws the body of the account that is left when one is taken out of a stopped report', async () => {
+    const page = await loadedPage({ url: `${SITE}?u=${U300}` });
+    addAccount(page, U20K);
+    await until(page, () => text(page, '#who p').includes('from 2 accounts'));
+    await page.clock.advance(3000);
+    ui.click(page, '#strip-cancel');
+    await page.clock.runAll();
+    expect(text(page, '#strip-title')).toBe('Stopped');
+    await checkFive(page);
+    ui.click(page, `#who .drop[data-drop="chess.com:${U300}"]`);
+    await page.clock.advance(3000);
+    expect(page.window.location.search).toBe(`?u=${U20K}`);
+    expect(text(page, '#who')).not.toContain(U300);
+    expect(loading(page)).toBe(true);
+    partialBody(page);
+  });
+
+  it('draws the body of the games as they arrive after "Resume", without the findings of the stopped report', async () => {
+    const page = openPage({ url: `${SITE}?u=${U20K}` });
+    await until(page, () => reportShowing(page));
+    await page.clock.advance(3000);
+    ui.click(page, '#strip-cancel');
+    await page.clock.runAll();
+    const stopped = counts(page).top;
+    await checkFive(page);
+    ui.click(page, '#strip-resume');
+    await page.clock.advance(6000);
+    expect(loading(page)).toBe(true);
+    expect(counts(page).top).not.toBe(stopped);
+    partialBody(page);
+  });
+
+  it('checks nothing when "Run again" is pressed in the report that an added account is replacing, and leaves no card of it to press while the bigger report loads', async () => {
+    const page = await loadedPage({ url: `${SITE}?u=${U300}` });
+    await checkFive(page);
+    const heard = page.engine.heard.length;
+    addAccount(page, U20K);
+    // The bigger report has not come yet: the card of the one account is still on the page.
+    expect(text(page, '#eng-go')).toBe('Run again');
+    ui.click(page, '#eng-go');
+    expect(text(page, '#eng')).toBe(
+      'Engine check stopped. The report changed before the check finished.Try again',
+    );
+    // Until every game of the bigger report is in, there is no card to press, and the engine is
+    // asked nothing.
+    await until(page, () => text(page, '#who p').includes('from 2 accounts'));
+    expect(text(page, '#headline')).toBe(PARTIAL);
+    for (let i = 0; i < 40 && text(page, '#headline') === PARTIAL; i++) {
+      expect(page.doc.querySelector('#eng-go')).toBeNull();
+      await page.clock.advance(250);
+    }
+    expect(page.engine.heard.slice(heard)).toEqual([]);
+    await page.clock.runAll();
+    expect(text(page, '#eng-go')).toBe('Run engine check');
+  });
+
+  it('stops a check that is running when an account is added, and asks the engine nothing more', async () => {
+    const page = await loadedPage({ url: `${SITE}?u=${U300}` });
+    await act(page, (p) => ui.choose(p, '#eng-n', '20'));
+    ui.click(page, '#eng-go');
+    await until(page, () => text(page, '#eng').startsWith('Analyzing game'));
+    addAccount(page, U20K);
+    const asked = page.engine.heard.filter((l) => l.startsWith('go ')).length;
+    await until(page, () => text(page, '#who p').includes('from 2 accounts'));
+    await page.clock.advance(3000);
+    expect(loading(page)).toBe(true);
+    partialBody(page);
+    // The position the engine was on when the account was added is the last it was asked about.
+    expect(page.engine.heard.filter((l) => l.startsWith('go ')).length).toBe(asked);
   });
 });
