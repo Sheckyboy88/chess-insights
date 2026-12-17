@@ -6,12 +6,17 @@
 // still finds its own months and names as it left them, and each page reads only its own.
 //
 // The new page reads the old list once, while it has none of its own, to begin its list with.
+//
+// A release that finds its database upgraded by a newer one cannot open it, keeps nothing, and
+// says so under the report.
 
 import type { Page } from '@playwright/test';
+import { DB_VERSION } from '../../src/data/store.ts';
 import {
   DB,
   expect,
   NEW,
+  newerRelease,
   OLD,
   openReport,
   storedFor,
@@ -149,4 +154,43 @@ test('a name that drops off the new list takes its months out of the new databas
   await storedFor(page, `chess.com:${USERS[3000]}`, 51);
   // The old database still holds the name's eleven months, for the old page.
   await storedFor(page, U, 11, DB.before);
+});
+
+// A newer release that has upgraded the database leaves this one nothing to keep games in: the
+// worker that loads games keeps them in memory, and the page says so under the report, since
+// the footer says the games looked up are kept in the browser.
+const NOT_KEPT = "This browser isn't keeping these games, so the next visit downloads them again.";
+
+test('a page that cannot open its database, which a newer release has upgraded, says under the report that this browser is not keeping the games, and the next visit downloads every month again', async ({
+  visitor,
+}) => {
+  const { page, context, net } = await visitor();
+  await newerRelease(context);
+  await openReport(page, NEW, U);
+  await expect(page.locator('#not-kept')).toHaveText(NOT_KEPT);
+  await expect(page.locator('#not-kept')).toBeVisible();
+  await expect(page.locator('.kpi b').first()).toHaveText('300');
+  // The database is as the newer release left it, at its version, with nothing of this release's in it.
+  expect(await page.evaluate(() => indexedDB.databases())).toEqual([
+    { name: DB.now, version: DB_VERSION + 1 },
+  ]);
+  expect(await storedMonths(page)).toEqual([]);
+  // The next visit downloads every month again, and says so again.
+  const asked = net.api.log.length;
+  await openReport(page, NEW, U);
+  expect(monthsAsked(net.api.log, asked)).toEqual(ALL_MONTHS);
+  await expect(page.locator('#not-kept')).toHaveText(NOT_KEPT);
+});
+
+test('an ordinary visit keeps the games, says nothing of keeping them, and the next visit asks only for the month in progress', async ({
+  visitor,
+}) => {
+  const { page, net } = await visitor();
+  await openReport(page, NEW, U);
+  await storedFor(page, `chess.com:${U}`, 12);
+  await expect(page.locator('#not-kept')).toHaveCount(0);
+  const asked = net.api.log.length;
+  await openReport(page, NEW, U);
+  expect(monthsAsked(net.api.log, asked)).toEqual([`/pub/player/${U}/games/2026/12`]);
+  await expect(page.locator('#not-kept')).toHaveCount(0);
 });

@@ -16,6 +16,7 @@ import {
   type Request,
   type TestInfo,
 } from '@playwright/test';
+import { DB_VERSION } from '../../../src/data/store.ts';
 import { lichessPlayers, mockPlayers } from '../../../src/fixtures/dev-server.ts';
 import { createMockApi, type MockApi } from '../../../src/fixtures/mock-api.ts';
 import { createMockLichess, type MockLichess } from '../../../src/fixtures/mock-lichess.ts';
@@ -484,6 +485,22 @@ export async function runEngine(page: Page, losses: 5 | 10 | 20, timeout = 240_0
 
 /** The database the new page keeps games in (src/data/store.ts), and the one the page before step 3 kept. */
 export const DB = { now: 'chess-insights-2', before: 'chess-insights' } as const;
+
+/**
+ * Leave the new page's database as a newer release of the site leaves it: before any script of
+ * a page runs, it is opened at the next version, which upgrades it. The worker that loads games
+ * then asks for the version it knows, is refused, and keeps everything in memory (`openStore` in
+ * src/data/store.ts). Every page of the visitor does the same as it opens, a reload included.
+ */
+export async function newerRelease(context: BrowserContext): Promise<void> {
+  await context.addInitScript(
+    ([name, version]) => {
+      const rq = indexedDB.open(name, version);
+      rq.onsuccess = () => rq.result.close();
+    },
+    [DB.now, DB_VERSION + 1] as const,
+  );
+}
 
 /** The names of the IndexedDB databases the site has in this browser. */
 export function databases(page: Page): Promise<string[]> {
