@@ -1,7 +1,8 @@
 // The fixtures' document, `src/fixtures/README.md`, against the code. Every figure in its two
 // tables and in the notes under them is worked out again here, from what the site downloads
-// and from the truth kept beside each game. When a fixture changes, these tests fail, and each
-// failure shows the line the document should have.
+// and from the truth kept beside each game, and so is the one figure about a fixture that
+// `docs/DATA.md` gives. When a fixture changes, these tests fail, and each failure shows the
+// line the document should have.
 
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -17,22 +18,30 @@ import {
   type Agg,
   type SessionGame,
 } from '../../../src/core/index.ts';
+import { PAUSE_MS } from '../../../src/data/breaker.ts';
 import { syncChessCom } from '../../../src/data/chesscom.ts';
+import { LICHESS_POLICY } from '../../../src/data/client.ts';
+import { syncLichess } from '../../../src/data/lichess.ts';
 import { BOOK } from '../../../src/fixtures/book.ts';
-import { mockPlayers } from '../../../src/fixtures/dev-server.ts';
+import { devMockLichess, lichessPlayers, mockPlayers } from '../../../src/fixtures/dev-server.ts';
 import { createMockApi } from '../../../src/fixtures/mock-api.ts';
+import { createMockLichess, type LichessPlayer } from '../../../src/fixtures/mock-lichess.ts';
 import { TIMEOUT_RATE, simulate, type SimGame } from '../../../src/fixtures/career.ts';
 import { loadPool } from '../../../src/fixtures/pool.ts';
 import { FIXTURE_NOW, FIXTURES, PLANTED, careerOf, nullFixture } from '../../../src/fixtures/standard.ts';
 import { lastClocks, timeUsed } from '../../support/archive-clocks.ts';
 import { download, fixturePlayer, loadNew, standardPlayer, type Download } from '../../support/archives.ts';
-import { CHESS_COM, ended, standIns, told } from '../../support/stand-ins.ts';
+import { CHESS_COM, LICHESS_SITE, ended, standIns, told } from '../../support/stand-ins.ts';
 
 const README = readFileSync(
   fileURLToPath(new URL('../../../src/fixtures/README.md', import.meta.url)),
   'utf8',
 );
+/** What the site asks of chess.com and Lichess. It gives one figure about a fixture. */
+const DATA = readFileSync(fileURLToPath(new URL('../../../docs/DATA.md', import.meta.url)), 'utf8');
 const SIZES = [300, 3000, 20000] as const;
+const MINUTE = 60 * 1000;
+const HOUR = 60 * MINUTE;
 const MONTHS = [
   'January',
   'February',
@@ -372,6 +381,162 @@ describe('what the document says beside its tables', () => {
     expect(README).toContain(
       `| \`synthetic-two-months-fail\` | Two months answer 500 every time, so the report says games are missing. Loading takes ${Math.round(waited / 1000)} seconds of retries. |`,
     );
+  });
+
+  it('how many requests a first visit to each fixture sends, here and in docs/DATA.md', async () => {
+    // A browser that has nothing kept asks for the profile, the list of months and every month
+    // once. The tests' clock is in the fixtures' last month, so that month is asked for too.
+    const sent: number[] = [];
+    for (const { d } of fixtures) {
+      const s = standIns({ chessCom: createMockApi(CHESS_COM, mockPlayers(CHESS_COM)), latency: 0 });
+      const { value } = await ended(
+        s.clock,
+        syncChessCom(d.user, CHESS_COM, new Map(), s.env(), new AbortController().signal, told()),
+      );
+      expect(value).toEqual({ end: 'done' });
+      expect(s.requests.every((r) => r.status === 200)).toBe(true);
+      expect(s.requests).toHaveLength(2 + d.months.length);
+      sent.push(s.requests.length);
+    }
+    expect(README).toContain(
+      `A first visit to a fixture sends ${sent[0]} requests to the stand-in for the 300-game fixture, ${sent[1]} for the 3,000-game one and ${N(sent[2])} for the 20,000-game one: the profile, the list of months, and then each month once.`,
+    );
+    expect(DATA).toContain(
+      `(${N(sent[2])} for the ${N(fixtures[2].d.months.length)} months of the 20,000-game fixture)`,
+    );
+  });
+
+  it.each([
+    ['synthetic-rate-limited-once', 'Every month answers 429 once and then succeeds.'],
+    ['synthetic-connection-drops', "Every month's first request is cut off. The second succeeds."],
+  ])('how long %s takes to load', async (name, what) => {
+    // Each month waits once, the first of the client's waits for its kind of trouble, and then loads.
+    const s = standIns({ chessCom: createMockApi(CHESS_COM, mockPlayers(CHESS_COM)), latency: 0 });
+    const { value, at } = await ended(
+      s.clock,
+      syncChessCom(name, CHESS_COM, new Map(), s.env(), new AbortController().signal, told()),
+    );
+    expect(value).toEqual({ end: 'done' });
+    expect(s.waits).toHaveLength(fixtures[0].d.months.length);
+    const waited = at! - FIXTURE_NOW;
+    expect(waited).toBe(s.waits.reduce((a, b) => a + b, 0));
+    expect(README).toContain(
+      `| \`${name}\` | ${what} Loading takes ${Math.round(waited / 1000)} seconds of retries. |`,
+    );
+  });
+
+  it('how long the site leaves chess.com alone once every month is refused', () => {
+    expect(PAUSE_MS.blocked).toBe(HOUR);
+    expect(README).toContain(
+      '| `synthetic-archives-refused` | Every month is refused with the 403 and the text chess.com sends to cloud machines. The site stops at the first month and then asks chess.com nothing for an hour, for any account, unless the visitor presses "Try now". |',
+    );
+  });
+});
+
+describe('the accounts of the stand-in for Lichess', () => {
+  const players = lichessPlayers();
+  const named = (id: string): LichessPlayer => players.find((p) => p.id === id)!;
+  const row = (id: string, what: string): string => `| \`${id}\` | ${what} |`;
+
+  it('has a career of its own, and the career of the 3,000-game fixture', () => {
+    const own = named('synthetic-lichess-800-games').career;
+    const standard = own.games.filter((g) => g.rules === 'chess').length;
+    const ends = own.games.map((g) => g.end);
+    expect(Math.max(...ends) - Math.min(...ends)).toBeLessThanOrEqual(3 * 365 * 86400);
+    expect(README).toContain(
+      row(
+        'synthetic-lichess-800-games',
+        `A career of its own: ${standard} standard games and ${own.games.length - standard} variant games, all ended within three years.`,
+      ),
+    );
+    expect(named('synthetic-lichess-3000-games').career).toBe(careerOf(FIXTURES[3000].spec));
+    expect(README).toContain(
+      row(
+        'synthetic-lichess-3000-games',
+        'The career of `synthetic-player-3000-games`, so the two stand-ins can be compared.',
+      ),
+    );
+  });
+
+  it('has the two accounts told to slow down, and says how long the site waits for each', () => {
+    const once = named('synthetic-lichess-limited-once').fault!;
+    expect([once('games', 1), once('games', 2), once('user', 1)]).toEqual([429, null, null]);
+    expect(LICHESS_POLICY.slowDown).toEqual([MINUTE]);
+    expect(README).toContain(
+      row(
+        'synthetic-lichess-limited-once',
+        'The first request for games answers 429, and every later one succeeds. The site waits the minute Lichess asks for, then loads.',
+      ),
+    );
+    const always = named('synthetic-lichess-rate-limited').fault!;
+    expect([always('games', 1), always('games', 2), always('user', 1)]).toEqual([429, 429, null]);
+    expect(PAUSE_MS['slow-down']).toBe(10 * MINUTE);
+    expect(README).toContain(
+      row(
+        'synthetic-lichess-rate-limited',
+        `Every request for games answers 429, and the profile still loads. After one minute's wait the site stops, and then asks Lichess nothing for ten minutes, for any account, unless the visitor presses "Try now".`,
+      ),
+    );
+  });
+
+  it('has the account whose first export is cut off, and says when the site asks again', async () => {
+    const name = 'synthetic-lichess-stream-cut';
+    const cut = named(name).fault!('games', 1) as { cutAfter: number; midLine?: boolean };
+    expect(cut.midLine).toBe(true);
+    expect(named(name).fault!('games', 2)).toBeNull();
+    const s = standIns({ lichess: createMockLichess(LICHESS_SITE, players), latency: 0 });
+    const { value } = await ended(
+      s.clock,
+      syncLichess(name, LICHESS_SITE, new Map(), s.env(), new AbortController().signal, told()),
+    );
+    expect(value).toEqual({ end: 'done' });
+    const exports = s.requests.filter((r) => r.url.includes('/api/games/user/'));
+    expect(exports).toHaveLength(2);
+    expect(exports[1].at - exports[0].done!).toBe(1000);
+    expect(README).toContain(
+      row(
+        name,
+        `The first request for games is cut off after ${cut.cutAfter} games, halfway through the next one. The site asks again a second later, from the month it had reached, and the second request completes.`,
+      ),
+    );
+  });
+
+  it('has the account with games still being played, the closed one, and five on one career', () => {
+    expect(named('synthetic-lichess-two-playing').playing).toBe(2);
+    expect(README).toContain(
+      row(
+        'synthetic-lichess-two-playing',
+        'The two newest games are still being played. In development they never end, so their month stays open and is asked for again on the next visit.',
+      ),
+    );
+    expect(named('synthetic-lichess-closed').closed).toBe(true);
+    expect(README).toContain(row('synthetic-lichess-closed', 'A closed account.'));
+    const small = careerOf(FIXTURES[300].spec);
+    expect(players.slice(2).map((p) => p.career)).toEqual(Array<typeof small>(5).fill(small));
+    expect(README).toContain(
+      `The last five are the ${small.games.length} games of \`synthetic-player-300-games\` under other names.`,
+    );
+    // Every account in the table, and no other.
+    const listed = [...README.matchAll(/^\| `(synthetic-lichess-[a-z0-9-]+)` \|/gm)].map((m) => m[1]);
+    expect(listed).toEqual(players.map((p) => p.id));
+  });
+
+  it('starts its clock in development on the evening the last of those games ended, and sends at the pace it names', () => {
+    const at = new Date(devMockLichess('http://localhost:8000/mock-lichess-document').now);
+    expect(at.getUTCHours()).toBeGreaterThanOrEqual(18);
+    expect(README).toContain(
+      `on the evening of ${at.getUTCDate()} ${MONTHS[at.getUTCMonth()]} ${at.getUTCFullYear()}`,
+    );
+    const r = createMockLichess(
+      LICHESS_SITE,
+      players,
+    )({
+      method: 'GET',
+      url: `${LICHESS_SITE}/api/games/user/synthetic-lichess-800-games`,
+      headers: { Accept: 'application/x-ndjson' },
+    });
+    expect(r !== 'network' && r.gamesPerSecond).toBe(25);
+    expect(README).toContain('how fast Lichess would send it: 25 games a second,');
   });
 });
 
