@@ -3,7 +3,9 @@
 
 import { AWKWARD_USER, AWKWARD_USERNAME, awkwardArchive } from './awkward.ts';
 import { createMockApi, type MockApi, type MockPlayer } from './mock-api.ts';
-import { careerOf, FIXTURES, type Fixture } from './standard.ts';
+import type { Career } from './career.ts';
+import { createMockLichess, type LichessPlayer, type MockLichess } from './mock-lichess.ts';
+import { careerOf, FIXTURES, seededFixture, type Fixture } from './standard.ts';
 
 const player = (f: Fixture, extra: Partial<MockPlayer> = {}): MockPlayer => ({
   ...f,
@@ -71,4 +73,62 @@ export function devMockApi(api: string): MockApi {
   let a = apis.get(api);
   if (!a) apis.set(api, (a = createMockApi(api, mockPlayers(api).map(withoutPicture))));
   return a;
+}
+
+// ---------- Lichess ----------
+
+/** A Lichess account for a career: "synthetic-lichess-<name>". */
+const onLichess = (name: string, career: Career, extra: Partial<LichessPlayer> = {}): LichessPlayer => ({
+  id: `synthetic-lichess-${name}`,
+  username: `Synthetic-Lichess-${name.replace(/(^|-)[a-z]/g, (x) => x.toUpperCase())}`,
+  career,
+  ...extra,
+});
+
+/**
+ * Every account the stand-in for Lichess answers for. Any other name is "not found", as on Lichess.
+ *
+ *   synthetic-lichess-800-games       a career of its own: 800 standard games and 23 variant games,
+ *                                     all ended within three years
+ *   synthetic-lichess-3000-games      the career of synthetic-player-3000-games, so the two stand-ins
+ *                                     can be compared
+ *   synthetic-lichess-limited-once    the first request for games answers 429, and every later one succeeds
+ *   synthetic-lichess-rate-limited    every request for games answers 429, and the profile still loads
+ *   synthetic-lichess-stream-cut      the first request for games is cut off after 150 games, halfway
+ *                                     through the next, unless it asks for no more than 150. Every
+ *                                     later one completes
+ *   synthetic-lichess-two-playing     the two newest games are still being played
+ *   synthetic-lichess-closed          a closed account
+ *
+ * The last five are the 309 games of synthetic-player-300-games under other names.
+ */
+export function lichessPlayers(): LichessPlayer[] {
+  const small = careerOf(FIXTURES[300].spec);
+  return [
+    onLichess('800-games', careerOf(seededFixture('lichess', 800).spec)),
+    onLichess('3000-games', careerOf(FIXTURES[3000].spec)),
+    onLichess('limited-once', small, {
+      fault: (what, attempt) => (what === 'games' && attempt === 1 ? 429 : null),
+    }),
+    onLichess('rate-limited', small, { fault: (what) => (what === 'games' ? 429 : null) }),
+    onLichess('stream-cut', small, {
+      fault: (what, attempt) => (what === 'games' && attempt === 1 ? { cutAfter: 150, midLine: true } : null),
+    }),
+    onLichess('two-playing', small, { playing: 2 }),
+    onLichess('closed', small, { closed: true }),
+  ];
+}
+
+const lichesses = new Map<string, MockLichess>();
+/**
+ * The stand-in for Lichess for the development server, built once per address.
+ *
+ * Its clock starts when the last of these accounts' games ended, on the evening of 8 December
+ * 2026, and stays there unless whoever serves it sets `now`. Until then the two games of
+ * synthetic-lichess-two-playing are never finished.
+ */
+export function devMockLichess(base: string): MockLichess {
+  let m = lichesses.get(base);
+  if (!m) lichesses.set(base, (m = createMockLichess(base, lichessPlayers())));
+  return m;
 }
