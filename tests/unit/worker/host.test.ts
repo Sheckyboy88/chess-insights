@@ -1214,6 +1214,32 @@ describe('signing in to Lichess', () => {
     });
   });
 
+  it.each<[string, number | 'network']>([
+    ['its answer is lost on the way back', 'network'],
+    ['Lichess has trouble of its own', 503],
+    ['Lichess asks this browser to slow down', 429],
+    ['its answer cannot be read', 200],
+  ])(
+    "sends the code once, and says the sign-in couldn't be finished and the games load without it, when %s",
+    async (_, instead) => {
+      // Lichess takes a code once, whatever becomes of the answer: sent again, it would be refused,
+      // and a token issued the first time would be held by nobody.
+      const w = world({
+        lichess: lichessPlayers(),
+        lichessAnswer: (url, init) =>
+          url === `${LICHESS}/api/token` && init.method === 'POST' ? instead : undefined,
+      });
+      const h = w.host();
+      expect(await signedIn(w, h)).toEqual({
+        type: 'signed-in',
+        req: 5,
+        token: '',
+        message: "The Lichess sign-in couldn't be finished. The games still load without it, more slowly.",
+      });
+      expect(w.requests.map((r) => [r.init.method, r.url])).toEqual([['POST', `${LICHESS}/api/token`]]);
+    },
+  );
+
   it('gives the token back in one request, after which it works no more', async () => {
     const w = world({ lichess: lichessPlayers() });
     const h = w.host();

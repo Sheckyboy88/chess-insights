@@ -212,6 +212,12 @@ export interface Ask {
   within?: Hold;
   /** Sent even while the site is paused, as `TurnAsk.whilePaused` says. */
   whilePaused?: boolean;
+  /**
+   * Sent once and never again, whatever becomes of it: a request the site acts on the first time,
+   * such as the exchange of a sign-in's code. It fails with the first trouble, a turn lost on its
+   * way included. The line, the turn and the quiet after a 429 are kept as for any request.
+   */
+  once?: boolean;
 }
 
 /** This tab's hold on a site, from `Client.hold`. */
@@ -427,8 +433,8 @@ export function createClient(deps: ClientDeps): Client {
           check(signal);
         }
         // Let go because the turn was lost on the way: nothing is wrong with the site. The same
-        // attempt is made again once the turn is this tab's again.
-        if (!answer && turn?.lost.aborted) {
+        // attempt is made again once the turn is this tab's again, unless it is sent once.
+        if (!answer && turn?.lost.aborted && !ask.once) {
           attempt--;
           continue;
         }
@@ -458,7 +464,7 @@ export function createClient(deps: ClientDeps): Client {
               check(signal);
             }
             // A body cut off half way is a connection that dropped, or a turn that was lost.
-            if (text === undefined && turn?.lost.aborted) {
+            if (text === undefined && turn?.lost.aborted && !ask.once) {
               attempt--;
               continue;
             }
@@ -491,7 +497,7 @@ export function createClient(deps: ClientDeps): Client {
           if (turn && policy.least > 0) turn.quiet(policy.least);
           throw new Failed('later', status, url, undefined, asked);
         }
-        const waits = slow ? policy.slowDown : policy.retry;
+        const waits = ask.once ? [] : slow ? policy.slowDown : policy.retry;
         const i = slow ? slowed++ : retried++;
         const last = i >= waits.length;
         // After a 429 no tab asks the site again before the wait it asked for, the policy's least

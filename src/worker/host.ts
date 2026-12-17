@@ -20,7 +20,7 @@ import type { Filters, GameDetail, GameRecord, Profile, SessionGame, Site } from
 import { keyOf, sameCareer, type Account } from '../data/accounts.ts';
 import { PAUSE_MS, pauseOn, unpause, type Breaker } from '../data/breaker.ts';
 import { syncChessCom } from '../data/chesscom.ts';
-import { Paused, type Client, type Waiting } from '../data/client.ts';
+import { Failed, Paused, type Client, type Waiting } from '../data/client.ts';
 import { syncLichess, type LichessSignIn } from '../data/lichess.ts';
 import { readFile, type FilePlan } from '../data/pgn-upload.ts';
 import { REPORT_CHANGED, type EngineGame, type FromWorker, type ToWorker } from '../data/protocol.ts';
@@ -857,18 +857,26 @@ export function createHost(
         signal: new AbortController().signal,
         // The visitor's own sign-in, which a pause on the site's games is not about.
         whilePaused: true,
+        // Lichess takes a code once. Sent again it is refused, and a token issued for an attempt
+        // whose answer was lost would be held by nobody.
+        once: true,
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body,
       })) as { access_token?: unknown } | null;
       if (typeof t?.access_token !== 'string' || !t.access_token) throw new Error('no token');
       post({ type: 'signed-in', req: m.req, token: t.access_token, message: '' });
-    } catch {
+    } catch (err) {
+      // A 4xx but a 429 is Lichess saying no to the code. Anything else (no answer, trouble at
+      // Lichess, a wait it asked for, an answer with no token) left the sign-in unfinished.
+      const refused = err instanceof Failed && err.status >= 400 && err.status < 500 && err.status !== 429;
       post({
         type: 'signed-in',
         req: m.req,
         token: '',
-        message: "Lichess didn't accept the sign-in. The games still load without it, more slowly.",
+        message: refused
+          ? "Lichess didn't accept the sign-in. The games still load without it, more slowly."
+          : "The Lichess sign-in couldn't be finished. The games still load without it, more slowly.",
       });
     }
   }

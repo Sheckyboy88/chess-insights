@@ -581,6 +581,119 @@ describe('a connection that stays silent to the end', () => {
   });
 });
 
+describe('a request the site takes once', () => {
+  // Lichess takes the code of a sign-in once. Sent again, it is refused, and a token issued for an
+  // attempt whose answer was lost would be held by nobody.
+  const TOKEN = 'https://lichess.org/api/token';
+  const exchange = { method: 'POST', body: 'code=liu_once', once: true } as const;
+
+  const cut = (): Answer => {
+    const a = answer(200, '{"access_token":"lio_x"}');
+    a.text = () => Promise.reject(new TypeError('network error'));
+    return a;
+  };
+
+  it.each<[string, () => Reply, string, number]>([
+    ['a connection that drops', () => 'drop', 'no-answer', 0],
+    ['an answer cut off half way', cut, 'no-answer', 0],
+    ['trouble at the site', () => answer(503), 'server', 503],
+    ['a 429', () => answer(429), 'slow-down', 429],
+    ['an answer that is not JSON', () => answer(200, 'nope'), 'unreadable', 200],
+  ])('is sent once, and fails at once after %s', async (_, reply, trouble, status) => {
+    const n = net(reply);
+    const e = await failure(n, createClient(n.deps).json(TOKEN, { signal: live(), ...exchange }));
+    expect([e.trouble, e.status]).toEqual([trouble, status]);
+    expect(n.fetched).toEqual([[0, TOKEN]]);
+    expect(n.waits).toEqual([]);
+  });
+
+  it("keeps its turn as any request does, and every tab keeps Lichess's minute after a 429", async () => {
+    const n = net(() => answer(429), {
+      more: (n) => ({
+        turn: (host) => {
+          n.log.push(`take ${host}`);
+          return Promise.resolve({
+            ...plainTurn(() => n.log.push(`give ${host}`)),
+            quiet: (ms: number) => void n.log.push(`quiet ${ms}`),
+          });
+        },
+      }),
+    });
+    await failure(n, createClient(n.deps).json(TOKEN, { signal: live(), ...exchange }));
+    expect(n.log).toEqual(['take lichess.org', `fetch ${TOKEN}`, 'quiet 60000', 'give lichess.org']);
+  });
+
+  /**
+   * A turn lost 50 ms in, while a request is on its way, as when the browser held this tab still
+   * and another tab took the site. Waited for again, it comes back at once.
+   */
+  const losing = (n: Net): Partial<ClientDeps> => ({
+    turn: () => {
+      let lost = new AbortController();
+      n.clock.setTimeout(() => lost.abort(), 50);
+      return Promise.resolve({
+        ...plainTurn(),
+        get lost() {
+          return lost.signal;
+        },
+        ensure: () => {
+          if (lost.signal.aborted) lost = new AbortController();
+          return Promise.resolve();
+        },
+      });
+    },
+  });
+
+  /**
+   * An answer that arrives at once and whose body takes 100 ms, and is let go, as a browser lets
+   * it go, when the request's signal is stopped.
+   */
+  const readSlowly =
+    (n: Net): Fetch =>
+    (url, init) => {
+      n.fetched.push([n.clock.time, url]);
+      const body = JSON.stringify({ access_token: 'lio_x' });
+      const a = answer(200, body);
+      a.text = () =>
+        new Promise((res, rej: (e: Error) => void) => {
+          const id = n.clock.setTimeout(() => res(body), 100);
+          init.signal.addEventListener('abort', () => {
+            n.clock.clearTimeout(id);
+            rej(new DOMException('The body was let go.', 'AbortError'));
+          });
+        });
+      return Promise.resolve(a);
+    };
+
+  const ways: [string, (n: Net) => Partial<ClientDeps>][] = [
+    ['on its way', losing],
+    ['while its answer is read', (n) => ({ ...losing(n), fetch: readSlowly(n) })],
+  ];
+
+  it.each(ways)(
+    'is not made again when the turn is lost %s: it fails as a request that had no answer',
+    async (_, more) => {
+      const n = net(() => ok({ access_token: 'lio_x' }), { latency: 100, more });
+      const e = await failure(n, createClient(n.deps).json(TOKEN, { signal: live(), ...exchange }));
+      expect([e.trouble, e.status]).toEqual(['no-answer', 0]);
+      expect(n.fetched).toEqual([[0, TOKEN]]);
+    },
+  );
+
+  it.each(ways)(
+    'is made again when the turn is lost %s, as before, when it is not a request the site takes once',
+    async (_, more) => {
+      const n = net(() => ok({ access_token: 'lio_x' }), { latency: 100, more });
+      const w = await end(n, createClient(n.deps).json(TOKEN, { signal: live(), method: 'POST' }));
+      expect(w.value).toEqual({ access_token: 'lio_x' });
+      expect(n.fetched).toEqual([
+        [0, TOKEN],
+        [50, TOKEN],
+      ]);
+    },
+  );
+});
+
 describe('one request at a time to each site', () => {
   it('sends the next request to a site only once the one before has finished, waits and all', async () => {
     const n = net((url, nth) => (url === PROFILE && nth === 1 ? answer(503) : ok(url)), { latency: 100 });
