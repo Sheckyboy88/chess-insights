@@ -167,6 +167,13 @@ The tests and CI. Found on 14 December 2026, when the first run of `main` after 
 - [ ] **A run can spend most of its time fetching system packages.** Every run installs the browsers' system packages from Ubuntu's mirror. On 14 December one run spent 15 of its 22 minutes there, and a deploy waits for that. Fits: step 11, with hosting. (No test. Seen in the steps of [run 21](https://github.com/Sheckyboy88/chess-insights/actions/runs/49342676020).)
 - [ ] **The comparison of Stockfish's own verdicts can skip itself.** "Stockfish itself gives the same verdicts on the same five losses" puts the two pages' results side by side only if no search took 330 ms or more of its 400, because a search that runs out of time does not give the same answer twice. On a slower machine it skips, and the run is green with "1 skipped" in its summary. Every run on CI has run it so far. On a cloud machine it skipped itself in four full runs on the afternoon of 14 December, when the machine was slow, and ran in the others. Fits: step 6, which rebuilds the engine check. (`tests/e2e/parity.spec.ts`.)
 
+### Also found by the career section
+
+The career section's reviewers found these in what the page already did. Neither is new, and neither was changed.
+
+- [ ] **The focus ring is faint.** The site's focus colour, `--focus: #ffb703`, is 1.6 to 1 against `--zone` and 1.7 to 1 against white, where WCAG 2.2 AA asks 3 to 1 of what shows a control's state (1.4.11). The career section uses the same ring, so that the site has one. Fits: step 9b. (No test. Measured by the career section's second reviewer.)
+- [ ] **The rating chart's note cannot be put away with Escape.** Pointing at the chart shows a note that only moving the pointer away hides. WCAG 2.2 AA asks that it can be dismissed without moving the pointer (1.4.13). The career section's picture does that. Fits: step 9b. (No test. Seen in Chromium.)
+
 ## Notes for step 3
 
 Left by step 2. Delete each note once it is dealt with.
@@ -182,8 +189,9 @@ Left by step 2. Delete each note once it is dealt with.
 
 ## Notes for step 3, from the career section
 
-- **The first visit has about 1.4 KB left.** The page, its stylesheet, its script and the loading worker came to 30,540 bytes compressed of the 32,000 that `tests/build/dist.test.ts` allows, after the career section added its wiring to `src/ui/app.ts` (30,048 before it). Vite's helper around `import()` would have added another 983 bytes, so the build gives it one line (`importWithoutHelper` in `vite.config.ts`); a second `import()` keeps that line as long as it too is given nothing to fetch first. A change to the page's own script that needs more has to move something out of it or ask the owner to raise the limit.
+- **The first visit has about 1.4 KB left.** The page, its stylesheet, its script and the loading worker came to 30,523 bytes compressed of the 32,000 that `tests/build/dist.test.ts` allows, after the career section added its wiring to `src/ui/app.ts` (30,048 before it). Vite's helper around `import()` would have added another 983 bytes, so the build gives it one line (`importWithoutHelper` in `vite.config.ts`); a second `import()` keeps that line as long as it too is given nothing to fetch first. A change to the page's own script that needs more has to move something out of it or ask the owner to raise the limit.
 - **The career section is drawn from `renderBody()`**, with the games the filters keep and all the player's games, and its script is fetched in `start()`. A new loader that hands the page its games another way should keep both calls.
+- **A tab opened before a release** asks, at its next lookup, for the career script that release had, and a deploy has removed it. The section then says "Part of this page didn't download" and asks for a reload. The loader worker can meet the same, which is why `src/main.ts` starts it as the page opens. Keeping the files of the release before for a while would end both. Fits: step 3, or step 11 with the new host.
 
 ## Notes for step 4
 
@@ -201,4 +209,4 @@ Left by the career section, which built part of this step early at the owner's r
 - **Built:** records (longest winning and losing streaks, the longest run without a loss, most days in a row, the biggest upset, the quickest checkmate, the longest game, the busiest day, the longest sitting, the best and worst days for rating, the biggest climb, the longest break, hours at the board, the peak rating), every streak by length, year by year, a calendar of every day played, live games by weekday and hour in the visitor's time zone, and the signature picture: every game a square in the order played, a month a row, coloured by result, and any game opened from it on chess.com. `src/core/records.ts` and `src/ui/career/`.
 - **Not built:** eras, rivals and the repertoire, the "total hours" record over daily games, and a picture that can be shared.
 - **Free and paid.** `FREE` and `PAID` in `src/ui/career/html.ts` say which records anyone sees and which the pass adds. Payments are off, so today every report shows the free part only. See the decisions log.
-- **Colours.** The section's greens and reds pass a check for red-green colour blindness and the report's older ones do not. Step 9b sets one palette for both.
+- **Colours.** The section's green, grey and red are each at least 3 to 1 against the picture's background and the page's, and a win and a loss stay apart in simulations of protanopia and deuteranopia, in light and in dark. The report's older green and red are closer together for deuteranopia, and its grey is under 3 to 1 against `--zone`. Step 9b sets one palette for both.
