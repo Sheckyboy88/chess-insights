@@ -224,6 +224,12 @@ export interface Hold {
    * there, so that no tab waits for another's whole download. Never so without `turn`.
    */
   wanted(): boolean;
+  /**
+   * The turn has been lost: the browser held this tab still for longer than the lease, and another
+   * tab took the site. A request made within the hold is let go, an answer being read included,
+   * and nothing is wrong with the site. Never so without `turn`.
+   */
+  lost(): boolean;
 }
 
 export interface Client {
@@ -233,7 +239,8 @@ export interface Client {
    * An answer whose body the caller reads as it arrives. The same waits and failures until an ok
    * status arrives; after that nothing is retried. The host stays this request's until `done()`,
    * so nothing else is sent there while the body is being read. Stopping the signal gives the
-   * host back as `done()` does, and so does losing the turn, which also lets the body go.
+   * host back as `done()` does. Losing the turn lets the body go: reading it fails as a dropped
+   * connection would, and the hold it was opened within says that the turn was lost (`Hold.lost`).
    */
   open(url: string, ask: Ask): Promise<{ answer: Answer; done(): void }>;
   /**
@@ -536,7 +543,7 @@ export function createClient(deps: ClientDeps): Client {
       if (turn) turn.give();
       leave();
     };
-    const h: Hold = { done, wanted: () => !!turn && turn.wanted };
+    const h: Hold = { done, wanted: () => !!turn && turn.wanted, lost: () => !!turn && turn.lost.aborted };
     holds.set(h, { host, turn });
     if (signal.aborted) {
       done();

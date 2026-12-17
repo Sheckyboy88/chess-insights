@@ -11,8 +11,10 @@
 // Every month of a run is kept before the turn is given back, and so is a pause when Lichess is in
 // trouble. A stream is one request, which can be long: when another tab is waiting for Lichess,
 // the stream is let go between two months and the turn given back, and the rest of the run is
-// asked for at this tab's next turn. A turn refused because another tab has paused Lichess ends
-// the lookup at once (Paused).
+// asked for at this tab's next turn. So is a stream whose turn was lost, because the browser held
+// this tab still for longer than its lease and another tab took Lichess: that is no trouble of
+// Lichess's, and is not counted as a cut. A turn refused because another tab has paused Lichess
+// ends the lookup at once (Paused).
 //
 // A month is finished, and never asked for again, once it is over and no game created in it is
 // still being played: a correspondence game can last for months, so the export is asked for
@@ -292,6 +294,10 @@ export async function syncLichess(
           let broken = false;
           // Let go between two months for another tab: the rest of the run waits for the next turn.
           let yielded = false;
+          // Let go because the turn was lost on the way: this tab was held still for longer than
+          // its lease, and another took Lichess. Nothing is wrong with Lichess, so nothing is waited
+          // for, counted or said, and the rest is asked for at this tab's next turn, as after a yield.
+          let lost = false;
           try {
             const body = reading.answer.body;
             const source = body
@@ -341,11 +347,12 @@ export async function syncLichess(
             }
           } catch {
             if (signal.aborted) throw new DOMException('The request was stopped.', 'AbortError');
-            broken = true;
+            if (held.lost()) lost = true;
+            else broken = true;
           } finally {
             reading.done();
           }
-          if (yielded) break;
+          if (yielded || lost) break;
           if (!broken) {
             while (at >= oldest) await finish();
             break;

@@ -10,10 +10,15 @@ import {
   CHESS_COM_POLICY,
   createClient,
   Failed,
+  leaseTurn,
   LICHESS_POLICY,
+  makeSleep,
   type Client,
+  type ClientDeps,
+  type Turn,
 } from '../../../src/data/client.ts';
 import { sameLichessName } from '../../../src/data/accounts.ts';
+import { pauseOn } from '../../../src/data/breaker.ts';
 import { LICHESS, runsOf, syncLichess, type LichessSignIn } from '../../../src/data/lichess.ts';
 import type { Outcome } from '../../../src/data/source.ts';
 import { memoryStore, openStore, type MonthEntry, type Store } from '../../../src/data/store.ts';
@@ -39,6 +44,7 @@ import {
   told,
   watch,
   watchedStore,
+  type Ended,
   type StandInOptions,
   type StandIns,
   type Told,
@@ -960,6 +966,117 @@ describe('a stream that is cut off', () => {
     expect(feed.order).toEqual(['2026/12', '2026/11', '2026/10', '2026/09']);
     expect(ids(feed.months.get('2026/11'))).toEqual(['nov00001', 'nov00002']);
     expect(s.most).toBe(1);
+  });
+});
+
+describe('a stream whose turn another tab takes', () => {
+  it('is asked for again from the month it was in, at this tab’s next turn: nothing waited for, no try counted, nothing said of Lichess, and no pause', async () => {
+    const name = 'synthetic-lichess-800-games';
+    // The same download with nothing taken away, for what this one must end with.
+    const whole = await sync(site({ piece: 'line', every: 40 }), name);
+    const s = site({ piece: 'line', every: 40 });
+    // The turn is lost whenever the test says, as when the browser held this tab still for longer
+    // than its lease and another tab took Lichess, and given back to this tab as soon as it asks.
+    let lost = new AbortController();
+    const turn: Turn = {
+      quiet: () => undefined,
+      get lost() {
+        return lost.signal;
+      },
+      wanted: false,
+      ensure: () => {
+        if (lost.signal.aborted) lost = new AbortController();
+        return Promise.resolve();
+      },
+      give: () => undefined,
+    };
+    const client = createClient({
+      fetch: s.fetch,
+      sleep: s.sleep,
+      policy: () => LICHESS_POLICY,
+      turn: () => Promise.resolve(turn),
+    });
+    const losses = [3000, 9000, 15_000, 22_000, 30_000];
+    for (const t of losses) s.clock.setTimeout(() => lost.abort(), t);
+    const store = memoryStore();
+    const { end, feed } = await sync(s, name, { store, client });
+    expect(end.value).toEqual({ end: 'done' });
+    expect(s.waits).toEqual([]);
+    expect(feed.waits).toEqual([]);
+    expect(await pauseOn(store, 'lichess', s.clock.time)).toBeNull();
+    // Each loss lets the stream go, and the rest is asked for at once: every month once, with
+    // every game, and no two requests open together.
+    const asked = exports(s, name);
+    expect(asked.map((r) => r.at - FIXTURE_NOW)).toEqual([100, ...losses]);
+    expect(asked.slice(1).every((r) => bounds(r.url).until !== undefined)).toBe(true);
+    expect(feed.order).toEqual(whole.feed.order);
+    expect([...feed.months]).toEqual(
+      [...whole.feed.months].map(([ym, m]) => [ym, { ...m, at: expect.any(Number) as number }]),
+    );
+    expect(s.most).toBe(1);
+  });
+
+  it('waits behind the tab that took Lichess, and then asks for the rest, between two tabs of one browser', async () => {
+    const name = 'synthetic-lichess-800-games';
+    const whole = await sync(site({ piece: 'line', every: 40 }), name);
+    const s = site({ piece: 'line', every: 40 });
+    const idb = new IDBFactory();
+    const stores = [
+      await openStore({ indexedDB: idb, IDBKeyRange }),
+      await openStore({ indexedDB: idb, IDBKeyRange }),
+    ];
+    // The browser holds tab A's timers still from 5.5 s to 30 s: its lease, renewed at 5 s, runs
+    // out at 20 s, and tab B, which asks from 6 s, takes Lichess then. (Tab A's stream goes on
+    // arriving in the meanwhile, as in no browser: docs/DATA.md, "Where the code falls short".)
+    const at = (): number => s.clock.time - FIXTURE_NOW;
+    const timed = makeSleep({ setTimeout: s.clock.setTimeout, clearTimeout: s.clock.clearTimeout });
+    const still: ClientDeps['sleep'] = (ms, signal) =>
+      timed(at() + ms > 5500 ? Math.max(ms, 30_000 - at()) : ms, signal);
+    const client = (i: number, sleep: ClientDeps['sleep']): Client =>
+      createClient({
+        fetch: s.fetch,
+        sleep: s.sleep,
+        policy: () => LICHESS_POLICY,
+        turn: leaseTurn(stores[i], `tab-${i}`, s.clock.now, sleep),
+      });
+    const feed = told();
+    const a = watch(
+      syncLichess(
+        name,
+        LICHESS,
+        new Map(),
+        { ...s.env(stores[0]), client: client(0, still) },
+        new AbortController().signal,
+        feed,
+      ),
+      s.clock,
+    );
+    let b: Ended<Outcome> | undefined;
+    s.clock.setTimeout(() => {
+      b = watch(
+        syncLichess(
+          ME,
+          LICHESS,
+          new Map(),
+          { ...s.env(stores[1]), client: client(1, timed) },
+          new AbortController().signal,
+          told(),
+        ),
+        s.clock,
+      );
+    }, 6000);
+    await s.clock.runAll();
+    expect([a.value, b?.value]).toEqual([{ end: 'done' }, { end: 'done' }]);
+    // Tab A asked again only after it had lost its turn at 30 s, and for the month it was in on.
+    const asked = exports(s, name);
+    expect(asked[1].at - FIXTURE_NOW).toBeGreaterThan(30_000);
+    expect(bounds(asked[1].url).until).toBeDefined();
+    // It waited for its turn, and said nothing of Lichess: no wait, no try counted, no pause.
+    expect(feed.waits.map((w) => w.trouble)).toEqual(['tab']);
+    expect(s.waits).toEqual([]);
+    expect(await pauseOn(stores[0], 'lichess', s.clock.time)).toBeNull();
+    expect(feed.order).toEqual(whole.feed.order);
+    expect(count(feed.months.values(), 'g')).toBe(count(whole.feed.months.values(), 'g'));
   });
 });
 
