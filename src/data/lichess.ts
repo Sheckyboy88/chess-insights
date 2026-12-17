@@ -1,0 +1,251 @@
+// Lichess as a source: the profile, then the player's games, streamed newest first as lines of
+// JSON, one request at a time.
+//
+// Lichess has no monthly archives. Its export takes `since` and `until`, which filter by when a
+// game was created, so a month here is the month a game was created in, and the games this
+// browser lacks are asked for as runs of months: one request per run, usually one in all. As the
+// stream passes from one month to an older one, the newer is complete and is kept at once, so a
+// stream that is cut off, stopped or reloaded loses only the month it was in.
+//
+// A month is finished, and never asked for again, once it is over and no game created in it is
+// still being played: a correspondence game can last for months, so the export is asked for
+// games still in progress too, only to know which months to leave open.
+//
+// Lichess asks for one request at a time and, after a 429, a minute's wait. The client keeps to
+// both. Its export sends a set number of games a second, more of a player's own games to a player
+// who has signed in (docs/DATA.md has Lichess's figures), so a token is used when there is one.
+
+import type { LichessGame, LichessUser } from '../core/lichess-types.ts';
+import { fromLichess } from '../core/record.ts';
+import type { GameDetail, GameRecord, Profile } from '../core/types.ts';
+import { Failed } from './client.ts';
+import { firstOpen, monthIndex, monthStart, ymOf } from './months.ts';
+import type { MonthEntry } from './store.ts';
+import { inOrder, keep, type Feed, type Outcome, type SourceEnv } from './source.ts';
+
+/** Lichess, or a stand-in for it: where its API and its sign-in live. */
+export const LICHESS = 'https://lichess.org';
+
+/** How often a stream cut off in the middle is asked for again, from where it stopped. */
+const CUT_RETRIES = [1000, 2000, 4000];
+
+/** The profile's fields the report shows. */
+function profileOf(u: LichessUser): Profile {
+  const p: Profile = { username: typeof u.username === 'string' ? u.username : u.id };
+  if (typeof u.title === 'string' && u.title) p.title = u.title;
+  if (typeof u.url === 'string' && u.url.startsWith('https://lichess.org/')) p.url = u.url;
+  if (typeof u.createdAt === 'number') p.joined = Math.floor(u.createdAt / 1000);
+  return p;
+}
+
+/** Runs of months to ask for, newest first: each run newest month first, as [newest, oldest]. */
+export function runsOf(months: readonly number[]): [number, number][] {
+  const runs: [number, number][] = [];
+  for (const m of [...months].sort((a, b) => b - a)) {
+    const last = runs[runs.length - 1];
+    if (last?.[1] === m + 1) last[1] = m;
+    else runs.push([m, m]);
+  }
+  return runs;
+}
+
+/** Lines of text from a body as it arrives. A last line with no end is given too. */
+async function* lines(body: ReadableStream<Uint8Array>): AsyncGenerator<string> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let rest = '';
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      rest += decoder.decode(value, { stream: true });
+      const parts = rest.split('\n');
+      rest = parts.pop()!;
+      for (const p of parts) yield p;
+    }
+    rest += decoder.decode();
+    if (rest) yield rest;
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+/**
+ * Bring an account up to date. `name` is the username in lower case; `site` is Lichess's address
+ * or a stand-in's. `have` holds the months this browser has. `token` is the visitor's sign-in, if
+ * any. Rejects with an AbortError when the signal stops it.
+ */
+export async function syncLichess(
+  name: string,
+  site: string,
+  have: ReadonlyMap<string, MonthEntry>,
+  env: SourceEnv,
+  signal: AbortSignal,
+  feed: Feed,
+  token?: string,
+): Promise<Outcome> {
+  const account = `lichess:${name}`;
+  const auth: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+  let user: LichessUser;
+  try {
+    user = (await env.client.json(`${site}/api/user/${encodeURIComponent(name)}`, {
+      signal,
+      fresh: true,
+      headers: auth,
+      onWait: (w) => feed.waiting(w),
+    })) as LichessUser;
+  } catch (e) {
+    if (!(e instanceof Failed)) throw e;
+    if (e.trouble === 'not-found') return { end: 'missing' };
+    return { end: 'trouble', why: e.trouble, failed: e };
+  } finally {
+    feed.waiting(null);
+  }
+  if (typeof user !== 'object' || user === null) return { end: 'missing' };
+  if (user.disabled) return { end: 'closed' };
+  const profile = profileOf(user);
+  feed.profile(profile);
+
+  const now = env.now();
+  const last = monthIndex(now);
+  // An account's games are no older than the account. Without a date, Lichess's first year.
+  const first = Math.min(
+    last,
+    monthIndex(typeof user.createdAt === 'number' ? user.createdAt : Date.UTC(2010, 0)),
+  );
+  const open = firstOpen(now);
+  const all: number[] = [];
+  for (let i = last; i >= first; i--) all.push(i);
+  const plan = all.map(ymOf);
+  feed.plan(plan);
+  // The month list is kept too, so that a reload can say "12 of 39 months" before Lichess answers.
+  await env.store.putAccount(account, { profile, at: now, plan }).catch(() => undefined);
+  const runs = runsOf(all.filter((i) => !have.get(ymOf(i))?.done));
+
+  for (const [newest, oldest] of runs) {
+    // The newest month in this run that is not complete yet: where a stream that was cut picks up.
+    let top = newest;
+    for (let cut = 0; top >= oldest; cut++) {
+      const q = new URLSearchParams({
+        moves: 'true',
+        clocks: 'true',
+        opening: 'true',
+        accuracy: 'true',
+        lastFen: 'true',
+        ongoing: 'true',
+        finished: 'true',
+        sort: 'dateDesc',
+      });
+      // A millisecond before the month, and the first millisecond of the next: whether Lichess counts
+      // its bounds in or out, every game of the run's months is sent. One from a month either side
+      // can come too, and is left out below. An account's first month needs no `since`, its newest no `until`.
+      if (oldest > first) q.set('since', String(monthStart(oldest) - 1));
+      if (top < last) q.set('until', String(monthStart(top + 1)));
+      let reading: {
+        answer: { body: ReadableStream<Uint8Array> | null; text(): Promise<string> };
+        done(): void;
+      };
+      try {
+        reading = await env.client.open(
+          `${site}/api/games/user/${encodeURIComponent(name)}?${q.toString()}`,
+          {
+            signal,
+            fresh: true,
+            headers: { Accept: 'application/x-ndjson', ...auth },
+            onWait: (w) => feed.waiting(w),
+          },
+        );
+      } catch (e) {
+        if (!(e instanceof Failed)) throw e;
+        if (e.trouble === 'not-found') return { end: 'missing' };
+        return { end: 'trouble', why: e.trouble, failed: e };
+      } finally {
+        feed.waiting(null);
+      }
+
+      // The month being read, and what it has so far.
+      let at = top;
+      let g: GameRecord[] = [];
+      let d: GameDetail[] = [];
+      let v = 0;
+      let x = 0;
+      let playing = false;
+      const seen = new Set<string>();
+      /** The month being read is complete: keep it, and move to the one before. */
+      const finish = async (): Promise<void> => {
+        const sorted = inOrder(g, d);
+        const entry: MonthEntry = { g: sorted.g, v, x, done: at < open && !playing, at: env.now() };
+        await keep(env, account, ymOf(at), entry, sorted.d);
+        feed.month(ymOf(at), entry);
+        at--;
+        top = at;
+        g = [];
+        d = [];
+        v = 0;
+        x = 0;
+        playing = false;
+        seen.clear();
+      };
+      let broken = false;
+      try {
+        const body = reading.answer.body;
+        const source = body
+          ? lines(body)
+          : (async function* () {
+              yield* (await reading.answer.text()).split('\n');
+            })();
+        for await (const line of source) {
+          if (!line.trim()) continue;
+          let game: LichessGame;
+          try {
+            game = JSON.parse(line) as LichessGame;
+          } catch {
+            // A line cut off by a dropped connection is the end of what arrived.
+            broken = true;
+            break;
+          }
+          const created = typeof game?.createdAt === 'number' ? monthIndex(game.createdAt) : NaN;
+          if (!(created <= at && created >= oldest)) continue;
+          while (at > created) await finish();
+          if (typeof game.id === 'string') {
+            if (seen.has(game.id)) continue;
+            seen.add(game.id);
+          }
+          if (game.status === 'started' || game.status === 'created') {
+            playing = true;
+            continue;
+          }
+          const k = fromLichess(game, name);
+          if (k === 'variant') v++;
+          else if (k === 'unreadable' || k === 'undated') x++;
+          else if (typeof k !== 'string') {
+            g.push(k.rec);
+            d.push(k.det);
+          }
+        }
+      } catch {
+        if (signal.aborted) throw new DOMException('The request was stopped.', 'AbortError');
+        broken = true;
+      } finally {
+        reading.done();
+      }
+      if (!broken) {
+        while (at >= oldest) await finish();
+        break;
+      }
+      if (cut >= CUT_RETRIES.length)
+        return {
+          end: 'trouble',
+          why: 'no-answer',
+          failed: new Failed('no-answer', 200, `${site}/api/games/user/${name}`),
+        };
+      feed.waiting({ trouble: 'no-answer', ms: CUT_RETRIES[cut], attempt: cut + 1 });
+      try {
+        await env.sleep(CUT_RETRIES[cut], signal);
+      } finally {
+        feed.waiting(null);
+      }
+    }
+  }
+  return { end: 'done' };
+}

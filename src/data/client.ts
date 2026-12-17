@@ -107,6 +107,12 @@ export interface ClientDeps {
   sleep(ms: number, signal: AbortSignal): Promise<void>;
   /** The policy for a host ("api.chess.com", "lichess.org"). An address with no host, on the site's own server, asks for "". */
   policy(host: string): Policy;
+  /**
+   * Which site an address is on, for the line of requests, the policy and the turn. The host of
+   * the address when left out. Development serves both stand-ins from one host, and names them
+   * apart with this, so that the two sites keep separate lines there as they do in a browser.
+   */
+  hostOf?(url: string): string;
   /** After the last 'no-answer': ask the site's own server for a small file. true when it answered. Optional. */
   probe?(): Promise<boolean>;
   /** Wait until this tab may ask `host`; resolves to a function that gives the turn back. It is taken once a request has this tab's line, and kept through every attempt and wait. Optional: without it, only this tab's own requests are put in line. See `leaseTurn`. */
@@ -235,7 +241,7 @@ export function createClient(deps: ClientDeps): Client {
 
   async function go(url: string, ask: Ask, stream: boolean): Promise<Got> {
     const { signal } = ask;
-    const host = hostOf(url);
+    const host = deps.hostOf ? deps.hostOf(url) : hostOf(url);
     const policy = deps.policy(host);
     const init: FetchInit = {
       method: ask.method || 'GET',
@@ -342,6 +348,13 @@ export function createClient(deps: ClientDeps): Client {
 }
 
 /**
+ * How long a tab's turn to ask a site lasts unless it is renewed, in ms. A tab that closes without
+ * giving its turn back holds the site this long at most. A page that closes or reloads names its
+ * worker as gone (`gone` in the protocol), and its turn is given back at once.
+ */
+export const LEASE_MS = 15000;
+
+/**
  * A `turn` on the store's lease: take the host's lease for `ms`; while another tab holds it, wait
  * `every` ms and try again; while held, renew it every ms/3 until given back, so that a long
  * answer (Lichess's export) keeps it. A store that cannot keep the lease (a full disk, say) does
@@ -352,7 +365,7 @@ export function leaseTurn(
   tab: string,
   now: () => number,
   sleep: ClientDeps['sleep'],
-  ms = 30000,
+  ms = LEASE_MS,
   every = 1000,
 ): NonNullable<ClientDeps['turn']> {
   const take = (host: string): Promise<boolean> => {
@@ -388,3 +401,46 @@ export function leaseTurn(
     return give;
   };
 }
+
+/** The two timer functions `sleep` is built on. Tests pass a clock of their own. */
+export interface Timers {
+  setTimeout: (fn: () => void, ms: number) => unknown;
+  clearTimeout: (id: unknown) => void;
+}
+
+/** A `sleep` on the given timers: wait, or reject with the signal's AbortError if it stops first. */
+export const makeSleep =
+  (timers: Timers): ClientDeps['sleep'] =>
+  (ms, signal) =>
+    new Promise((res, rej) => {
+      if (signal.aborted) return rej(stopped(signal));
+      const stop = (): void => {
+        timers.clearTimeout(t);
+        rej(stopped(signal));
+      };
+      const t = timers.setTimeout(() => {
+        signal.removeEventListener('abort', stop);
+        res();
+      }, ms);
+      signal.addEventListener('abort', stop);
+    });
+
+/** Wait, on the global timers. */
+export const sleep = makeSleep({
+  setTimeout: (fn, ms) => setTimeout(fn, ms),
+  clearTimeout: (id) => clearTimeout(id as ReturnType<typeof setTimeout>),
+});
+
+/**
+ * A fetch that asks only the machine the page came from. Development mode uses it: there the site
+ * talks to the stand-ins for chess.com and Lichess that the development server provides, and a
+ * request for any other origin is refused before it is made. A cloud machine must never send
+ * chess.com or Lichess a request, and this makes that the default. `here` is the address the
+ * script itself was loaded from.
+ */
+export const sameOriginOnly =
+  (fetch: Fetch, here: string): Fetch =>
+  (url, init) =>
+    new URL(url, here).origin === new URL(here).origin
+      ? fetch(url, init)
+      : Promise.reject(new TypeError('Development mode talks to the stand-ins only.'));

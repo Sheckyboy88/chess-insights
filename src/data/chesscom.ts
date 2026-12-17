@@ -1,0 +1,117 @@
+// chess.com as a source: the profile, the list of monthly archives, then each month this browser
+// does not have, newest first, one request at a time.
+//
+// A finished month never changes, so once it is kept it is never asked for again. The month in
+// progress is asked for again on each visit, and asked for conditionally: `fresh` makes the
+// browser revalidate the copy it has (If-None-Match, from its own cache), which chess.com answers
+// with a 304 and no body when nothing has changed. A hand-set If-None-Match header would make the
+// browser ask chess.com's permission first (a CORS preflight), which chess.com may not answer.
+//
+// The profile and the list of months are asked for the same way: they change, but rarely.
+
+import { fromChessCom } from '../core/record.ts';
+import type { ArchiveGame, GameDetail, GameRecord } from '../core/types.ts';
+import { Failed, type Ask } from './client.ts';
+import { planMonths } from './months.ts';
+import type { MonthEntry } from './store.ts';
+import { cleanProfile, inOrder, keep, type Feed, type Outcome, type SourceEnv } from './source.ts';
+
+/** A month as chess.com sent it, read into records and details. Games that are not the player's, or not finished, are not counted. */
+export function readMonth(
+  body: unknown,
+  me: string,
+  done: boolean,
+  at: number,
+): { m: MonthEntry; d: GameDetail[] } {
+  const list: unknown =
+    typeof body === 'object' && body !== null ? (body as { games?: unknown }).games : null;
+  const g: GameRecord[] = [];
+  const d: GameDetail[] = [];
+  let v = 0;
+  let x = 0;
+  for (const raw of Array.isArray(list) ? (list as unknown[]) : []) {
+    const k = fromChessCom(raw as ArchiveGame, me);
+    if (k === 'variant') v++;
+    else if (k === 'unreadable' || k === 'undated') x++;
+    else if (typeof k !== 'string') {
+      g.push(k.rec);
+      d.push(k.det);
+    }
+  }
+  const sorted = inOrder(g, d);
+  return { m: { g: sorted.g, v, x, done, at }, d: sorted.d };
+}
+
+/**
+ * Bring an account up to date. `name` is the username in lower case. `api` is chess.com's public
+ * API ("https://api.chess.com/pub"), or a stand-in for it. `have` holds the months this browser
+ * has already. Rejects with an AbortError when the signal stops it.
+ */
+export async function syncChessCom(
+  name: string,
+  api: string,
+  have: ReadonlyMap<string, MonthEntry>,
+  env: SourceEnv,
+  signal: AbortSignal,
+  feed: Feed,
+): Promise<Outcome> {
+  const account = `chess.com:${name}`;
+  const base = `${api}/player/${encodeURIComponent(name)}`;
+  const ask = (fresh: boolean): Ask => ({ signal, fresh, onWait: (w) => feed.waiting(w) });
+  const get = async (url: string, fresh: boolean): Promise<unknown> => {
+    try {
+      return await env.client.json(url, ask(fresh));
+    } finally {
+      feed.waiting(null);
+    }
+  };
+
+  let profile: unknown;
+  let list: unknown;
+  try {
+    profile = await get(base, true);
+    feed.profile(cleanProfile(profile));
+    list = ((await get(`${base}/games/archives`, true)) as { archives?: unknown } | null)?.archives;
+  } catch (e) {
+    if (!(e instanceof Failed)) throw e;
+    if (e.trouble === 'not-found') return { end: 'missing' };
+    return { end: 'trouble', why: e.trouble, failed: e };
+  }
+  const archives = Array.isArray(list)
+    ? (list as unknown[]).filter((u): u is string => typeof u === 'string')
+    : [];
+  // A month is asked for at the address the account's own list would give it, and only a month
+  // that list names: an entry that does not end in a month is not asked for at all.
+  const months = planMonths(archives, name, new Date(env.now()))
+    .filter((m) => /^\d{4}\/\d\d$/.test(m.ym))
+    .sort((a, b) => b.idx - a.idx);
+  if (!months.length) return { end: 'empty' };
+  feed.plan(months.map((m) => m.ym));
+  // The list of months is kept too, so that a reload can say how many there are before it asks.
+  await env.store
+    .putAccount(account, { profile: cleanProfile(profile), at: env.now(), plan: months.map((m) => m.ym) })
+    .catch(() => undefined);
+
+  let inARow = 0;
+  for (const m of months) {
+    if (have.get(m.ym)?.done) continue;
+    let body: unknown;
+    try {
+      body = await get(`${base}/games/${m.ym}`, !m.cache);
+    } catch (e) {
+      if (!(e instanceof Failed)) throw e;
+      // A refusal, or a request to slow down that every wait has not answered, is about the site
+      // and not the month: stop at once.
+      if (e.trouble === 'refused' || e.trouble === 'blocked' || e.trouble === 'slow-down')
+        return { end: 'trouble', why: e.trouble, failed: e };
+      feed.failed(m.ym);
+      if (++inARow >= 2) return { end: 'trouble', why: 'twice', failed: e };
+      continue;
+    }
+    inARow = 0;
+    const { m: entry, d } = readMonth(body, name, m.cache, env.now());
+    await keep(env, account, m.ym, entry, d);
+    feed.month(m.ym, entry);
+  }
+  return { end: 'done' };
+}

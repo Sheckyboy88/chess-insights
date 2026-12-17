@@ -423,3 +423,29 @@ export function openStore(
     }
   });
 }
+
+/**
+ * A store to hand out at once, whose every call waits for the store `p` gives. A worker starts
+ * answering before its database has opened. `kept` is true until the store is there, and then its own.
+ */
+export function lazyStore(p: Promise<Store>): Store {
+  let s: Store | null = null;
+  void p.then((x) => {
+    s = x;
+  });
+  return {
+    get kept() {
+      return s ? s.kept : true;
+    },
+    months: (a) => p.then((x) => x.months(a)),
+    details: (a, yms) => p.then((x) => x.details(a, yms)),
+    put: (a, ym, m, d) => p.then((x) => x.put(a, ym, m, d)),
+    account: (a) => p.then((x) => x.account(a)),
+    putAccount: (a, e) => p.then((x) => x.putAccount(a, e)),
+    drop: (a) => p.then((x) => x.drop(a)),
+    get: (k) => p.then((x) => x.get(k)),
+    set: (k, v) => p.then((x) => x.set(k, v)),
+    lease: (site, tab, now, until) => p.then((x) => x.lease(site, tab, now, until)),
+    release: (site, tab) => p.then((x) => x.release(site, tab)),
+  };
+}

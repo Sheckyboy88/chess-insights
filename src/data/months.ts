@@ -1,4 +1,4 @@
-// Which monthly archives to fetch, and which of them may be kept in the cache.
+// Months: which monthly archives to fetch, and which months are finished and will not change.
 
 export interface MonthPlan {
   /** The archive's address, as chess.com lists it. */
@@ -14,11 +14,18 @@ export interface MonthPlan {
 }
 
 /**
- * The current month is never cached, and neither is the previous month during the
+ * The first month that is not finished at `now` (ms or a Date), as an index (year times 12 plus
+ * the month). The current month is never finished, and neither is the previous month during the
  * first two days of a month (UTC), while late results can still arrive.
  */
+export function firstOpen(now: Date | number): number {
+  const d = typeof now === 'number' ? new Date(now) : now;
+  return d.getUTCFullYear() * 12 + d.getUTCMonth() - (d.getUTCDate() <= 2 ? 1 : 0);
+}
+
+/** The months chess.com lists, each with whether it is finished at `now`. */
 export function planMonths(archives: readonly string[], user: string, now: Date): MonthPlan[] {
-  const cut = now.getUTCFullYear() * 12 + now.getUTCMonth() - (now.getUTCDate() <= 2 ? 1 : 0);
+  const cut = firstOpen(now);
   return archives.map((url) => {
     // The old page called `url.match` here, so an entry that is not text (a number, say,
     // in a list that chess.com never sends) stopped the whole load with the engine's own
@@ -37,3 +44,22 @@ export function monthOf(t: number): string {
   const d = new Date(t * 1000);
   return `${d.getUTCFullYear()}/${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
 }
+
+/** The month of a time in ms, as an index: year times 12 plus the month, from 0. */
+export const monthIndex = (ms: number): number => {
+  const d = new Date(ms);
+  return d.getUTCFullYear() * 12 + d.getUTCMonth();
+};
+
+/** A month's index as "YYYY/MM". */
+export const ymOf = (idx: number): string =>
+  `${Math.floor(idx / 12)}/${String((idx % 12) + 1).padStart(2, '0')}`;
+
+/** "YYYY/MM" as a month's index, or NaN. */
+export const indexOf = (ym: string): number => {
+  const m = /^(\d{4})\/(\d\d)$/.exec(ym);
+  return m ? +m[1] * 12 + (+m[2] - 1) : NaN;
+};
+
+/** The first millisecond of a month, from its index. */
+export const monthStart = (idx: number): number => Date.UTC(Math.floor(idx / 12), idx % 12, 1);
