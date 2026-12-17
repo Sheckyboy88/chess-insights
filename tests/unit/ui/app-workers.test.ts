@@ -16,7 +16,7 @@ import { LEASE_MS } from '../../../src/data/client.ts';
 import type { EngineGame, FromWorker, Strip, ToWorker } from '../../../src/data/protocol.ts';
 import type { Engine } from '../../../src/engine/engine.ts';
 import { pkceChallenge } from '../../../src/fixtures/mock-lichess.ts';
-import { GONE_KEY, SAMPLE_USER, startApp } from '../../../src/ui/app.ts';
+import { GONE_KEY, PIECE, SAMPLE_USER, startApp } from '../../../src/ui/app.ts';
 import { filtersView } from '../../../src/ui/filters-html.ts';
 import { boot } from '../../../src/ui/first-paint.ts';
 import { RECENT_KEY, type Recent } from '../../../src/ui/recent.ts';
@@ -139,6 +139,14 @@ interface Options {
   /** localStorage throws when touched. */
   blocked?: boolean;
   engine?: Partial<Engine>;
+  /** What the page leaves for later (setTimeout), kept here for the test to run. Otherwise it never runs. */
+  later?: Later[];
+}
+
+/** Something the page left for later: what to do, and after how many ms. */
+interface Later {
+  fn: () => void;
+  ms: number;
 }
 
 function open(search = '', o: Options = {}): Opened {
@@ -223,7 +231,10 @@ function open(search = '', o: Options = {}): Opened {
           navigate: (url) => navigated.push(url),
           lichess: LICHESS,
           now: () => time,
-          setTimeout: () => 0,
+          setTimeout: (fn, ms) => {
+            o.later?.push({ fn, ms });
+            return 0;
+          },
           onResize: () => undefined,
           log: (line) => logs.push(line),
           loader: connect(loader),
@@ -1018,8 +1029,8 @@ describe('the keyboard', () => {
     chip.click();
     p.loader.say(report(1, 'Anna', { f: { ...F0, cls: 'blitz' } }));
     const now = p.el('[data-cls="blitz"]');
-    // A new button, checked now, and the keyboard is on it.
-    expect(now).not.toBe(chip);
+    // The same button, checked now, and the keyboard is still on it.
+    expect(now).toBe(chip);
     expect(now.getAttribute('aria-checked')).toBe('true');
     expect(p.doc.activeElement).toBe(now);
   });
@@ -1030,8 +1041,56 @@ describe('the keyboard', () => {
     const copy = p.el('#copy');
     copy.focus();
     p.loader.say(report(1, 'Anna', { games: [...GAMES, ...GAMES.slice(0, 1)] }));
-    expect(p.el('#copy')).not.toBe(copy);
+    // The very button: one put in its place would lose a key pressed at that moment.
+    expect(p.el('#copy')).toBe(copy);
     expect(p.focused()).toBe('copy');
+  });
+
+  it('stays on the "Remove" of an account when accounts above it change, and never moves to another account’s', () => {
+    const p = started('?u=anna&u=ben&u=cara');
+    p.loader.say(report(1, [chess('anna'), chess('ben'), chess('cara')]));
+    const ben = p.el('[data-drop="chess.com:ben"]');
+    ben.focus();
+    // anna is taken out with the mouse, which leaves the keyboard where it was.
+    p.click('[data-drop="chess.com:anna"]');
+    p.loader.say(report(2, [chess('ben'), chess('cara')], { final: false }));
+    expect(p.doc.activeElement).toBe(ben);
+    expect(p.doc.querySelectorAll('[data-drop]')).toHaveLength(2);
+  });
+
+  it('goes to the button that adds an account when the "Remove" it was on has gone, and never to another account’s', () => {
+    const p = started('?u=anna&u=ben&u=cara');
+    p.loader.say(report(1, [chess('anna'), chess('ben'), chess('cara')]));
+    p.el('[data-drop="chess.com:ben"]').focus();
+    p.click('[data-drop="chess.com:ben"]');
+    expect(names(p.loader)).toEqual(['anna+ben+cara', 'anna+cara']);
+    p.loader.say(report(2, [chess('anna'), chess('cara')]));
+    expect(p.doc.querySelector('[data-drop="chess.com:ben"]')).toBeNull();
+    expect(p.focused()).toBe('add-open');
+  });
+
+  it('goes to the name at the top when a "Remove" has gone and the report has no room for another account', () => {
+    const p = started('?u=anna&u=ben&u=cara&u=dan');
+    p.loader.say(report(1, [chess('anna'), chess('ben'), chess('cara'), chess('dan')]));
+    p.el('[data-drop="chess.com:dan"]').focus();
+    p.loader.say(report(1, [chess('anna'), chess('ben'), chess('cara'), chess('eve')]));
+    expect(p.doc.querySelector('#add-open')).toBeNull();
+    expect(p.doc.activeElement).toBe(p.el('#who h2'));
+  });
+
+  it('goes to the engine check’s button when what it was on in the body of the report has gone, and the page carries on', () => {
+    const p = started('?u=anna');
+    p.loader.say(report(1, 'Anna', { final: false }));
+    // Something in the body that a report drawn again does not have, as an engine check's
+    // "Open game" link is not in the report the worker writes.
+    p.el('#headline').insertAdjacentHTML(
+      'afterend',
+      '<a href="https://example.test/game/1" id="gone">Open game</a>',
+    );
+    p.el('#gone').focus();
+    p.loader.say(report(1, 'Anna'));
+    expect(p.status()).toBe('');
+    expect(p.focused()).toBe('eng-go');
   });
 
   it('is moved into the box when the form that adds an account opens', () => {
@@ -1048,14 +1107,18 @@ describe('the report as the worker writes it', () => {
     p.loader.say(report(1, 'Anna', { final: false }));
     expect(p.status()).toBe('');
     expect(p.el('#report').hidden).toBe(false);
-    const who = p.el('#who h2');
-    const body = p.el('#headline');
+    const who = p.el('#who');
+    const top = who.innerHTML;
+    const headline = p.el('#headline');
+    const seen = new p.window.MutationObserver(() => undefined);
+    seen.observe(who, { subtree: true, childList: true, characterData: true });
     p.loader.say(report(1, 'Anna'));
-    // The same names and games: the top is the same element. The body changed: findings now.
-    expect(p.el('#who h2')).toBe(who);
-    expect(p.el('#headline')).not.toBe(body);
-    expect(p.el('#headline').textContent).not.toBe('Findings come once every game is in.');
-    expect(body.textContent).toBe('Findings come once every game is in.');
+    // The same names and games: the top is not touched. The body changed: findings now, written
+    // into the headline that was there.
+    expect(seen.takeRecords()).toEqual([]);
+    expect(who.innerHTML).toBe(top);
+    expect(p.el('#headline')).toBe(headline);
+    expect(headline.textContent).not.toBe('Findings come once every game is in.');
   });
 
   it('is remembered, and logged, only once it is final', () => {
@@ -1090,10 +1153,13 @@ describe('the report as the worker writes it', () => {
   });
 
   it('says on the rating chart that the peak is the peak so far while games arrive, and the peak once all are in', () => {
-    const p = started('?u=anna');
+    const later: Later[] = [];
+    const p = started('?u=anna', { later });
     p.loader.say(report(1, 'Anna', { final: false }));
+    runLater(later, p.el('#body'));
     expect(p.el('#rchart svg').innerHTML).toMatch(/>Peak so far: \d+<\/text>/);
     p.loader.say(report(1, 'Anna'));
+    runLater(later, p.el('#body'));
     expect(p.el('#rchart svg').innerHTML).toMatch(/>Peak \d+<\/text>/);
     expect(p.el('#rchart svg').innerHTML).not.toContain('so far');
   });
@@ -1132,8 +1198,10 @@ describe('the report as the worker writes it', () => {
 
   it('keeps an engine check that is running while the report around it is drawn again from part of the games, until the check finds that its report was replaced and says it stopped', async () => {
     let loaded = (): void => undefined;
+    const later: Later[] = [];
     const p = started('?u=anna', {
       engine: { loaded: false, load: () => new Promise<void>((r) => (loaded = r)) },
+      later,
     });
     p.loader.say(report(1, 'Anna'));
     p.click('#eng-go');
@@ -1168,6 +1236,7 @@ describe('the report as the worker writes it', () => {
     );
     // Once every game is in, the report is drawn whole, with an engine check of its own games.
     p.loader.say(report(2, career, { games: more }));
+    runLater(later, p.el('#body'));
     expect(p.el('#eng-go').textContent).toBe('Run engine check');
   });
 
@@ -1210,6 +1279,207 @@ describe('the report as the worker writes it', () => {
     expect(p.status()).toBe("Couldn't load games. anna hasn't finished any games on chess.com yet.Try again");
     expect(p.strip().shown).toBe(false);
     expect(p.el('#report').hidden).toBe(true);
+  });
+});
+
+/** Openings enough for a full table of them, for each color. */
+const OPENINGS = (
+  'Italian-Game Sicilian-Defense French-Defense Caro-Kann-Defense Ruy-Lopez-Opening Queens-Gambit ' +
+  'Kings-Indian-Defense English-Opening Scandinavian-Defense Pirc-Defense Dutch-Defense London-System ' +
+  'Slav-Defense Nimzo-Indian-Defense Grunfeld-Defense Kings-Gambit Vienna-Game Scotch-Game'
+).split(' ');
+
+/** Games enough, and varied enough, for a report too large to put in the page in one piece. */
+const MANY: SessionGame[] = sessions(
+  Array.from({ length: 600 }, (_, i) =>
+    record({
+      r: ([1, 0, 0.5, 0] as const)[i % 4],
+      c: i % 2 ? 'w' : 'b',
+      t: Date.UTC(2024, 0, 1) / 1000 + i * 86_400,
+      e: OPENINGS[(i >> 1) % OPENINGS.length],
+      p: `${['e4', 'd4', 'c4', 'Nf3'][(i >> 1) % 4]} e5 Nf3 Nc6`,
+      tc: ['60', '180', '300', '600'][i % 4],
+      k: ['bullet', 'blitz', 'blitz', 'rapid'][i % 4],
+      m: ['resigned', 'checkmated', 'timeout', 'agreed'][i % 4],
+      me: 1100 + (i % 37) * 5,
+      op: 1100 + (i % 41) * 5,
+      n: 20 + (i % 80),
+    }),
+  ),
+).games;
+
+/** The elements in a part of the report, leaving out the rating chart the page draws. */
+const elements = (part: Element): number =>
+  part.getElementsByTagName('*').length -
+  (part.querySelector('#rchart svg')?.getElementsByTagName('*').length ?? 0);
+
+/** A part of the report as the worker wrote it: the chart's drawing taken out. */
+function undrawn(part: Element): string {
+  const copy = part.cloneNode(true) as Element;
+  const svg = copy.querySelector('#rchart svg');
+  if (svg) {
+    svg.textContent = '';
+    svg.removeAttribute('viewBox');
+    svg.removeAttribute('height');
+  }
+  return copy.innerHTML;
+}
+
+/** Run what the page left for later, in order, until nothing is left. Gives back what each added to `part`. */
+function runLater(later: Later[], part: Element): number[] {
+  const added: number[] = [];
+  while (later.length) {
+    const next = later.shift()!;
+    expect(next.ms).toBe(0);
+    const before = elements(part);
+    next.fn();
+    added.push(elements(part) - before);
+  }
+  return added;
+}
+
+describe('a report too large for one piece', () => {
+  it(`is put in the page ${PIECE} elements at a time at most, each piece in a task of its own, and ends as the worker wrote it`, () => {
+    const later: Later[] = [];
+    const p = started('?u=anna', { later });
+    const m = report(1, 'Anna', { games: MANY }) as FromWorker & { type: 'report' };
+    const wrote = p.doc.createElement('div');
+    wrote.innerHTML = m.body;
+    expect(elements(wrote)).toBeGreaterThan(3 * PIECE);
+    p.loader.say(m);
+    const body = p.el('#body');
+    const first = elements(body);
+    const added = runLater(later, body);
+    expect(Math.max(first, ...added)).toBeLessThanOrEqual(PIECE);
+    expect(added.length).toBeGreaterThanOrEqual(3);
+    expect(undrawn(body)).toBe(wrote.innerHTML);
+    // The chart is drawn, in the card that came in a piece of its own.
+    expect(p.el('#rchart svg').firstChild).not.toBeNull();
+  });
+
+  it('draws the rating chart when its card comes in a later piece', () => {
+    const later: Later[] = [];
+    const p = started('?u=anna', { later });
+    const m = report(1, 'Anna', { games: MANY }) as FromWorker & { type: 'report' };
+    // A long list ahead of the cards, so that the first piece has no chart.
+    p.loader.say({ ...m, body: `<ol>${'<li>A line</li>'.repeat(2 * PIECE)}</ol>${m.body}` });
+    expect(p.doc.querySelector('#rchart')).toBeNull();
+    runLater(later, p.el('#body'));
+    expect(p.el('#rchart svg').firstChild).not.toBeNull();
+    expect(p.el('#rchart svg').getAttribute('viewBox')).toMatch(/^0 0 \d+ \d+$/);
+  });
+
+  it('holds the lines above the report that come while it is put in place, and draws the newest once it is whole', () => {
+    const later: Later[] = [];
+    const p = started('?u=anna', { later });
+    p.loader.say(strip(1, { line: 'Asking chess.com for January 2024…' }));
+    p.loader.say(report(1, 'Anna', { games: MANY, final: false }));
+    p.loader.say(strip(1, { line: 'Asking chess.com for February 2024…', say: 'February' }));
+    p.loader.say(strip(1, { phase: 'done', line: 'Every game is in.', say: 'Report ready: 600 games.' }));
+    // "Every game is in" is not said while part of the report is still to come.
+    expect(p.strip()).toMatchObject({ shown: true, line: 'Asking chess.com for January 2024…' });
+    expect(p.said()).toBe('');
+    later.shift()!.fn();
+    expect(p.strip().line).toBe('Asking chess.com for January 2024…');
+    runLater(later, p.el('#body'));
+    expect(p.strip()).toMatchObject({ shown: false, line: 'Every game is in.' });
+    expect(p.said()).toBe('Report ready: 600 games.');
+  });
+
+  it('draws the lines that waited once, as the newest, with the last thing one of them had to say', () => {
+    const later: Later[] = [];
+    const p = started('?u=anna', { later });
+    p.loader.say(report(1, 'Anna', { games: MANY, final: false }));
+    p.loader.say(
+      strip(1, { line: 'Asking chess.com for January 2024…', say: 'First report: 600 games so far.' }),
+    );
+    // In a tab in the background the browser slows the page's timers, and lines pile up.
+    for (let i = 0; i < 200; i++) p.loader.say(strip(1, { line: `Asking chess.com, ${i} months in…` }));
+    const line = p.el('#strip-line');
+    const seen = new p.window.MutationObserver(() => undefined);
+    seen.observe(line, { subtree: true, childList: true, characterData: true });
+    runLater(later, p.el('#body'));
+    expect(seen.takeRecords()).toHaveLength(1);
+    expect(p.strip().line).toBe('Asking chess.com, 199 months in…');
+    expect(p.said()).toBe('First report: 600 games so far.');
+  });
+
+  it('is replaced by a newer report that comes while it is still being put in place', () => {
+    const later: Later[] = [];
+    const p = started('?u=anna', { later });
+    p.loader.say(report(1, 'Anna', { games: MANY, final: false }));
+    later.shift()!.fn();
+    const newer = report(1, 'Anna', { games: MANY.slice(0, 500) }) as FromWorker & { type: 'report' };
+    p.loader.say(newer);
+    runLater(later, p.el('#body'));
+    const wrote = p.doc.createElement('div');
+    wrote.innerHTML = newer.body;
+    expect(undrawn(p.el('#body'))).toBe(wrote.innerHTML);
+    expect(p.el('#who').textContent).toContain('500 games');
+  });
+
+  it('is put away, with what was left of it, when another name is looked up', () => {
+    const later: Later[] = [];
+    const p = started('?u=anna', { later });
+    p.loader.say(report(1, 'Anna', { games: MANY, final: false }));
+    p.loader.say(strip(1, { phase: 'done', say: 'Report ready: 600 games.' }));
+    p.submit('ben');
+    const before = p.el('#body').innerHTML;
+    runLater(later, p.el('#body'));
+    expect(p.el('#body').innerHTML).toBe(before);
+    expect(p.el('#report').hidden).toBe(true);
+    expect(p.said()).toBe('');
+    // Ben's report is written afresh, a piece at a time: a report that was hidden is laid out
+    // afresh when it is shown, whatever it holds.
+    const ben = report(2, 'Ben', { games: MANY.slice(100) }) as FromWorker & { type: 'report' };
+    p.loader.say(ben);
+    expect(elements(p.el('#body'))).toBeLessThanOrEqual(PIECE);
+    runLater(later, p.el('#body'));
+    const wrote = p.doc.createElement('div');
+    wrote.innerHTML = ben.body;
+    expect(undrawn(p.el('#body'))).toBe(wrote.innerHTML);
+    expect(p.who()).toBe('Ben');
+  });
+
+  it('is put in place whole before an engine check starts, so that no piece still to come writes over the check', () => {
+    const later: Later[] = [];
+    const p = started('?u=anna', {
+      later,
+      engine: { loaded: false, load: () => new Promise(() => undefined) },
+    });
+    p.loader.say(report(1, 'Anna', { games: MANY.slice(0, 500) }));
+    runLater(later, p.el('#body'));
+    // Drawn again, for a filter, a piece at a time, the engine's card last.
+    const final = report(1, 'Anna', { games: MANY }) as FromWorker & { type: 'report' };
+    p.loader.say(final);
+    expect(later.length).toBeGreaterThan(0);
+    p.click('#eng-go');
+    const wrote = p.doc.createElement('div');
+    wrote.innerHTML = final.body;
+    const all = p.el('#body').cloneNode(true) as Element;
+    all.querySelector('#eng')!.replaceWith(wrote.querySelector('#eng')!.cloneNode(true));
+    expect(undrawn(all)).toBe(wrote.innerHTML);
+    runLater(later, p.el('#body'));
+    expect(p.el('#eng').textContent).toBe('Downloading the engine (7 MB, first time only)…');
+  });
+
+  it('keeps a list of filters the visitor is in while the report is drawn again, and hears a choice made in it', () => {
+    const p = started('?u=anna');
+    p.loader.say(report(1, 'Anna', { final: false, games: MANY.slice(0, 100) }));
+    const tc = p.el<HTMLSelectElement>('#f-tc');
+    tc.focus();
+    p.loader.say(report(1, 'Anna', { final: false, games: MANY.slice(0, 200) }));
+    expect(p.el('#f-tc')).toBe(tc);
+    expect(p.focused()).toBe('f-tc');
+    expect(tc.value).toBe('all');
+    tc.value = '600';
+    tc.dispatchEvent(new p.window.Event('change', { bubbles: true }));
+    expect(p.loader.sent[p.loader.sent.length - 1]).toEqual({
+      type: 'view',
+      id: 1,
+      f: { ...F0, tc: '600' },
+      now: NOW,
+    });
   });
 });
 

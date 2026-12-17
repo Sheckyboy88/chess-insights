@@ -32,6 +32,7 @@ import type { Connect } from '../worker/connect.ts';
 import { engineErrorHtml, enginePhaseHtml, engineResultHtml, type CheckedGame } from './engine-html.ts';
 import { acceptUsername, formSite, paintLoading, paintRecent, showStatus, takePage } from './first-paint.ts';
 import { ratingChart } from './rating-chart.ts';
+import { more, named, nameOf, patch, type Rest } from './patch.ts';
 import { labelOf, remember } from './recent.ts';
 import { sampleBannerHtml, sampleLookupHtml } from './sample-html.ts';
 import { authorize, PKCE_KEY, readPending, readSignIn, returned, signInText, TOKEN_KEY } from './sign-in.ts';
@@ -83,9 +84,34 @@ export const GONE_KEY = 'ci-gone';
 
 /**
  * Where the keyboard goes in a part of the report that is written again without the element it
- * was on: another account's "Remove", or the button that adds one; the chip for every game.
+ * was on, or one of the same name, in order of preference: the button that adds an account, or
+ * else the heading, and never another account's "Remove"; the chip for every game; the engine
+ * check's button, which is the only other control in the body of a report.
  */
-const NEAREST: Record<string, string> = { '#who': '.drop, #add-open', '#filters': '[data-cls="all"]' };
+const NEAREST: Record<string, string[]> = {
+  '#who': ['#add-open', 'h2'],
+  '#filters': ['[data-cls="all"]'],
+  '#body': ['#eng-go'],
+};
+
+/** The parts of the report the worker writes. */
+const PARTS = ['#who', '#filters', '#body'];
+
+/**
+ * How many elements of a part of the report are put in the page, or brought up to date, in one
+ * task. A large part, whether written from nothing (the first report of a lookup) or written again
+ * while games arrive, is done a piece at a time, each laid out in its own task, so that no task
+ * lays out the whole of a large report: on a phone that takes longer than a tenth of a second. A
+ * report of a few games is one piece.
+ */
+export const PIECE = 150;
+
+/**
+ * How many go in with the message that brings a part written from nothing, when the part is
+ * larger than a piece. The browser lays the first of a report out more slowly than the rest,
+ * choosing its fonts as it goes.
+ */
+export const FIRST = 40;
 
 /** Said when the page comes back from Lichess with a sign-in this tab did not start, or could not keep. */
 export const SIGN_IN_LOST =
@@ -154,6 +180,24 @@ export function startApp(env: AppEnv): void {
   };
   /** What was last written into each part of the report, so that an unchanged part is left alone. */
   const written = new Map<string, string>();
+  /** Parts of the report still being put in place, a piece at a time, with what is left of each. */
+  const unlaid = new Map<string, Rest>();
+  /** The task that puts the next piece in place, by number: a newer number forgets an older task. */
+  let laying = 0;
+  /**
+   * How many times the body of the report has been written. A part written again keeps its elements
+   * where it can, so an engine check knows its card was drawn again by this count, not by the card.
+   */
+  let bodyDrawn = 0;
+  /**
+   * The newest line above the report that came while the report was being put in place, drawn once
+   * it is whole, with the last thing a line among them had to say.
+   */
+  let heldStrip: { id: number; strip: Strip } | null = null;
+  /** The width the rating chart was last drawn at. */
+  let chartWidth = 0;
+  /** Whether what the last message put in place has been laid out. */
+  let laidOut = true;
 
   let look: Look | null = null;
   /**
@@ -217,8 +261,16 @@ export function startApp(env: AppEnv): void {
       }
       // Anything about a lookup that a newer one has replaced, or from the other worker, is dropped.
       if (!look || look.sample !== sample || m.id !== look.id) return;
-      if (m.type === 'strip') drawStrip(m.strip);
-      else if (m.type === 'no-report') noReport();
+      // While the report is still being put in place, the line above it waits: it would say that
+      // every game is in, and go, before the report has all of them on the page. Only the newest
+      // is kept, as drawing each in turn would end the same way: in a tab in the background, whose
+      // timers the browser slows, lines can pile up for minutes.
+      if (m.type === 'strip') {
+        if (unlaid.size) {
+          const say = m.strip.say || (heldStrip?.id === m.id ? heldStrip.strip.say : '');
+          heldStrip = { id: m.id, strip: { ...m.strip, say } };
+        } else drawStrip(m.strip);
+      } else if (m.type === 'no-report') noReport();
       else if (m.type === 'report') {
         try {
           showReport(m);
@@ -227,6 +279,7 @@ export function startApp(env: AppEnv): void {
         }
       } else if (m.type === 'error') {
         look.ended = true;
+        forgetPieces();
         hideStrip();
         $('#report')!.hidden = true;
         showStatus(doc, loadErrorHtml(m.message));
@@ -368,6 +421,7 @@ export function startApp(env: AppEnv): void {
     if (!opts.keep) {
       paintLoading(doc, sample ? sampleLookupHtml() : lookingUpHtml(labelOf(career)));
       written.clear();
+      forgetPieces();
       // The form that adds an account belongs to the report it was opened from.
       if ($('#add')?.hidden === false) showAdd(false);
       const said = $('#add-out');
@@ -542,27 +596,133 @@ export function startApp(env: AppEnv): void {
   }
 
   // ---------- the report ----------
-  /** Write a part of the report when it has changed, keeping the focus where it was. */
+  /** Forget the pieces still to be put in place, and the line above the report that waits for them. */
+  function forgetPieces(): void {
+    unlaid.clear();
+    laying++;
+    heldStrip = null;
+  }
+
+  /**
+   * Write a part of the report when it has changed, keeping what is still there (src/ui/patch.ts)
+   * and the keyboard where it was. A part too large for one task is finished in later ones.
+   */
   function write(sel: string, html: string): void {
     if (written.get(sel) === html) return;
     written.set(sel, html);
+    if (sel === '#body') bodyDrawn++;
     const box = $(sel)!;
-    const had = doc.activeElement && box.contains(doc.activeElement) ? doc.activeElement : null;
-    const key = had
-      ? had.id
-        ? `#${had.id}`
-        : (had as HTMLElement).dataset?.cls
-          ? `[data-cls="${(had as HTMLElement).dataset.cls}"]`
-          : ''
-      : '';
-    box.innerHTML = html;
-    if (!had) return;
-    // The keyboard stays where it was. When that is gone (an account's "Remove", say), it goes to
-    // the nearest thing that does the same kind of job, and never to nowhere.
-    const again =
-      (key && box.querySelector<HTMLElement>(key)) || box.querySelector<HTMLElement>(NEAREST[sel] || '');
-    if (again) focusOn(again);
-    else focusReport();
+    const keep = keyboardIn(sel, box);
+    unlaid.delete(sel);
+    const rest = patch(box, html, PIECE, box.firstChild ? PIECE : FIRST);
+    if (rest.length) {
+      unlaid.set(sel, rest);
+      layLater();
+    }
+    keep();
+  }
+
+  /**
+   * Note where the keyboard is in a part of the report that is about to be written, and give back
+   * what puts it back once the part is written: on the same element if it is still there.
+   */
+  function keyboardIn(sel: string, box: HTMLElement): () => void {
+    const active = doc.activeElement as HTMLElement | null;
+    const had = active && active !== box && box.contains(active) ? active : null;
+    if (!had) return () => undefined;
+    const name = nameOf(had);
+    return () => {
+      // The element the keyboard was on is still there, so the keyboard is too.
+      if (box.contains(had)) {
+        if (doc.activeElement !== had) focusOn(had);
+        return;
+      }
+      // It has gone. The keyboard goes to the element with its name (the same account's "Remove",
+      // the same chip), or else to the nearest thing that does no harm, and never to nowhere.
+      const again = (name && named(box, name)) || nearest(box, sel);
+      if (again) focusOn(again);
+      else focusReport();
+    };
+  }
+
+  function nearest(box: Element, sel: string): HTMLElement | null {
+    for (const s of NEAREST[sel] || []) {
+      const el = box.querySelector<HTMLElement>(s);
+      if (el) return el;
+    }
+    return null;
+  }
+
+  function layLater(): void {
+    const mine = ++laying;
+    env.setTimeout(() => {
+      if (mine === laying) layPiece();
+    }, 0);
+  }
+
+  /**
+   * Put the next piece of a part in place, and lay it out. What the message itself put in place
+   * is laid out first, in a task of its own. Once every part is whole, draw the lines that waited.
+   */
+  function layPiece(): void {
+    if (laidOut)
+      for (const [sel, rest] of unlaid) {
+        const keep = keyboardIn(sel, $(sel)!);
+        const left = more(rest, PIECE);
+        if (left.length) unlaid.set(sel, left);
+        else unlaid.delete(sel);
+        keep();
+        break;
+      }
+    laidOut = true;
+    layOut();
+    // The rating card may have come in with this piece. Its width is known now the page is laid out.
+    const svg = $('#rchart svg');
+    if (state.rating && svg && !svg.firstChild) drawRating();
+    if (unlaid.size) layLater();
+    else whole();
+  }
+
+  /**
+   * Have the browser lay out what has just been put in place, in this task. Left to the next
+   * frame, the layout of every piece put in place before it would come in one task.
+   */
+  function layOut(): void {
+    $('#report')!.getBoundingClientRect();
+  }
+
+  /**
+   * In a task of its own, have the browser lay out the report as it now is, and draw the chart if
+   * it is not drawn yet, or again if its box is no longer the width it was drawn at.
+   */
+  function fitChart(): void {
+    env.setTimeout(() => {
+      const box = $('#rchart');
+      if (!state.rating || !box || $('#report')!.hidden) return;
+      if (!box.querySelector('svg')?.firstChild || box.clientWidth !== chartWidth) drawRating();
+    }, 0);
+  }
+
+  /** Put in place now every piece still to come. */
+  function finishPieces(): void {
+    if (!unlaid.size) return;
+    for (const [sel, rest] of unlaid) {
+      const keep = keyboardIn(sel, $(sel)!);
+      more(rest, Infinity);
+      keep();
+    }
+    unlaid.clear();
+    laying++;
+    laidOut = true;
+    whole();
+  }
+
+  /** The report is whole: draw the line above it that waited, and fit the chart. */
+  function whole(): void {
+    const held = heldStrip;
+    heldStrip = null;
+    if (held && look && held.id === look.id) drawStrip(held.strip);
+    fitChart();
   }
 
   /** Put the keyboard on an element, making a heading able to take it first. */
@@ -579,7 +739,17 @@ export function startApp(env: AppEnv): void {
 
   function showReport(m: ReportParts & { id: number }): void {
     $('#status')!.hidden = true;
-    $('#report')!.hidden = false;
+    const report = $('#report')!;
+    if (report.hidden) {
+      // A report that was hidden is laid out afresh when it is shown, whatever it holds. So it is
+      // written afresh, which puts a large one in place a piece at a time.
+      for (const sel of PARTS) {
+        $(sel)!.textContent = '';
+        written.delete(sel);
+      }
+      unlaid.clear();
+    }
+    report.hidden = false;
     // The note above a sample counts its games, which grow while it is being built.
     const note = $('#sample-note');
     if (!state.sample) note?.remove();
@@ -595,13 +765,17 @@ export function startApp(env: AppEnv): void {
     if (!(engineOpen && !m.final && written.get('#body') !== undefined)) write('#body', m.body);
     state.rating = m.rating;
     state.final = m.final;
-    if (m.rating) drawRating();
+    // Drawn again at the width it had, which needs no layout: the layout of what was just written
+    // is left to a task of its own (layPiece, fitChart). A chart not drawn before is drawn there.
+    if (m.rating && chartWidth) drawRating(chartWidth);
     // The first final report ends the lookup. Drawn again for a filter, it is the same lookup.
     if (m.final && !look!.ended) {
       look!.ended = true;
       env.log(`[CI] ${m.games} games in ${((env.now() - look!.asked) / 1000).toFixed(1)}s`);
       if (!state.sample) rememberCareer(state.career);
     }
+    if (unlaid.size) laidOut = false;
+    else whole();
   }
 
   function rememberCareer(career: readonly Account[]): void {
@@ -616,14 +790,19 @@ export function startApp(env: AppEnv): void {
     look.send({ type: 'view', id: look.id, f: { ...state.f }, now: env.now() });
   }
 
-  function drawRating(): void {
+  /**
+   * Draw the rating chart, at `width`, or at the width its box has now. Reading that width has the
+   * browser lay out at once whatever has changed in the page.
+   */
+  function drawRating(width = 0): void {
     const R = state.rating;
     const box = $('#rchart');
     if (!R || !box) return;
     const svg = box.querySelector('svg')!;
     const tip = $('#rtip')!;
+    chartWidth = width || box.clientWidth;
     // While games arrive, the peak is the peak of the months that are in.
-    const chart = ratingChart(R, box.clientWidth, !state.final);
+    const chart = ratingChart(R, chartWidth, !state.final);
     const { W, H } = chart;
     svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
     svg.setAttribute('height', String(H));
@@ -665,13 +844,17 @@ export function startApp(env: AppEnv): void {
    */
   async function runEngine(): Promise<void> {
     const box = $('#eng')!;
+    const drawn = bodyDrawn;
     const want = Number($<HTMLSelectElement>('#eng-n')?.value) || 10;
     // A report is on the page, so a lookup has been started: the newest one is asked.
     const from = look!;
     /** Whether the check is still the report's to make. When it is not, a card still on the page says so. */
     const goOn = (): boolean => {
-      if (look === from && box.isConnected) return true;
-      if (box.isConnected) box.innerHTML = engineErrorHtml(REPORT_CHANGED);
+      // The card is the check's until the body around it is written again, even where the card
+      // itself is kept in place (patch.ts) and given the new report's own card.
+      const mine = drawn === bodyDrawn && box.isConnected;
+      if (look === from && mine) return true;
+      if (mine) box.innerHTML = engineErrorHtml(REPORT_CHANGED);
       return false;
     };
     const say = (t: string, pct?: number): void => {
@@ -926,8 +1109,12 @@ export function startApp(env: AppEnv): void {
     } else if (t.dataset.cls) {
       state.f.cls = t.dataset.cls;
       redraw();
-    } else if (t.id === 'eng-go') void runEngine();
-    else if (t.id === 'copy') {
+    } else if (t.id === 'eng-go') {
+      // The check writes into the report, so the report is put in place whole first: a piece of
+      // it still to come would write over the check.
+      finishPieces();
+      void runEngine();
+    } else if (t.id === 'copy') {
       const link = reportLink();
       // A file's games never leave this browser, so a link that names a file opens them only here.
       const file = state.career.some((a) => a.site === 'file');

@@ -76,6 +76,15 @@ interface Together {
   pool?: (g: SessionGame) => RatingPool;
 }
 
+/** How many games a career has, and when the first and the last ended, as `version` had them. */
+interface Counted {
+  version: number;
+  career: string;
+  games: number;
+  first: number;
+  last: number;
+}
+
 /** One account, as this worker holds it. */
 interface Held {
   account: Account;
@@ -148,6 +157,7 @@ export function createHost(
   /** Bumped whenever a month comes in, so the career's games are put together again. */
   let version = 0;
   let together: Together | null = null;
+  let counted: Counted | null = null;
   /** The file being read, with the id the page gave it: a "stop" with that id stops it, and so does a lookup. */
   let reading: { id: number; ac: AbortController } | null = null;
 
@@ -219,6 +229,42 @@ export function createHost(
     return together;
   }
 
+  /**
+   * How many games the career has, and when the first and the last ended: what the line above the
+   * report says of them. Counted from the months as they are, each game once, as `gamesOf` would
+   * count them. Putting the games together takes many times longer, and is done only to draw the
+   * report, at most every REDRAW_MS. The line goes out up to ten times as often (STRIP_MS).
+   */
+  function countOf(j: Job): Counted {
+    const career = j.career.map(keyOf).join(' ');
+    if (together?.version === version && together.career === career) {
+      const g = together.games;
+      return {
+        version,
+        career,
+        games: g.length,
+        first: g.length ? g[0].t : 0,
+        last: g.length ? g[g.length - 1].t : 0,
+      };
+    }
+    if (counted?.version === version && counted.career === career) return counted;
+    const seen = new Set<string>();
+    let games = 0;
+    let first = Infinity;
+    let last = -Infinity;
+    for (const a of j.career)
+      for (const m of held.get(keyOf(a))?.months.values() ?? [])
+        for (const g of m.g) {
+          if (g.u && seen.has(g.u)) continue;
+          seen.add(g.u);
+          games++;
+          if (g.t < first) first = g.t;
+          if (g.t > last) last = g.t;
+        }
+    counted = { version, career, games, first: games ? first : 0, last: games ? last : 0 };
+    return counted;
+  }
+
   const display = (h: Held): string =>
     h.account.site === 'file' ? h.file?.file || 'a PGN file' : h.profile?.username || h.account.name;
 
@@ -251,7 +297,7 @@ export function createHost(
     if (j !== job) return;
     forgetStrip(j);
     j.stripAt = env!.now();
-    const { games } = gamesOf(j);
+    const { games, first, last } = countOf(j);
     const signIn = j.running
       ? (j.career.find((a) => a.site === 'lichess' && held.get(keyOf(a))?.state === 'loading' && !j.signedIn)
           ?.name ?? '')
@@ -263,9 +309,9 @@ export function createHost(
         sample: !!env!.sample,
         running: j.running,
         accounts: lines(j),
-        first: games.length ? games[0].t : 0,
-        last: games.length ? games[games.length - 1].t : 0,
-        games: games.length,
+        first,
+        last,
+        games,
         say: j.say,
         signIn,
         signedOut: j.signedOut,
@@ -605,7 +651,7 @@ export function createHost(
     sendStrip(j);
     await Promise.all(j.career.map((a) => readStored(heldFor(a))));
     if (j !== job) return;
-    if (gamesOf(j).games.length) draw(j);
+    if (countOf(j).games) draw(j);
     // Nothing to draw yet. The page may still show the report of another career (an account
     // taken out of it), which has games this one has not: the page is told to put it away.
     else if (!j.same) post({ type: 'no-report', id: j.id });
