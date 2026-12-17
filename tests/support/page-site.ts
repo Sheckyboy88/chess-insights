@@ -284,7 +284,6 @@ export function openPage(v: Visit = {}, profile: Profile = newProfile()): Page {
       ...timers,
     }),
     onHide: () => undefined,
-    onShow: () => undefined,
     onStorage: () => undefined,
   };
 

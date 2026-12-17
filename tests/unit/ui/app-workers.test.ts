@@ -76,10 +76,8 @@ interface Hands {
   copied: string[];
   /** What the engine was asked: one entry for each position, as its moves. */
   positions: string[];
-  /** The page goes away (pagehide). */
-  hide: () => void;
-  /** The page comes back from the back-forward cache (pageshow, persisted). */
-  show: () => void;
+  /** The page goes away (pagehide): for good, or `kept` in the back-forward cache (persisted). */
+  hide: (kept?: boolean) => void;
   /** Another tab changed a value in localStorage. */
   storageEvent: (key: string | null) => void;
   /** Move the clock on. */
@@ -162,8 +160,7 @@ function open(search = '', o: Options = {}): Opened {
   const copied: string[] = [];
   const positions: string[] = [];
   const on = {
-    hide: [] as (() => void)[],
-    show: [] as (() => void)[],
+    hide: [] as ((kept: boolean) => void)[],
     storage: [] as ((k: string | null) => void)[],
   };
   let time = NOW;
@@ -204,8 +201,7 @@ function open(search = '', o: Options = {}): Opened {
     navigated,
     copied,
     positions,
-    hide: () => on.hide.forEach((f) => f()),
-    show: () => on.show.forEach((f) => f()),
+    hide: (kept = false) => on.hide.forEach((f) => f(kept)),
     storageEvent: (k) => on.storage.forEach((f) => f(k)),
     tick: (ms) => {
       time += ms;
@@ -250,7 +246,6 @@ function open(search = '', o: Options = {}): Opened {
             ...o.engine,
           },
           onHide: (f) => on.hide.push(f),
-          onShow: (f) => on.show.push(f),
           onStorage: (f) => on.storage.push(f),
         });
       } catch (e) {
@@ -2791,13 +2786,30 @@ describe('signing in with Lichess', () => {
 describe('the turns of pages that have gone', () => {
   const gone = (p: Opened): unknown => JSON.parse(p.window.localStorage.getItem(GONE_KEY) ?? 'null');
 
-  it('names its own worker as gone, with when it went, as the page goes away', () => {
+  it('names its own worker as gone, with when it went, as the page goes for good: closed, reloaded, or left and not kept', () => {
     const p = started();
     p.loader.say({ type: 'ready', tab: 'tab-a' });
     // The sample's worker names no tab: it asks no site.
     p.tick(1234);
     p.hide();
     expect(gone(p)).toEqual([{ t: 'tab-a', at: NOW + 1234 }]);
+  });
+
+  it('names no worker as gone while the browser keeps the page to come back to, and names it once the page goes for good', () => {
+    // Kept in the back-forward cache, the page's worker is held still with it, and may come back
+    // to a turn it holds and use it: given back for it, the turn would go to another tab while
+    // this one carries on. Its lease runs out on its own.
+    const p = started('', { stored: { [GONE_KEY]: JSON.stringify([{ t: 'other', at: NOW }]) } });
+    p.loader.say({ type: 'ready', tab: 'tab-a' });
+    p.hide(true);
+    expect(gone(p)).toEqual([{ t: 'other', at: NOW }]);
+    // Back from the cache, the page is closed.
+    p.tick(500);
+    p.hide();
+    expect(gone(p)).toEqual([
+      { t: 'other', at: NOW },
+      { t: 'tab-a', at: NOW + 500 },
+    ]);
   });
 
   it('keeps what other pages wrote there while their turns can still be running, and nothing else', () => {
@@ -2850,25 +2862,12 @@ describe('the turns of pages that have gone', () => {
     expect(p.loader.sent).toEqual([{ type: 'gone', tabs: ['tab-b'] }]);
   });
 
-  it('takes its own workers off the list when the page comes back from the back-forward cache', () => {
-    const p = started('', { stored: { [GONE_KEY]: JSON.stringify([{ t: 'other', at: NOW }]) } });
-    p.loader.say({ type: 'ready', tab: 'tab-a' });
-    p.hide();
-    expect(gone(p)).toEqual([
-      { t: 'other', at: NOW },
-      { t: 'tab-a', at: NOW },
-    ]);
-    p.tick(500);
-    p.show();
-    expect(gone(p)).toEqual([{ t: 'other', at: NOW }]);
-  });
-
   it('carries on when the browser keeps no storage', () => {
     const p = started('?u=anna', { blocked: true });
     p.loader.say({ type: 'ready', tab: 'tab-a' });
     expect(() => {
+      p.hide(true);
       p.hide();
-      p.show();
       p.storageEvent(GONE_KEY);
     }).not.toThrow();
     expect(p.loader.sent).toEqual([opening(1, [chess('anna')])]);

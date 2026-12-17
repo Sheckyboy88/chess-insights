@@ -350,10 +350,9 @@ export function openNew(v: Visit, profile: Profile): Side {
       make: () => o.engine.make(new window.URL(ENGINE_FILE, window.location.href)),
       ...timers,
     }),
-    // A tab that goes, comes back from the back-forward cache, or hears from another tab: none
-    // of that happens in these tests, which open one tab at a time.
+    // A tab that goes, or hears from another tab: neither happens in these tests, which open one
+    // tab at a time.
     onHide: () => undefined,
-    onShow: () => undefined,
     onStorage: () => undefined,
   };
   // src/boot.ts, which the build writes into the page. A browser carries on if it throws.

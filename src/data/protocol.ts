@@ -58,9 +58,10 @@ export type ToWorker =
   /** Delete everything kept for these accounts ("chess.com:name"). */
   | { type: 'drop'; keys: string[] }
   /**
-   * The workers of pages that have closed or reloaded, by the `tab` each said when it was ready.
-   * A turn to ask a site that one of them still holds is free at once: a reload carries on at
-   * once, where it would wait for the closed page's turn to run out.
+   * The workers of pages that have gone for good (closed, reloaded, or left and not kept in the
+   * back-forward cache), by the `tab` each said when it was ready. A turn to ask a site that one
+   * of them still holds is free at once: a reload carries on at once, where it would wait for the
+   * closed page's turn to run out.
    */
   | { type: 'gone'; tabs: string[] };
 
