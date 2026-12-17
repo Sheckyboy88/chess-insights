@@ -1183,7 +1183,7 @@ describe('signing in to Lichess', () => {
     expect(strips(h.posted, 1).at(-1)!.signIn).toBe('');
     const { token } = await signedIn(w, h);
     const asked = w.requests.length;
-    await lookUp(w, h, 2, [C300, L800], { force: true, token });
+    await lookUp(w, h, 2, [C300, L800], { force: true, signedIn: { token, name: L800.name } });
     expect(strips(h.posted, 2).every((s) => s.signIn === '')).toBe(true);
     const later = w.requests.slice(asked);
     expect(later.filter((r) => r.url.startsWith(LICHESS)).map((r) => r.init.headers.Authorization)).toEqual([
@@ -1193,6 +1193,20 @@ describe('signing in to Lichess', () => {
     expect(later.filter((r) => r.url.startsWith(API)).some((r) => 'Authorization' in r.init.headers)).toBe(
       false,
     );
+  });
+
+  it('goes with the requests for the account it was signed in for, and with no other player’s', async () => {
+    const w = world({ lichess: lichessPlayers() });
+    const h = w.host();
+    const token = tokenOf(w, L800.name);
+    const other = onLichess('synthetic-lichess-two-playing');
+    // As the page keeps it: the name as the visitor's sign-in gave it, whatever its case.
+    await lookUp(w, h, 1, [other, L800], { signedIn: { token, name: 'Synthetic-Lichess-800-Games' } });
+    const by = (name: string): (string | null)[] =>
+      w.requests.filter((r) => r.url.includes(`/${name}`)).map((r) => r.init.headers.Authorization ?? null);
+    expect(by(L800.name)).toEqual([`Bearer ${token}`, `Bearer ${token}`]);
+    expect(by(other.name)).toEqual([null, null]);
+    expect(reports(h.posted, 1).at(-1)).toMatchObject({ final: true });
   });
 });
 
@@ -1207,7 +1221,7 @@ describe('a Lichess sign-in that has ended', () => {
       url: `${LICHESS}/api/token`,
       headers: { Authorization: `Bearer ${token}` },
     });
-    await lookUp(w, h, 1, [L800], { token });
+    await lookUp(w, h, 1, [L800], { signedIn: { token, name: L800.name } });
     expect(w.requests.map((r) => r.init.headers.Authorization ?? null)).toEqual([
       `Bearer ${token}`,
       null,
@@ -1223,7 +1237,7 @@ describe('a Lichess sign-in that has ended', () => {
     expect(reports(h.posted, 1).at(-1)).toMatchObject({ final: true, games: 800 });
   });
 
-  it('is said once a lookup, however many of its Lichess accounts find it out', async () => {
+  it('is found out by the account it was signed in for alone, and said once a lookup', async () => {
     const w = world({ lichess: lichessPlayers() });
     const h = w.host();
     const token = tokenOf(w, 'synthetic-lichess-800-games');
@@ -1232,9 +1246,16 @@ describe('a Lichess sign-in that has ended', () => {
       url: `${LICHESS}/api/token`,
       headers: { Authorization: `Bearer ${token}` },
     });
-    await lookUp(w, h, 1, [L800, onLichess('synthetic-lichess-limited-once')], { token });
-    // Each account's first request carried the token, and was answered 401.
-    expect(w.requests.filter((r) => r.init.headers.Authorization === `Bearer ${token}`)).toHaveLength(2);
+    await lookUp(w, h, 1, [L800, onLichess('synthetic-lichess-limited-once')], {
+      signedIn: { token, name: L800.name },
+    });
+    // Only the first request for that account carried the token, and was answered 401. The other
+    // player's requests never carried it.
+    const carried = w.requests.filter((r) => r.init.headers.Authorization === `Bearer ${token}`);
+    expect(carried.map((r) => r.url)).toEqual([`${LICHESS}/api/user/${L800.name}`]);
+    expect(w.requests.some((r) => r.url.includes('limited-once') && 'Authorization' in r.init.headers)).toBe(
+      false,
+    );
     expect(h.posted.filter(({ m }) => m.type === 'signed-out')).toHaveLength(1);
     expect(strips(h.posted, 1).filter((s) => s.say.includes('sign-in has ended'))).toHaveLength(1);
     expect(strips(h.posted, 1).at(-1)).toMatchObject({ phase: 'done' });

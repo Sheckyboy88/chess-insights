@@ -26,6 +26,7 @@ import {
   type Strip,
   type ToWorker,
 } from '../data/protocol.ts';
+import { sameLichessName, type LichessSignIn } from '../data/lichess.ts';
 import type { Engine } from '../engine/engine.ts';
 import type { Connect } from '../worker/connect.ts';
 import { engineErrorHtml, enginePhaseHtml, engineResultHtml, type CheckedGame } from './engine-html.ts';
@@ -33,7 +34,7 @@ import { acceptUsername, formSite, paintLoading, paintRecent, showStatus, takePa
 import { ratingChart } from './rating-chart.ts';
 import { labelOf, remember } from './recent.ts';
 import { sampleBannerHtml, sampleLookupHtml } from './sample-html.ts';
-import { authorize, PKCE_KEY, returned, TOKEN_KEY, type Pending } from './sign-in.ts';
+import { authorize, PKCE_KEY, readPending, readSignIn, returned, signInText, TOKEN_KEY } from './sign-in.ts';
 import { badUsernameHtml, loadErrorHtml, lookingUpHtml, PART_MISSING, stoppedHtml } from './status-html.ts';
 
 export type { Connect };
@@ -89,6 +90,11 @@ const NEAREST: Record<string, string> = { '#who': '.drop, #add-open', '#filters'
 /** Said when the page comes back from Lichess with a sign-in this tab did not start, or could not keep. */
 export const SIGN_IN_LOST =
   '<div class="err"><p>The Lichess sign-in couldn\'t be finished in this tab. Enter the username again: the games load without a sign-in, more slowly.</p></div>';
+
+/** Said, and shown under the line above the report, when the visitor said no at Lichess. */
+const NOT_SIGNED_IN = 'Not signed in with Lichess. The games load without it, more slowly.';
+/** The same, when the worker that was to finish the sign-in failed and "Try again" opened the report without it. */
+const SIGN_IN_UNFINISHED = "The Lichess sign-in wasn't finished. The games load without it, more slowly.";
 
 /** The username the sample's games are filed under. It has a space, so it can never be a real one. */
 export const SAMPLE_USER = 'sample player';
@@ -153,7 +159,18 @@ export function startApp(env: AppEnv): void {
     number,
     { sample: boolean; res: (games: EngineGame[]) => void; rej: (e: Error) => void }
   >();
-  const signingIn = new Map<number, Pending>();
+  /** Lichess sign-ins being finished, by request: the account signed in for, and the report to open. */
+  const signingIn = new Map<number, { name: string; career: Account[] }>();
+  /**
+   * The report a Lichess sign-in was for, once the worker that was to finish it has failed before
+   * it answered: "Try again" opens it, without the sign-in.
+   */
+  let unfinished: Account[] | null = null;
+  /**
+   * A sentence of the page's own on why the games load without a Lichess sign-in, for the line
+   * above the report while lookup `id` loads.
+   */
+  let signNote: { id: number; text: string } | null = null;
 
   // ---------- the worker ----------
   const onMessage =
@@ -176,7 +193,7 @@ export function startApp(env: AppEnv): void {
       if (m.type === 'signed-out') {
         // Lichess no longer takes the token, so there is nothing to give back. A token the visitor
         // has got since is kept.
-        if (session.get(TOKEN_KEY) === m.token) session.set(TOKEN_KEY, null);
+        if (heldSignIn()?.token === m.token) session.set(TOKEN_KEY, null);
         return;
       }
       if (m.type === 'ready') {
@@ -214,6 +231,14 @@ export function startApp(env: AppEnv): void {
           waiting.delete(id);
           w.rej(new Error(message));
         }
+      if (!sample && signingIn.size) {
+        // Back from Lichess, the sign-in was waiting for this worker, which will never finish it.
+        // "Try again" opens the report it was for, without it.
+        const [{ career }] = [...signingIn.values()];
+        signingIn.clear();
+        unfinished = career;
+        showStatus(doc, loadErrorHtml(message));
+      }
       if (look && look.sample === sample && !look.ended) {
         look.ended = true;
         hideStrip();
@@ -266,8 +291,41 @@ export function startApp(env: AppEnv): void {
   });
   forgetGone();
 
-  const tokenFor = (career: readonly Account[]): string | undefined =>
-    career.some((a) => a.site === 'lichess') ? session.get(TOKEN_KEY) || undefined : undefined;
+  // ---------- the Lichess sign-in this tab holds ----------
+  /** The sign-in this tab holds: a token, and the Lichess account it was signed in for. */
+  function heldSignIn(): LichessSignIn | null {
+    return readSignIn(session.get(TOKEN_KEY));
+  }
+
+  /** The sign-in, for a career that has the Lichess account it was signed in for. */
+  function signInFor(career: readonly Account[]): LichessSignIn | undefined {
+    const s = heldSignIn();
+    return s && career.some((a) => a.site === 'lichess' && sameLichessName(a.name, s.name)) ? s : undefined;
+  }
+
+  /** Give the token this tab holds back to Lichess, and forget it, with anything else kept there. */
+  function giveBack(): void {
+    const s = heldSignIn();
+    session.set(TOKEN_KEY, null);
+    if (s) sendLoader({ type: 'sign-out', token: s.token });
+  }
+
+  /** Keep a new sign-in. One this tab held already is given back: nothing will use it now. */
+  function keepSignIn(s: LichessSignIn): void {
+    const old = heldSignIn();
+    if (old && old.token !== s.token) sendLoader({ type: 'sign-out', token: old.token });
+    session.set(TOKEN_KEY, signInText(s));
+  }
+
+  /**
+   * Something else is looked up, or read, while a sign-in is being finished, or after the worker
+   * that was to finish it failed: the report it was for is not opened, and a token that comes for
+   * it is given back (see signedIn).
+   */
+  function forgetSignIn(): void {
+    signingIn.clear();
+    unfinished = null;
+  }
 
   /**
    * Open a career. `keep` leaves the report showing while the new one comes (an account added or
@@ -276,6 +334,11 @@ export function startApp(env: AppEnv): void {
    */
   function start(career: Account[], sample: boolean, opts: { keep?: boolean; force?: boolean } = {}): void {
     if (look && !look.ended && look.sample !== sample) look.send({ type: 'stop', id: look.id });
+    forgetSignIn();
+    // The sign-in goes with a career that has the account it was signed in for, and is given back
+    // as soon as the report showing has no such account.
+    const signedIn = sample ? undefined : signInFor(career);
+    if (!signedIn) giveBack();
     const send = sample ? (sendSample ??= env.sampleLoader(onMessage(true), onFailure(true))) : sendLoader;
     const same = !!look && look.sample === sample && queryOf(look.career) === queryOf(career);
     look = { id: ++seq, career, sample, send, asked: env.now(), strip: null, ended: false };
@@ -297,13 +360,16 @@ export function startApp(env: AppEnv): void {
       now: env.now(),
       f: { ...state.f },
       force: opts.force,
-      token: sample ? undefined : tokenFor(career),
+      signedIn,
     });
   }
 
   /** Read a PGN file: for a report of its own, or to add to the one showing. */
   function readFile(file: Blob, add: boolean): void {
     if (look && !look.ended && look.sample) look.send({ type: 'stop', id: look.id });
+    forgetSignIn();
+    // A file read for a report of its own folds away the report showing, and its sign-in with it.
+    if (!add) giveBack();
     look = {
       id: ++seq,
       career: add ? state.career : [],
@@ -354,8 +420,12 @@ export function startApp(env: AppEnv): void {
     $('#strip-title')!.textContent = s.title;
     $('#strip-line')!.textContent = s.line;
     const note = $('#strip-note')!;
-    note.textContent = s.note;
-    note.hidden = !s.note;
+    // Beside what the worker says, the page's own word on why the games load without a sign-in,
+    // while the games of the lookup it is about load.
+    const own = s.phase === 'loading' && signNote?.id === look!.id ? signNote.text : '';
+    const said = [s.note, own].filter(Boolean).join(' ');
+    note.textContent = said;
+    note.hidden = !said;
     const bar = $('#strip-bar')!;
     // While loading, a bar with no total yet is a bar of unknown length. Once loading has ended
     // with nothing known, there is nothing to measure.
@@ -380,8 +450,13 @@ export function startApp(env: AppEnv): void {
             : '',
     );
     const sign = $('#strip-sign')!;
+    const signHad = doc.activeElement?.id === 'sign-in';
     sign.hidden = !s.signIn;
     sign.dataset.name = s.signIn;
+    // The offer goes with the keyboard on its button: the keyboard goes to the line's own button.
+    // When the whole line goes, it goes to the top of the report, below.
+    if (sign.hidden && signHad && !box.hidden)
+      $<HTMLButtonElement>('#strip .acts button:not([hidden])')?.focus();
     if (s.say) $('#say')!.textContent = s.say;
     // The line goes once every game is in. A keyboard on its "Cancel" goes to the top of the report.
     if (box.hidden && inside) focusReport();
@@ -582,53 +657,53 @@ export function startApp(env: AppEnv): void {
   }
 
   function signedIn(r: number, token: string, message: string): void {
-    const pending = signingIn.get(r);
+    const sign = signingIn.get(r);
     signingIn.delete(r);
-    if (!pending) {
-      // The visitor pressed "Cancel" while it was being finished: nothing will use this token.
+    if (!sign) {
+      // The visitor pressed "Cancel", or looked something else up, while it was being finished:
+      // nothing will use this token.
       if (token) sendLoader({ type: 'sign-out', token });
       return;
     }
-    if (token) session.set(TOKEN_KEY, token);
-    const asked = askedFor(pending.q);
-    if (asked && 'career' in asked) {
-      open(asked.career);
-      if (message) $('#say')!.textContent = message;
-    } else if (message) showStatus(doc, `<div class="err"><p>${esc(message)}</p></div>`);
+    if (token) keepSignIn({ token, name: sign.name });
+    open(sign.career);
+    if (message) sayAboutSignIn(message);
+  }
+
+  /**
+   * Say why the games load without the sign-in the visitor went to Lichess for: to a screen
+   * reader at once, and under the line above the report while the lookup just started loads.
+   */
+  function sayAboutSignIn(text: string): void {
+    $('#say')!.textContent = text;
+    if (look) signNote = { id: look.id, text };
   }
 
   /** A Lichess token that a finished download used is given back, and forgotten. */
   function signOut(): void {
-    const token = session.get(TOKEN_KEY);
-    if (!token || !state.career.some((a) => a.site === 'lichess')) return;
-    session.set(TOKEN_KEY, null);
-    sendLoader({ type: 'sign-out', token });
+    if (signInFor(state.career)) giveBack();
   }
 
   /** Back from Lichess: exchange the code, then open the report that was showing. */
   function finishSignIn(back: NonNullable<ReturnType<typeof returned>>): boolean {
-    let pending: Pending | null;
-    try {
-      pending = JSON.parse(session.get(PKCE_KEY) || 'null') as Pending | null;
-    } catch {
-      pending = null;
-    }
+    const pending = readPending(session.get(PKCE_KEY));
     session.set(PKCE_KEY, null);
-    if (!pending || pending.state !== back.state) {
-      // Started in another tab, or this tab could not keep what it needs: nothing to finish here.
+    const asked = pending && pending.state === back.state ? askedFor(pending.q) : null;
+    if (!pending || !asked || !('career' in asked)) {
+      // Started in another tab, or this tab could not keep what it needs, or what it kept is not
+      // what it wrote: nothing to finish here.
       setAddress('');
       showStatus(doc, SIGN_IN_LOST);
       return true;
     }
     setAddress(pending.q);
     if ('error' in back) {
-      const asked = askedFor(pending.q);
-      if (asked && 'career' in asked) open(asked.career);
-      $('#say')!.textContent = 'Not signed in with Lichess. The games load without it, more slowly.';
+      open(asked.career);
+      sayAboutSignIn(NOT_SIGNED_IN);
       return true;
     }
     const r = ++req;
-    signingIn.set(r, pending);
+    signingIn.set(r, { name: pending.name, career: asked.career });
     paintLoading(doc, lookingUpHtml('your Lichess sign-in'));
     sendLoader({
       type: 'sign-in',
@@ -751,7 +826,11 @@ export function startApp(env: AppEnv): void {
       if (look?.file) readFile(look.file.blob, look.file.add);
       else if (look?.sample) start(SAMPLE_CAREER, true, { force: true });
       else if (look && look.career.length) start(look.career, false, { force: true });
-      else {
+      else if (unfinished) {
+        // Back from Lichess, the worker that was to finish the sign-in failed: the report opens without it.
+        open(unfinished);
+        sayAboutSignIn(SIGN_IN_UNFINISHED);
+      } else {
         const site = formSite(doc);
         const u = acceptUsername(doc, $<HTMLInputElement>('#user')!.value, false, site);
         if (u) open([{ site, name: u }]);
@@ -814,6 +893,9 @@ export function startApp(env: AppEnv): void {
       drawRating();
     }
   });
+  // Whether the address says the visitor is back from Lichess, read before opening what was asked
+  // for below rewrites the address.
+  const back = returned(env.location.search);
   // What the visitor asked of the page before this script arrived comes before whatever the
   // address asks for. A report is opened even when drawing the recent list throws on what the
   // browser has stored. When "Cancel" was pressed, nothing is looked up: what the address asks
@@ -826,10 +908,20 @@ export function startApp(env: AppEnv): void {
       if (asked && 'career' in asked) open(asked.career);
     }
   }
-  if (held) return;
-  const back = returned(env.location.search);
+  if (held) {
+    // Back from Lichess, the visitor stopped the sign-in or moved on before this script arrived:
+    // it is left unfinished. Its secret is forgotten, and the address no longer says the visitor
+    // is back, so that a reload does not finish it after all.
+    if (back) {
+      session.set(PKCE_KEY, null);
+      if (returned(env.location.search)) setAddress('');
+    }
+    return;
+  }
   if (back && finishSignIn(back)) return;
   const asked = askedFor(env.location.search);
+  // A page that opens on no report has no use for a Lichess sign-in this tab holds.
+  if (!asked || 'bad' in asked) giveBack();
   if (!asked) return;
   if ('sample' in asked) start(SAMPLE_CAREER, true);
   else if ('bad' in asked) showStatus(doc, badUsernameHtml(asked.bad));
