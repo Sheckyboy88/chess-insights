@@ -7,33 +7,22 @@ import {
   createClient,
   leaseTurn,
   LICHESS_POLICY,
-  sameOriginOnly,
   sleep,
   type Fetch,
 } from '../data/client.ts';
-import { LICHESS } from '../data/lichess.ts';
 import type { ToWorker } from '../data/protocol.ts';
 import { lazyStore, openStore, type IdbEnv } from '../data/store.ts';
 import { createHost, type HostEnv } from './host.ts';
+import { sitesOf } from './sites.ts';
 
 declare const self: DedicatedWorkerGlobalScope;
 
-/** chess.com's public API. */
-const CHESS_COM_API = 'https://api.chess.com/pub';
-
-// In development the site talks to the stand-ins that the development server provides, and to
-// nothing else: a request for any other origin is refused here. Cloud machines must not send
-// requests to chess.com or Lichess, and this makes that the default. A build has no stand-ins.
-const mockChessCom = import.meta.env.VITE_API_BASE;
-const mockLichess = import.meta.env.VITE_LICHESS_BASE;
 /** The browser's fetch: the one place this worker asks the network for anything. */
 const net = (url: string, init: RequestInit): Promise<Response> => fetch(url, init);
 const ask: Fetch = net;
-const request = mockChessCom ? sameOriginOnly(ask, self.location.href) : ask;
-
-/** Where each site is asked: the site itself, or in development its stand-in. */
-const chessCom = mockChessCom || CHESS_COM_API;
-const lichess = mockLichess || LICHESS;
+// Where each site is asked: the site itself, or in development its stand-in, and then nothing
+// but the machine this worker came from (src/worker/sites.ts). A build has no stand-ins.
+const { fetch: request, chessCom, lichess } = sitesOf(ask, self.location.href);
 
 /**
  * Which site an address is on, by where that site is asked. In development both stand-ins are

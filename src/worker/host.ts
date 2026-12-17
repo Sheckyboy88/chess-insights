@@ -22,7 +22,7 @@ import { syncChessCom } from '../data/chesscom.ts';
 import { Paused, type Client, type Waiting } from '../data/client.ts';
 import { syncLichess } from '../data/lichess.ts';
 import { readFile, type FilePlan } from '../data/pgn-upload.ts';
-import type { EngineGame, FromWorker, ToWorker } from '../data/protocol.ts';
+import { REPORT_CHANGED, type EngineGame, type FromWorker, type ToWorker } from '../data/protocol.ts';
 import { cleanProfile, type Feed, type Outcome, type SourceEnv } from '../data/source.ts';
 import type { MonthEntry, Store } from '../data/store.ts';
 import { filtersView } from '../ui/filters-html.ts';
@@ -670,6 +670,8 @@ export function createHost(
     const j = job;
     const e = env;
     if (!j || !e) throw new Error('There is no report to check.');
+    // Only the newest lookup is read: the page's report is of that one, or on its way to it.
+    if (j.id !== m.id) throw new Error(REPORT_CHANGED);
     const { games } = gamesOf(j);
     const picked = engineLosses(filterGames(games, m.f, m.now / 1000))
       .slice(-m.want)
@@ -693,6 +695,8 @@ export function createHost(
     const details = new Map<string, GameDetail[]>();
     for (const [h, yms] of asked)
       for (const [ym, list] of await e.store.details(h.key, [...yms])) details.set(`${h.key}|${ym}`, list);
+    // Another lookup was asked for while the moves were being read.
+    if (j !== job || j.id !== m.id) throw new Error(REPORT_CHANGED);
     const out: EngineGame[] = [];
     for (const g of picked) {
       const w = where.get(g.u);

@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import type { ArchiveGame } from '../../../src/core/types.ts';
 import type { Account } from '../../../src/data/accounts.ts';
 import { PAUSE_MS, pauseOn } from '../../../src/data/breaker.ts';
-import type { EngineGame } from '../../../src/data/protocol.ts';
+import type { EngineGame, FromWorker } from '../../../src/data/protocol.ts';
 import { memoryStore, type Store } from '../../../src/data/store.ts';
 import { lichessPlayers, mockPlayers } from '../../../src/fixtures/dev-server.ts';
 import type { MockPlayer } from '../../../src/fixtures/mock-api.ts';
@@ -1302,6 +1302,14 @@ describe('a change of filters', () => {
 });
 
 describe('the moves of losses, for the engine check', () => {
+  const P3000 = 'synthetic-player-3000-games';
+  const K3000 = `chess.com:${P3000}`;
+  /** Why a request about a lookup that is not the newest gets no moves. */
+  const CHANGED = 'The report changed before the check finished.';
+  /** What the host answered to a request for moves. */
+  const answerTo = (h: Hosted, req: number): FromWorker | undefined =>
+    h.posted.map((p) => p.m).find((m) => 'req' in m && m.req === req);
+
   /** The newest losses of at least eight moves that pass `pass`, newest first, as the store keeps them. */
   async function newestLosses(
     store: Store,
@@ -1360,6 +1368,62 @@ describe('the moves of losses, for the engine check', () => {
     const games = await asked(w, h, 5);
     expect(w.requests).toHaveLength(before);
     expect(games.map((x) => x.g.u)).toEqual(await newestLosses(w.store, KEY, 5));
+  });
+
+  it('are not read for a lookup that another lookup has replaced', async () => {
+    const base = memoryStore();
+    /** The accounts whose games' moves were read, in order. */
+    const read: string[] = [];
+    const store: Store = {
+      ...base,
+      details: (account, yms) => {
+        read.push(account);
+        return base.details(account, yms);
+      },
+    };
+    const w = world({ chessCom: mockPlayers(API), store });
+    const h = w.host();
+    await lookUp(w, h, 1, [C300]);
+    await lookUp(w, h, 2, [onChessCom(P3000)]);
+    read.length = 0;
+    // The engine check of the report of lookup 1 asks, and so does the one of lookup 2.
+    h.send({ type: 'moves', id: 1, req: 12, want: 5, f: ALL, now: w.clock.time });
+    h.send({ type: 'moves', id: 2, req: 13, want: 5, f: ALL, now: w.clock.time });
+    await w.clock.runAll();
+    expect(answerTo(h, 12)).toEqual({ type: 'moves-error', req: 12, message: CHANGED });
+    const newest = answerTo(h, 13);
+    if (newest?.type !== 'moves') throw new Error(`The worker said ${JSON.stringify(newest)}`);
+    expect(newest.games.map((x) => x.g.u)).toEqual(await newestLosses(w.store, K3000, 5));
+    // Only the games of the lookup the page shows were read.
+    expect(read).toEqual([K3000]);
+  });
+
+  it('are not sent for a lookup that another lookup replaces while they are being read', async () => {
+    const w = world({ chessCom: mockPlayers(API) });
+    const h = w.host();
+    await lookUp(w, h, 1, [C300]);
+    h.send({ type: 'moves', id: 1, req: 14, want: 5, f: ALL, now: w.clock.time });
+    // Another career is opened before this browser has handed back the games' moves.
+    h.send(open(2, [onChessCom(P3000)], w.clock.time));
+    await w.clock.runAll();
+    expect(answerTo(h, 14)).toEqual({ type: 'moves-error', req: 14, message: CHANGED });
+  });
+
+  it('are not sent for a lookup that is asked for again while they are being read, which carries on under its new number', async () => {
+    const w = world({ chessCom: mockPlayers(API), latency: 500 });
+    const h = w.host();
+    h.send(open(1, [C300], NOW));
+    await w.clock.advanceTo(NOW + 3000);
+    // The losses of the months in so far are asked for, and the same career is asked for again
+    // before this browser has handed back their moves.
+    h.send({ type: 'moves', id: 1, req: 15, want: 5, f: ALL, now: w.clock.time });
+    h.send(open(2, [C300], w.clock.time));
+    await w.clock.runAll();
+    expect(answerTo(h, 15)).toEqual({ type: 'moves-error', req: 15, message: CHANGED });
+    // Asked under the new number, they are sent.
+    h.send({ type: 'moves', id: 2, req: 16, want: 5, f: ALL, now: w.clock.time });
+    await w.clock.runAll();
+    expect(answerTo(h, 16)).toMatchObject({ type: 'moves', req: 16 });
   });
 
   it('leave out a game whose moves this browser did not keep', async () => {

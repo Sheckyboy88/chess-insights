@@ -18,7 +18,14 @@ import {
   type Account,
 } from '../data/accounts.ts';
 import { LEASE_MS } from '../data/client.ts';
-import type { EngineGame, FromWorker, ReportParts, Strip, ToWorker } from '../data/protocol.ts';
+import {
+  REPORT_CHANGED,
+  type EngineGame,
+  type FromWorker,
+  type ReportParts,
+  type Strip,
+  type ToWorker,
+} from '../data/protocol.ts';
 import type { Engine } from '../engine/engine.ts';
 import type { Connect } from '../worker/connect.ts';
 import { engineErrorHtml, enginePhaseHtml, engineResultHtml, type CheckedGame } from './engine-html.ts';
@@ -153,12 +160,13 @@ export function startApp(env: AppEnv): void {
     (sample: boolean) =>
     (m: FromWorker): void => {
       if (m.type === 'moves' || m.type === 'moves-error') {
+        // Taken only from the worker that was asked. The check that asked decides whether it
+        // still wants the answer: its report may have been replaced since.
         const w = waiting.get(m.req);
+        if (!w || w.sample !== sample) return;
         waiting.delete(m.req);
-        if (w) {
-          if (m.type === 'moves') w.res(m.games);
-          else w.rej(new Error(m.message));
-        }
+        if (m.type === 'moves') w.res(m.games);
+        else w.rej(new Error(m.message));
         return;
       }
       if (m.type === 'signed-in') {
@@ -491,32 +499,58 @@ export function startApp(env: AppEnv): void {
   }
 
   // ---------- engine ----------
+  /**
+   * The engine's answer to the last position a check asked about. The engine answers whoever
+   * asked last, so a check waits for this before it asks anything: a check whose card has gone
+   * can still have a position with the engine, and its answer would be taken for the new check's.
+   */
+  let engineBusy: Promise<unknown> = Promise.resolve();
+
+  /**
+   * Check the newest losses of the report showing. The check belongs to that report's lookup and
+   * to the card it was started in. It writes its progress and its result into that card, and only
+   * while its lookup is the newest and the card is on the page. Once either is no longer so it
+   * stops, at its next step, and a card still on the page says why.
+   */
   async function runEngine(): Promise<void> {
     const box = $('#eng')!;
     const want = Number($<HTMLSelectElement>('#eng-n')?.value) || 10;
     // A report is on the page, so a lookup has been started: the newest one is asked.
     const from = look!;
+    /** Whether the check is still the report's to make. When it is not, a card still on the page says so. */
+    const goOn = (): boolean => {
+      if (look === from && box.isConnected) return true;
+      if (box.isConnected) box.innerHTML = engineErrorHtml(REPORT_CHANGED);
+      return false;
+    };
     const say = (t: string, pct?: number): void => {
       box.innerHTML = enginePhaseHtml(t, pct);
     };
     try {
       say(env.engine.loaded ? 'Starting the engine…' : 'Downloading the engine (7 MB, first time only)…', 2);
       await env.engine.load();
+      if (!goOn()) return;
       say('Reading the games…', 4);
       const full = await new Promise<EngineGame[]>((res, rej) => {
         const r = ++req;
         waiting.set(r, { sample: from.sample, res, rej });
         from.send({ type: 'moves', id: from.id, req: r, want, f: { ...state.f }, now: env.now() });
       });
+      if (!goOn()) return;
       if (!full.length) throw new Error("Couldn't read the moves of these games.");
       const totalPos = full.reduce((a, x) => a + x.uci.length + 1, 0);
       let doneP = 0;
       const out: CheckedGame[] = [];
       for (const x of full) {
+        await engineBusy;
+        if (!goOn()) return;
         env.engine.newGame();
         const ev: number[] = [];
         for (let i = 0; i <= x.uci.length; i++) {
-          ev.push(await env.engine.evalPos(x.uci.slice(0, i), 12));
+          const answer = env.engine.evalPos(x.uci.slice(0, i), 12);
+          engineBusy = answer.catch(() => undefined);
+          ev.push(await answer);
+          if (!goOn()) return;
           doneP++;
           if (doneP % 8 === 0)
             say(
@@ -526,8 +560,9 @@ export function startApp(env: AppEnv): void {
         }
         out.push({ g: x.g, san: x.san, opp: x.opp, an: blunders(ev, x.g.c, x.clk, base(x.g.tc)) });
       }
-      $('#eng')!.innerHTML = engineResultHtml(out);
+      box.innerHTML = engineResultHtml(out);
     } catch (e) {
+      if (!goOn()) return;
       box.innerHTML = engineErrorHtml((e as Error).message || String(e));
     }
   }

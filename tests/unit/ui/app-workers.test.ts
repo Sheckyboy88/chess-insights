@@ -1074,8 +1074,11 @@ describe('the report as the worker writes it', () => {
     ]);
   });
 
-  it('keeps an engine check that is running while the report around it is drawn again from part of the games', async () => {
-    const p = started('?u=anna', { engine: { loaded: false, load: () => new Promise(() => undefined) } });
+  it('keeps an engine check that is running while the report around it is drawn again from part of the games, until the check finds that its report was replaced and says it stopped', async () => {
+    let loaded = (): void => undefined;
+    const p = started('?u=anna', {
+      engine: { loaded: false, load: () => new Promise<void>((r) => (loaded = r)) },
+    });
     p.loader.say(report(1, 'Anna'));
     p.click('#eng-go');
     await settle();
@@ -1093,9 +1096,23 @@ describe('the report as the worker writes it', () => {
     p.loader.say(report(2, career, { final: false, games: more.slice(0, 4) }));
     expect(p.el('#who').textContent).toContain('from 2 accounts');
     expect(p.el('#eng').textContent).toBe('Downloading the engine (7 MB, first time only)…');
+    // The engine arrives. The check was started on the report of one account, which the bigger
+    // report has replaced: it asks the worker for nothing, and says in its card that it stopped.
+    loaded();
+    await settle();
+    expect(types(p.loader).filter((t) => t === 'moves')).toEqual([]);
+    expect(p.positions).toEqual([]);
+    expect(p.el('#eng').textContent).toBe(
+      'Engine check stopped. The report changed before the check finished.Try again',
+    );
+    // The card stays as it is while more of the bigger report comes.
+    p.loader.say(report(2, career, { final: false, games: more.slice(0, 5) }));
+    expect(p.el('#eng').textContent).toBe(
+      'Engine check stopped. The report changed before the check finished.Try again',
+    );
     // Once every game is in, the report is drawn whole, with an engine check of its own games.
     p.loader.say(report(2, career, { games: more }));
-    expect(p.doc.querySelector('#eng-go')).not.toBeNull();
+    expect(p.el('#eng-go').textContent).toBe('Run engine check');
   });
 
   it('says above a sample report that it is a sample, once, and takes the note away for a real one', () => {
@@ -1613,6 +1630,204 @@ describe('the engine check', () => {
     p.loader.say(report(2, career, { games: more }));
     expect(p.doc.querySelector('#eng .eg')).toBeNull();
     expect(p.doc.querySelector('#eng-go')).not.toBeNull();
+  });
+
+  /** An engine whose download ends when the test says. */
+  const downloading = (): { engine: Partial<Engine>; arrive: () => void } => {
+    let arrive = (): void => undefined;
+    return {
+      engine: { loaded: false, load: () => new Promise<void>((r) => (arrive = r)) },
+      arrive: () => arrive(),
+    };
+  };
+
+  /**
+   * An engine that answers a position when the test says, as Stockfish behind src/engine/engine.ts
+   * does: one answer for each position it is asked about, and each answer goes to whoever asked last.
+   */
+  const slow = (): { engine: Partial<Engine>; asked: string[]; answer: () => void } => {
+    const asked: string[] = [];
+    let last: ((cp: number) => void) | null = null;
+    return {
+      asked,
+      answer: () => {
+        const to = last;
+        last = null;
+        to?.(0);
+      },
+      engine: {
+        newGame: () => {
+          asked.push('new game');
+        },
+        evalPos: (uci) =>
+          new Promise<number>((res) => {
+            asked.push(uci.join(' '));
+            last = res;
+          }),
+      },
+    };
+  };
+
+  it('leaves the report of a name opened while the engine downloads alone: its card waits to be started, and nothing is asked for the report the check was started on', async () => {
+    const e = downloading();
+    const p = started('?u=anna', { engine: e.engine });
+    p.loader.say(report(1, 'Anna'));
+    p.click('#eng-go');
+    await settle();
+    expect(p.el('#eng').textContent).toBe('Downloading the engine (7 MB, first time only)…');
+    // Another name, while the engine downloads. Its report is drawn whole, with a card of its own.
+    p.submit('ben');
+    p.loader.say(report(2, 'Ben'));
+    const idle = p.el('#eng').innerHTML;
+    expect(p.el('#eng-go').textContent).toBe('Run engine check');
+    e.arrive();
+    await settle();
+    expect(p.who()).toBe('Ben');
+    expect(p.el('#eng').innerHTML).toBe(idle);
+    expect(types(p.loader).filter((t) => t === 'moves')).toEqual([]);
+    expect(p.positions).toEqual([]);
+  });
+
+  it('asks nothing for a report that another name has replaced while the engine downloads, and leaves the card of the new report waiting to be started', async () => {
+    const e = downloading();
+    const p = started('?u=anna', { engine: e.engine });
+    p.loader.say(report(1, 'Anna'));
+    p.click('#eng-go');
+    await settle();
+    p.submit('ben');
+    // The engine arrives while the new name is still being looked up.
+    e.arrive();
+    await settle();
+    expect(types(p.loader).filter((t) => t === 'moves')).toEqual([]);
+    p.loader.say(report(2, 'Ben'));
+    await settle();
+    expect(p.el('#eng-go').textContent).toBe('Run engine check');
+    expect(p.positions).toEqual([]);
+  });
+
+  it.each([
+    ['the moves, read before the worker heard of the new name', { type: 'moves', req: 1, games: [loss()] }],
+    [
+      'why it has none',
+      { type: 'moves-error', req: 1, message: 'The report changed before the check finished.' },
+    ],
+  ] as [string, FromWorker][])(
+    'checks nothing, and writes nothing, when the worker answers for a report that another name has replaced: %s',
+    async (_what, answer) => {
+      const p = started('?u=anna');
+      p.loader.say(report(1, 'Anna'));
+      p.click('#eng-go');
+      await settle();
+      expect(p.loader.sent.at(-1)).toMatchObject({ type: 'moves', id: 1, req: 1 });
+      p.submit('ben');
+      p.loader.say(answer);
+      await settle();
+      p.loader.say(report(2, 'Ben'));
+      const idle = p.el('#eng').innerHTML;
+      await settle();
+      expect(p.positions).toEqual([]);
+      expect(p.el('#eng').innerHTML).toBe(idle);
+      expect(p.el('#eng-go').textContent).toBe('Run engine check');
+    },
+  );
+
+  it("leaves another name's report alone when the check was started on the sample, and asks the sample's worker nothing", async () => {
+    const e = downloading();
+    const p = started('?sample', { engine: e.engine });
+    p.sample.say(sampleReport(1));
+    p.click('#eng-go');
+    await settle();
+    p.submit('ben');
+    p.loader.say(report(opens(p.loader)[0].id, 'Ben'));
+    const idle = p.el('#eng').innerHTML;
+    e.arrive();
+    await settle();
+    expect(p.who()).toBe('Ben');
+    expect(types(p.sample).filter((t) => t === 'moves')).toEqual([]);
+    expect(types(p.loader).filter((t) => t === 'moves')).toEqual([]);
+    expect(p.el('#eng').innerHTML).toBe(idle);
+  });
+
+  it('stops when its report is drawn again for another selection, and leaves the card drawn there waiting to be started', async () => {
+    const e = slow();
+    const p = started('?u=anna', { engine: e.engine });
+    p.loader.say(report(1, 'Anna'));
+    p.click('#eng-go');
+    await settle();
+    p.loader.say({ type: 'moves', req: 1, games: [loss()] });
+    await settle();
+    expect(e.asked).toEqual(['new game', '']);
+    // Blitz only: the worker draws the report again, with an engine card of its own.
+    p.click('[data-cls="blitz"]');
+    p.loader.say(report(1, 'Anna', { games: GAMES.slice(0, 2), f: { ...F0, cls: 'blitz' } }));
+    const idle = p.el('#eng').innerHTML;
+    expect(p.el('#eng-go').textContent).toBe('Run engine check');
+    // The engine answers the position it was asked about. The check's card has gone, so it asks
+    // nothing more, and writes nowhere.
+    e.answer();
+    await settle();
+    expect(e.asked).toEqual(['new game', '']);
+    expect(p.el('#eng').innerHTML).toBe(idle);
+  });
+
+  it('waits for the engine to answer the position an earlier check asked about before it asks about its own', async () => {
+    const e = slow();
+    const p = started('?u=anna', { engine: e.engine });
+    p.loader.say(report(1, 'Anna'));
+    p.click('#eng-go');
+    await settle();
+    p.loader.say({ type: 'moves', req: 1, games: [loss()] });
+    await settle();
+    expect(e.asked).toEqual(['new game', '']);
+    // Another selection, and the check is pressed again in the card drawn for it.
+    p.click('[data-cls="blitz"]');
+    p.loader.say(report(1, 'Anna', { games: GAMES.slice(0, 2), f: { ...F0, cls: 'blitz' } }));
+    p.click('#eng-go');
+    await settle();
+    expect(p.loader.sent.at(-1)).toMatchObject({ type: 'moves', id: 1, req: 2 });
+    p.loader.say({ type: 'moves', req: 2, games: [loss()] });
+    await settle();
+    // The engine is still on the first check's position. The second check waits for that answer,
+    // which would otherwise be taken as the answer to its own first position.
+    expect(e.asked).toEqual(['new game', '']);
+    e.answer();
+    await settle();
+    expect(e.asked).toEqual(['new game', '', 'new game', '']);
+    for (let i = 0; i < 6; i++) {
+      e.answer();
+      await settle();
+    }
+    expect(e.asked.slice(2)).toEqual([
+      'new game',
+      '',
+      'e2e4',
+      'e2e4 e7e5',
+      'e2e4 e7e5 d1h5',
+      'e2e4 e7e5 d1h5 b8c6',
+      'e2e4 e7e5 d1h5 b8c6 f1c4',
+    ]);
+    expect(p.doc.querySelectorAll('#eng .eg')).toHaveLength(1);
+  });
+
+  it('takes moves only from the worker it asked for them', async () => {
+    const p = started('?sample');
+    p.sample.say(sampleReport(1));
+    p.submit('anna');
+    p.loader.say(report(opens(p.loader)[0].id, 'Anna'));
+    p.click('#eng-go');
+    await settle();
+    const asked = p.loader.sent.at(-1) as ToWorker & { type: 'moves' };
+    expect(asked.type).toBe('moves');
+    // The sample's worker, which was asked nothing, answers under the same number.
+    p.sample.say({ type: 'moves', req: asked.req, games: [loss()] });
+    p.sample.say({ type: 'moves-error', req: asked.req, message: 'Not asked.' });
+    await settle();
+    expect(p.positions).toEqual([]);
+    expect(p.el('#eng').textContent).toBe('Reading the games…');
+    // The worker that was asked answers.
+    p.loader.say({ type: 'moves', req: asked.req, games: [loss()] });
+    await settle();
+    expect(p.doc.querySelectorAll('#eng .eg')).toHaveLength(1);
   });
 });
 

@@ -10,6 +10,13 @@
 import type { ArchivePlayer, Filters, GameRecord, RatingStats } from '../core/types.ts';
 import type { Account } from './accounts.ts';
 
+/**
+ * Why an engine check stopped when the report it was started on was replaced before it finished.
+ * The worker gives it for a request about a lookup that is not its newest, and the page says it
+ * in the check's card when it finds the same.
+ */
+export const REPORT_CHANGED = 'The report changed before the check finished.';
+
 export type ToWorker =
   /**
    * Show a career: what this browser has kept of it at once, then what the sites add, newest
@@ -22,7 +29,11 @@ export type ToWorker =
   | { type: 'stop'; id: number }
   /** Draw the report again, for these filters. */
   | { type: 'view'; id: number; f: Filters; now: number }
-  /** The newest `want` losses that pass the filters, with their moves, for the engine check. */
+  /**
+   * The newest `want` losses that pass the filters, with their moves, for the engine check of
+   * lookup `id`. Answered with `moves`, or with `moves-error` and why: REPORT_CHANGED when `id` is
+   * not the newest lookup the worker has been asked for, by the time the moves are read.
+   */
   | { type: 'moves'; id: number; req: number; want: number; f: Filters; now: number }
   /** Read a PGN file and keep its games. Answered with `file`. */
   | { type: 'file'; id: number; file: Blob; now: number }
