@@ -578,17 +578,18 @@ describe('a month chess.com no longer has', () => {
     expect(feed.order).toHaveLength(10);
   });
 
-  it('is kept as gone but not finished when it is the month in progress, which every visit asks for again', async () => {
+  it('is finished even when it is the month in progress, and never asked for again: chess.com says there will never be data there', async () => {
     const s = site([account('gone-now', { fault: goneIn('2026/12') })]);
     const one = await sync(s, 'synthetic-gone-now');
     expect(one.end.value).toEqual({ end: 'done' });
-    expect(one.feed.months.get('2026/12')).toMatchObject({ g: [], done: false, gone: true });
+    expect(one.feed.months.get('2026/12')).toMatchObject({ g: [], done: true, gone: true });
     const before = s.requests.length;
     await sync(s, 'synthetic-gone-now', {
       store: one.store,
       have: await one.store.months('chess.com:synthetic-gone-now'),
     });
-    expect(urls(s).slice(before + 2)).toEqual([monthUrl('2026/12', 'synthetic-gone-now')]);
+    // The profile and the list of months, and no month.
+    expect(urls(s).slice(before)).toHaveLength(2);
   });
 
   it('is told apart from a profile or a list that answers 410, which is still a player who is not there', async () => {

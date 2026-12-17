@@ -124,12 +124,13 @@ export async function syncChessCom(
         // fault of chess.com's or of the month's, and every month after it would go the same way.
         if (e.trouble === 'no-answer' && e.connection === false)
           return { end: 'trouble', why: 'no-answer', failed: e };
-        // 410 Gone: chess.com no longer has the month. That is an answer, not a failure, and a
-        // lasting one: the month is kept with no games, marked, and a finished month is never asked
-        // for again. A 404 says less, and is still a failure: the month is asked for next time.
+        // 410 Gone: chess.com no longer has the month, and says there will never be data there.
+        // That is an answer, not a failure, and a lasting one: the month is kept finished, with no
+        // games, marked, and never asked for again, even the month in progress. A 404 says less,
+        // and is still a failure: the month is asked for next time.
         if (e.status === 410) {
           inARow = 0;
-          const entry: MonthEntry = { g: [], v: 0, x: 0, done: m.cache, at: env.now(), gone: true };
+          const entry: MonthEntry = { g: [], v: 0, x: 0, done: true, at: env.now(), gone: true };
           await keep(env, account, m.ym, entry, []);
           feed.month(m.ym, entry);
           continue;
