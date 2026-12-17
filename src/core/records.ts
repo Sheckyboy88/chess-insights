@@ -6,7 +6,7 @@
 // day, and the machine that runs a test may be anywhere.
 
 import { add, agg } from './agg.ts';
-import { SESSION_GAP } from './sessions.ts';
+import { sessions } from './sessions.ts';
 import type { Agg, GameRecord } from './types.ts';
 
 /** Minutes to add to UTC to get local time, at a moment given in seconds since 1970. */
@@ -63,8 +63,10 @@ export interface Records {
   /** The local day with the most games. */
   busiest: { day: number; a: Agg } | null;
   /**
-   * The sitting with the most games: live games with no more than 30 minutes between one ending
-   * and the next starting, as sessions.ts counts them, among the games shown.
+   * The sitting with the most of the games shown, and at least two of them. A sitting is as
+   * sessions.ts numbers them over all the games, as the "Sessions and streaks" card has it:
+   * live games with no more than 30 minutes between one ending and the next starting. `secs`
+   * runs from the first of the games shown starting to the last ending.
    */
   sitting: { at: number[]; a: Agg; secs: number } | null;
   /** The local day, and time class, whose rated games gained the most rating points. */
@@ -73,7 +75,11 @@ export interface Records {
   worstDay: RatingDay | null;
   /** The biggest rise of one time class's rating from a low to a later high. */
   climb: { k: string; i0: number; i1: number; gain: number } | null;
-  /** The longest time between one game ending and the next starting: the games either side. */
+  /**
+   * The longest time with no game going: from the end of the game that ended last so far to the
+   * start of the next game to begin, taken in the order the games began. A daily game still
+   * going ends a break. `i0` is the game before, `i1` the game after.
+   */
   gap: { i0: number; i1: number; secs: number } | null;
   /** Time at the board: live games whose start time is known, and how long they took altogether. */
   hours: { secs: number; n: number } | null;
@@ -86,8 +92,8 @@ export interface RatingDay {
   day: number;
   /** Rating points won or lost in the day's rated games of that class. */
   delta: number;
-  /** Those games. */
-  n: number;
+  /** Those games, as places in `Career.games`: the rated games whose rating before is known. */
+  at: number[];
 }
 
 export interface Year {
@@ -100,8 +106,13 @@ export interface Year {
 }
 
 export interface Career {
-  /** The games, in the order they ended. Every place below is a place in this list. */
+  /**
+   * The games, in the order they ended. Every place below is a place in this list. A game with no
+   * end time has no date, and is left out of everything here.
+   */
   games: GameRecord[];
+  /** Games the filters keep that have no end time, and so are left out. */
+  undated: number;
   all: Agg;
   /** Each local day with games, and its games. */
   days: Map<number, Agg>;
@@ -109,7 +120,10 @@ export interface Career {
   /** How many runs of wins, and of losses, there were of each length. `[3]` is runs of exactly three. */
   runs: { win: number[]; loss: number[] };
   years: Year[];
-  /** Live games by local day of the week and hour they began: `[weekday * 24 + hour]`, Monday first. */
+  /**
+   * Live games whose start time is known, by local day of the week and hour they began:
+   * `[weekday * 24 + hour]`, Monday first.
+   */
   week: number[];
   /** Live games counted in `week`. */
   weekN: number;
@@ -117,6 +131,31 @@ export interface Career {
 
 /** The order games are read in: when they ended, then their address, so that the order never depends on the input's. */
 const byEnd = (a: GameRecord, b: GameRecord): number => a.t - b.t || (a.u < b.u ? -1 : a.u > b.u ? 1 : 0);
+
+/** A game with no end time has no date: the archive's reader writes 0 for it. */
+const dated = (g: GameRecord): boolean => g.t > 0;
+
+/**
+ * Which sitting each live game is in, numbered in the order the sittings began. The numbering is
+ * sessions.ts's own, run on the same games, so a sitting here is the card's sitting.
+ */
+function sittingOf(every: readonly GameRecord[]): Map<GameRecord, number> {
+  const numbered = sessions(every).games;
+  // sessions.ts takes the live games in the order they began. Games that began at the same
+  // moment are in one sitting, numbered in the order it took them, which an older browser's
+  // sort may not keep: their numbers put them back in that order.
+  const order = numbered
+    .map((g, i) => ({ g, i }))
+    .filter((x) => x.g.k !== 'daily')
+    .sort((a, b) => (a.g.s || a.g.t) - (b.g.s || b.g.t) || a.g.sn - b.g.sn || a.i - b.i);
+  const out = new Map<GameRecord, number>();
+  let id = 0;
+  for (const { g, i } of order) {
+    if (g.sn === 1) id++;
+    out.set(every[i], id);
+  }
+  return out;
+}
 
 /** The longest run of games that `keep` accepts. On a tie the first run stands, as a record does. */
 function longestRun(games: readonly GameRecord[], keep: (g: GameRecord) => boolean): Run | null {
@@ -164,7 +203,7 @@ export function career(
   tz: Tz,
   main: string | null,
 ): Career {
-  const games = [...shown].sort(byEnd);
+  const games = shown.filter(dated).sort(byEnd);
   const all = agg();
   const days = new Map<number, Agg>();
   const week = new Array<number>(7 * 24).fill(0);
@@ -177,8 +216,8 @@ export function career(
     let a = days.get(d);
     if (!a) days.set(d, (a = agg()));
     add(a, g);
-    if (g.k !== 'daily') {
-      const b = localTime(began(g), tz);
+    if (g.k !== 'daily' && g.s > 0) {
+      const b = localTime(g.s, tz);
       const bd = Math.floor(b / DAY);
       week[weekday(bd) * 24 + Math.floor((b - bd * DAY) / 3600)]++;
       weekN++;
@@ -186,20 +225,21 @@ export function career(
   }
 
   // The rating each game started from: the rating after the game before it in the same time class.
-  const before = new Map<string, number>();
+  const before = new Map<GameRecord, number>();
   const last = new Map<string, number>();
-  for (const g of [...every].sort(byEnd)) {
+  for (const g of every.filter(dated).sort(byEnd)) {
     if (!(g.me > 0)) continue;
     const prev = last.get(g.k);
-    if (prev !== undefined) before.set(g.u, prev);
+    if (prev !== undefined) before.set(g, prev);
     last.set(g.k, g.me);
   }
 
   return {
     games,
+    undated: shown.length - games.length,
     all,
     days,
-    records: records(games, dayOf, days, before, main),
+    records: records(games, dayOf, days, before, main, sittingOf(every)),
     runs: { win: runLengths(games, (g) => g.r === 1), loss: runLengths(games, (g) => g.r === 0) },
     years: years(games, dayOf),
     week,
@@ -211,8 +251,9 @@ function records(
   games: readonly GameRecord[],
   dayOf: readonly number[],
   days: ReadonlyMap<number, Agg>,
-  before: ReadonlyMap<string, number>,
+  before: ReadonlyMap<GameRecord, number>,
   main: string | null,
+  sitting: ReadonlyMap<GameRecord, number>,
 ): Records {
   let upset: Records['upset'] = null;
   let mate: Records['mate'] = null;
@@ -232,10 +273,6 @@ function records(
     if (g.r === 1 && g.m === 'checkmated' && g.n > 0 && (!mate || moves(g.n) < mate.moves))
       mate = { i, moves: moves(g.n) };
     if (g.n > 0 && (!longest || moves(g.n) > longest.moves)) longest = { i, moves: moves(g.n) };
-    if (i > 0) {
-      const wait = began(g) - games[i - 1].t;
-      if (wait >= DAY && (!gap || wait > gap.secs)) gap = { i0: i - 1, i1: i, secs: wait };
-    }
     if (g.k !== 'daily' && g.s > 0 && g.t > g.s && g.t - g.s <= 12 * 3600) {
       secs += g.t - g.s;
       timed++;
@@ -247,15 +284,30 @@ function records(
       else if (g.me - lo.v > 0 && (!climb || g.me - lo.v > climb.gain))
         climb = { k: g.k, i0: lo.i, i1: i, gain: g.me - lo.v };
     }
-    const from = before.get(g.u);
+    const from = before.get(g);
     if (g.ra && g.me > 0 && from !== undefined) {
       const key = `${dayOf[i]}|${g.k}`;
       let rd = dayDelta.get(key);
-      if (!rd) dayDelta.set(key, (rd = { k: g.k, day: dayOf[i], delta: 0, n: 0 }));
+      if (!rd) dayDelta.set(key, (rd = { k: g.k, day: dayOf[i], delta: 0, at: [] }));
       rd.delta += g.me - from;
-      rd.n++;
+      rd.at.push(i);
     }
   });
+
+  // The longest break, the games taken in the order they began. The end that counts is the
+  // latest so far, so a game still going when the next one began ends no break.
+  const starts = Array.from(games, (_g, i) => i).sort((a, b) => began(games[a]) - began(games[b]) || a - b);
+  let end = -Infinity;
+  let endAt = -1;
+  for (const i of starts) {
+    const g = games[i];
+    const wait = began(g) - end;
+    if (endAt >= 0 && wait >= DAY && (!gap || wait > gap.secs)) gap = { i0: endAt, i1: i, secs: wait };
+    if (g.t > end) {
+      end = g.t;
+      endAt = i;
+    }
+  }
 
   let bestDay: RatingDay | null = null;
   let worstDay: RatingDay | null = null;
@@ -293,7 +345,7 @@ function records(
     mate,
     longest,
     busiest,
-    sitting: longestSitting(games),
+    sitting: longestSitting(games, sitting),
     bestDay,
     worstDay,
     climb,
@@ -312,31 +364,31 @@ function topClass(games: readonly GameRecord[]): string | null {
   return top;
 }
 
-/** The sitting with the most games, as places in `games`. On a tie the first stands. */
-function longestSitting(games: readonly GameRecord[]): Records['sitting'] {
-  const live = games
-    .map((g, i) => ({ g, i }))
-    .filter((x) => x.g.k !== 'daily')
-    .sort((a, b) => began(a.g) - began(b.g) || a.i - b.i);
-  let best: Records['sitting'] = null;
-  // `last` is when the game before ended, which is what sessions.ts measures the gap from. `to` is
-  // when the sitting's last game to end ended.
-  let cur: { at: number[]; a: Agg; from: number; to: number; last: number } | null = null;
-  const close = (): void => {
-    if (cur && (!best || cur.at.length > best.at.length))
-      best = { at: cur.at.sort((a, b) => a - b), a: cur.a, secs: cur.to - cur.from };
-  };
-  for (const { g, i } of live) {
-    if (!cur || began(g) - cur.last > SESSION_GAP) {
-      close();
-      cur = { at: [], a: agg(), from: began(g), to: g.t, last: g.t };
-    }
+/**
+ * The sitting with the most of `games`, and at least two of them, as places in `games`. On a tie
+ * the sitting that began first stands. Its time runs from the first of those games starting to the
+ * last ending; a game whose start is unknown, or after its end, counts from its end.
+ */
+function longestSitting(
+  games: readonly GameRecord[],
+  sitting: ReadonlyMap<GameRecord, number>,
+): Records['sitting'] {
+  const by = new Map<number, { at: number[]; a: Agg; from: number; to: number }>();
+  games.forEach((g, i) => {
+    const id = sitting.get(g);
+    if (id === undefined) return;
+    const start = g.s > 0 && g.s <= g.t ? g.s : g.t;
+    let cur = by.get(id);
+    if (!cur) by.set(id, (cur = { at: [], a: agg(), from: start, to: g.t }));
     cur.at.push(i);
     add(cur.a, g);
-    cur.last = g.t;
+    cur.from = Math.min(cur.from, start);
     cur.to = Math.max(cur.to, g.t);
-  }
-  close();
+  });
+  let best: Records['sitting'] = null;
+  for (const [, cur] of [...by].sort((x, y) => x[0] - y[0]))
+    if (cur.at.length >= 2 && (!best || cur.at.length > best.at.length))
+      best = { at: cur.at, a: cur.a, secs: cur.to - cur.from };
   return best;
 }
 

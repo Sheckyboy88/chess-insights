@@ -18,6 +18,9 @@ import { download, loadNew, standardPlayer } from '../../support/archives.ts';
 import { record } from '../../support/records.ts';
 
 const UTC: Tz = () => 0;
+/** New York in 2024: five hours behind UTC, and four from 07:00 UTC on 10 March to 06:00 UTC on 3 November. */
+const NEW_YORK: Tz = (t) =>
+  t >= Date.UTC(2024, 2, 10, 7) / 1000 && t < Date.UTC(2024, 10, 3, 6) / 1000 ? -240 : -300;
 const DAY = 86400;
 const HOUR = 3600;
 /** Midnight UTC at the start of Monday 4 March 2024, in seconds. */
@@ -151,6 +154,28 @@ describe('days', () => {
     // Less than a day apart is not a break.
     expect(career([on(0, 10), on(0, 20), on(1, 9)], [], UTC, null).records.gap).toBeNull();
   });
+
+  it('ends a break when a game begins, even a daily game still going when the next one begins', () => {
+    const games = [
+      on(0, 10, { u: 'a' }),
+      // Begun on day 5 and finished on day 30: a daily game is going all that time.
+      on(30, 10, { u: 'daily', k: 'daily', s: (DAY0 + 5) * DAY + 10 * HOUR }),
+      on(20, 10, { u: 'b' }),
+      on(40, 10, { u: 'c' }),
+    ];
+    const c = career(games, [], UTC, null);
+    expect(c.games.map((g) => g.u)).toEqual(['a', 'b', 'daily', 'c']);
+    // Day 0 to day 5, and day 30 to day 40 less the five minutes game c took: the second is longer.
+    expect(c.records.gap).toEqual({ i0: 2, i1: 3, secs: 10 * DAY - 300 });
+    // Without game c, the longest break is the five days before the daily game began, not the
+    // twenty before game b.
+    expect(career(games.slice(0, 3), [], UTC, null).records.gap).toEqual({ i0: 0, i1: 2, secs: 5 * DAY });
+  });
+
+  it('keeps the first of two equal breaks', () => {
+    const games = [on(0, 10), on(2, 10), on(4, 10)];
+    expect(career(games, [], UTC, null).records.gap).toMatchObject({ i0: 0, i1: 1 });
+  });
 });
 
 describe('when the games were played', () => {
@@ -173,9 +198,21 @@ describe('when the games were played', () => {
     expect(ahead.week[11]).toBe(2);
   });
 
-  it('uses the end of a game that has no start time', () => {
+  it('leaves out a game whose start time the archive does not give', () => {
     const c = career([record({ s: 0, t: MON + 14 * HOUR + 5 })], [], UTC, null);
-    expect(c.week[14]).toBe(1);
+    expect(c.weekN).toBe(0);
+    expect(c.week.every((n) => n === 0)).toBe(true);
+  });
+
+  it("reads the visitor's offset at the moment itself, across a change of the clocks", () => {
+    // New York, 10 March 2024: the clocks go from 2:00 to 3:00, at 07:00 UTC.
+    const at = (h: number, m: number): GameRecord =>
+      record({ s: Date.UTC(2024, 2, 10, h, m) / 1000, t: Date.UTC(2024, 2, 10, h, m + 5) / 1000 });
+    const c = career([at(6, 30), at(7, 30)], [], NEW_YORK, null);
+    // A Sunday, at 1:30 and at 3:30 local time, both on 10 March.
+    expect(c.week[6 * 24 + 1]).toBe(1);
+    expect(c.week[6 * 24 + 3]).toBe(1);
+    expect([...c.days.keys()]).toEqual([Date.UTC(2024, 2, 10) / 1000 / DAY]);
   });
 
   it('adds up the time at the board of live games whose start is known and that took under 12 hours', () => {
@@ -190,7 +227,7 @@ describe('when the games were played', () => {
     expect(career([record({ s: 0 })], [], UTC, null).records.hours).toBeNull();
   });
 
-  it('finds the sitting with the most games, measuring each gap as sessions.ts does', () => {
+  it('finds the sitting with the most games, as sessions.ts numbers them', () => {
     const at = (start: number, end: number, fields: Partial<GameRecord> = {}): GameRecord =>
       record({ s: MON + start, t: MON + end, ...fields });
     const games = [
@@ -206,11 +243,54 @@ describe('when the games were played', () => {
       // A daily game in the middle of it is not part of it.
       at(7300, 7400, { k: 'daily' }),
     ];
-    const s = career(games, [], UTC, null).records.sitting!;
+    const s = career(games, games, UTC, null).records.sitting!;
     expect(s.at).toEqual([4, 5, 6, 7]);
     expect(s.a).toEqual({ n: 4, w: 4, d: 0, l: 0 });
     expect(s.secs).toBe(3600);
-    expect(career(games, [], UTC, null).records.sitting!.at.length).toBe(maxSitting(games));
+    expect(s.at.length).toBe(maxSitting(games));
+  });
+
+  it('counts the games the filters keep of a sitting of all the games, as the sessions card does', () => {
+    // Blitz and rapid in turn, each begun two minutes after the one before ended: one sitting of ten.
+    const games: GameRecord[] = [];
+    let t = MON + 10 * HOUR;
+    for (let i = 0; i < 10; i++) {
+      const k = i % 2 ? 'rapid' : 'blitz';
+      const took = k === 'rapid' ? 40 * 60 : 5 * 60;
+      games.push(record({ k, s: t, t: t + took, u: `s${i}` }));
+      t += took + 120;
+    }
+    const blitz = games.filter((g) => g.k === 'blitz');
+    const s = career(blitz, games, UTC, null).records.sitting!;
+    expect(s.at).toEqual([0, 1, 2, 3, 4]);
+    // From the first blitz game's start to the last one's end.
+    expect(s.secs).toBe(blitz[4].t - blitz[0].s);
+    // Counted again on the blitz games alone, the 40-minute rapid games would split it into five.
+    expect(maxSitting(blitz)).toBe(1);
+  });
+
+  it('has no sitting of one game, and dates a game with no start, or a start after its end, from its end', () => {
+    const one = [record({ s: MON, t: MON + 600 }), record({ s: MON + DAY, t: MON + DAY + 600 })];
+    expect(career(one, one, UTC, null).records.sitting).toBeNull();
+    const odd = [
+      record({ s: 0, t: MON + 600, u: 'x' }),
+      record({ s: MON + 1500, t: MON + 1200, u: 'y' }),
+      record({ s: MON + 1300, t: MON + 1800, u: 'z' }),
+    ];
+    const s = career(odd, odd, UTC, null).records.sitting!;
+    expect(s.at).toEqual([0, 1, 2]);
+    // From x's end, the earliest time known, to z's end: never less than nothing.
+    expect(s.secs).toBe(1200);
+  });
+
+  it('keeps the first of two sittings with as many games', () => {
+    const games = [
+      record({ s: MON, t: MON + 600 }),
+      record({ s: MON + 700, t: MON + 1300 }),
+      record({ s: MON + 5 * HOUR, t: MON + 5 * HOUR + 600 }),
+      record({ s: MON + 5 * HOUR + 700, t: MON + 5 * HOUR + 1300 }),
+    ];
+    expect(career(games, games, UTC, null).records.sitting!.at).toEqual([0, 1]);
   });
 
   it('measures a gap from the end of the game begun before, not from the latest end so far', () => {
@@ -220,7 +300,7 @@ describe('when the games were played', () => {
       record({ s: MON + 100, t: MON + 200, u: 'short' }),
       record({ s: MON + 200 + 1860, t: MON + 2400, u: 'next' }),
     ];
-    const s = career(games, [], UTC, null).records.sitting!;
+    const s = career(games, games, UTC, null).records.sitting!;
     expect(s.at.length).toBe(2);
     expect(maxSitting(games)).toBe(2);
   });
@@ -241,6 +321,22 @@ describe('single games', () => {
     ];
     expect(career(games, [], UTC, null).records.upset).toEqual({ i: 1, gap: 300 });
     expect(career([games[2], games[4]], [], UTC, null).records.upset).toBeNull();
+    // A win against the same rating is no upset.
+    expect(career([record({ r: 1, me: 1500, op: 1500 })], [], UTC, null).records.upset).toBeNull();
+  });
+
+  it('keeps the first of two equal records', () => {
+    const games = [
+      record({ r: 1, me: 1200, op: 1300, m: 'checkmated', n: 30 }),
+      record({ r: 1, me: 1250, op: 1350, m: 'checkmated', n: 30 }),
+      record({ r: 1, me: 1300, op: 1200, n: 29 }),
+    ];
+    const r = career(games, [], UTC, null).records;
+    expect(r.upset).toEqual({ i: 0, gap: 100 });
+    expect(r.mate).toEqual({ i: 0, moves: 15 });
+    expect(r.longest).toEqual({ i: 0, moves: 15 });
+    const peaks = [record({ me: 1500 }), record({ me: 1400 }), record({ me: 1500 })];
+    expect(career(peaks, [], UTC, null).records.peak).toMatchObject({ v: 1500, i: 0 });
   });
 
   it('finds the quickest win by checkmate and the longest game', () => {
@@ -290,8 +386,34 @@ describe('rating', () => {
       day(2, 905, { k: 'rapid' }),
     ];
     const r = career(games, games, UTC, null).records;
-    expect(r.bestDay).toEqual({ k: 'blitz', day: DAY0 + 1, delta: 40, n: 2 });
-    expect(r.worstDay).toEqual({ k: 'blitz', day: DAY0 + 2, delta: -60, n: 2 });
+    expect(r.bestDay).toEqual({ k: 'blitz', day: DAY0 + 1, delta: 40, at: [2, 3] });
+    expect(r.worstDay).toEqual({ k: 'blitz', day: DAY0 + 2, delta: -60, at: [4, 5] });
+  });
+
+  it('leaves a game with no rating out of the chain of ratings', () => {
+    const games = [day(0, 1200), day(1, 0), day(1, 1250)];
+    expect(career(games, games, UTC, null).records.bestDay).toMatchObject({ delta: 50, at: [2] });
+  });
+
+  it('has no best day without a gain, and no worst day without a loss', () => {
+    const games = [day(0, 1200), day(1, 1210), day(1, 1200)];
+    const r = career(games, games, UTC, null).records;
+    expect(r.bestDay).toBeNull();
+    expect(r.worstDay).toBeNull();
+  });
+
+  it('keeps the earlier of two equal days', () => {
+    const games = [day(0, 1200), day(1, 1230), day(2, 1200), day(3, 1230), day(4, 1200)];
+    const r = career(games, games, UTC, null).records;
+    expect(r.bestDay).toMatchObject({ day: DAY0 + 1, delta: 30 });
+    expect(r.worstDay).toMatchObject({ day: DAY0 + 2, delta: -30 });
+    expect(r.climb).toEqual({ k: 'blitz', i0: 0, i1: 1, gain: 30 });
+  });
+
+  it('looks a game up by the game itself, so games without an address keep apart', () => {
+    const games = [day(0, 1200, { u: '' }), day(1, 1100, { u: '' }), day(1, 1180, { u: '' })];
+    // -100, then +80: the day comes to -20. Looked up by address, both would start from 1200.
+    expect(career(games, games, UTC, null).records.worstDay).toMatchObject({ delta: -20, at: [1, 2] });
   });
 
   it('works out each change from the game before in all the games, not only those shown', () => {
@@ -348,10 +470,30 @@ describe('a career with no games', () => {
   it('has no records and no counts', () => {
     const c = career([], [], UTC, null);
     expect(c.games).toEqual([]);
+    expect(c.undated).toBe(0);
     expect(c.all.n).toBe(0);
     expect(c.years).toEqual([]);
     expect(c.weekN).toBe(0);
     expect(Object.values(c.records).every((v) => v === null)).toBe(true);
+  });
+});
+
+describe('a game with no date', () => {
+  it('is left out of everything, and counted', () => {
+    const games = [
+      record({ t: 0, s: 0, me: 1000, r: 1, u: 'none' }),
+      record({ t: MON + 600, s: MON, me: 1200, r: 1, u: 'a' }),
+      record({ t: MON + DAY, s: MON + DAY - 300, me: 1210, r: 1, u: 'b' }),
+    ];
+    const c = career(games, games, UTC, null);
+    expect(c.undated).toBe(1);
+    expect(c.games.map((g) => g.u)).toEqual(['a', 'b']);
+    expect(c.all.n).toBe(2);
+    expect(c.years.map((y) => y.y)).toEqual([2024]);
+    expect(c.records.win).toEqual({ n: 2, i0: 0, i1: 1 });
+    expect(c.records.gap).toBeNull();
+    // Nor is its rating the one the next game started from.
+    expect(c.records.bestDay).toMatchObject({ delta: 10, at: [1] });
   });
 });
 
@@ -400,8 +542,17 @@ function plainly(shown: GameRecord[], every: GameRecord[], tz: Tz, main: string 
   for (let j = 0; j < G.length; j++)
     for (let i = 0; i < j; i++)
       if (G[i].k === G[j].k && G[i].me > 0 && G[j].me > 0) climb = Math.max(climb, G[j].me - G[i].me);
+  // A break: from the latest end of any game begun before, to a game's start. The first game
+  // to begin has nothing before it, so no break ends at it.
+  const begun = (g: GameRecord): number => g.s || g.t;
   let gap = 0;
-  for (let i = 1; i < G.length; i++) gap = Math.max(gap, (G[i].s || G[i].t) - G[i - 1].t);
+  G.forEach((g, j) => {
+    let end = -Infinity;
+    G.forEach((h, i) => {
+      if (begun(h) < begun(g) || (begun(h) === begun(g) && i < j)) end = Math.max(end, h.t);
+    });
+    if (end > -Infinity) gap = Math.max(gap, begun(g) - end);
+  });
   const wins = G.filter((g) => g.r === 1);
   const timed = G.filter((g) => g.k !== 'daily' && g.s > 0 && g.t > g.s && g.t - g.s <= 12 * 3600);
   const mainK =
@@ -412,10 +563,25 @@ function plainly(shown: GameRecord[], every: GameRecord[], tz: Tz, main: string 
         G.findIndex((g) => g.k === a) - G.findIndex((g) => g.k === b),
     )[0];
   const week = new Array<number>(168).fill(0);
-  for (const g of G.filter((x) => x.k !== 'daily')) {
-    const d = new Date(((g.s || g.t) + tz(g.s || g.t) * 60) * 1000);
+  for (const g of G.filter((x) => x.k !== 'daily' && x.s > 0)) {
+    const d = new Date((g.s + tz(g.s) * 60) * 1000);
     week[((d.getUTCDay() + 6) % 7) * 24 + d.getUTCHours()]++;
   }
+  // A sitting: the run of games sessions.ts numbers 1, 2, 3 over all the games, taken in the
+  // order they began. The record is the most of the games shown in one of them.
+  const numbered = sessions(every).games;
+  const inOrder = numbered
+    .map((g, i) => ({ g, i }))
+    .filter((x) => x.g.k !== 'daily')
+    .sort((a, b) => (a.g.s || a.g.t) - (b.g.s || b.g.t) || a.i - b.i);
+  const sittingOfUrl = new Map<string, number>();
+  let id = 0;
+  for (const { g } of inOrder) sittingOfUrl.set(g.u, g.sn === 1 ? ++id : id);
+  const perSitting = new Map<number, number>();
+  for (const g of G)
+    if (sittingOfUrl.has(g.u))
+      perSitting.set(sittingOfUrl.get(g.u)!, (perSitting.get(sittingOfUrl.get(g.u)!) ?? 0) + 1);
+  const sitting = Math.max(0, ...perSitting.values());
   return {
     win: longest((g) => g.r === 1),
     loss: longest((g) => g.r === 0),
@@ -431,7 +597,7 @@ function plainly(shown: GameRecord[], every: GameRecord[], tz: Tz, main: string 
     gap: gap >= DAY ? gap : 0,
     hours: timed.reduce((a, g) => a + g.t - g.s, 0),
     peak: Math.max(0, ...G.filter((g) => g.k === mainK && g.me > 0).map((g) => g.me)),
-    sitting: maxSitting(G),
+    sitting: sitting >= 2 ? sitting : 0,
     week,
     years: [...new Set(G.map((g) => new Date(dayOfT(g.t) * 86400000).getUTCFullYear()))].length,
   };
