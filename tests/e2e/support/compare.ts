@@ -279,6 +279,28 @@ async function hideFor(page: Page, leaveOut: LeaveOut): Promise<() => Promise<vo
 }
 
 /**
+ * Lay a page out and draw it afresh, as it is now. A picture of a page whose parts the comparison
+ * has just hidden, and whose words it has just changed, can keep a pixel of what was drawn there
+ * before: on GitHub's machine, three comparisons of a report hidden for the picture kept one
+ * pixel of the report, beside the footer, where a page drawn afresh has none (17 December 2026).
+ * The root is hidden and shown again through its attribute, which is left exactly as it was. The
+ * focus and the text in the page's boxes are kept, and the page is scrolled to the top, where its
+ * picture is taken from anyway.
+ */
+function drawAfresh(page: Page): Promise<void> {
+  return page.evaluate(async () => {
+    const root = document.documentElement;
+    const style = root.getAttribute('style');
+    root.setAttribute('style', 'display: none');
+    void root.offsetHeight;
+    if (style === null) root.removeAttribute('style');
+    else root.setAttribute('style', style);
+    void root.offsetHeight;
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  });
+}
+
+/**
  * A picture of the whole page, top to bottom, taken from the top: the row of filters stays
  * in view as a page scrolls, so where it is drawn depends on how far the page has scrolled.
  * If the browser has no picture to give, the whole of this is done again (see retake.ts).
@@ -452,6 +474,7 @@ export const test = base.extend<Fixtures>({
           const shown = await Promise.all([hideFor(o.page, leaveOut), hideFor(n.page, leaveOut)]);
           await swapWords(n.page, 'before');
           try {
+            await Promise.all([drawAfresh(o.page), drawAfresh(n.page)]);
             const tall = (page: Page): Promise<number> =>
               page.evaluate(() => document.documentElement.scrollHeight);
             expect(await tall(n.page), `${label}: how tall the page is, in CSS pixels`).toBe(
