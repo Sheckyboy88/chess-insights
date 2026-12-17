@@ -34,22 +34,6 @@ const FINISHED = Array.from({ length: 11 }, (_, i) => `${U300}|2026/${String(i +
 
 type Profiles = Twin['profiles'];
 
-/**
- * Left out of a few comparisons until two defects of the new page are fixed. The last commit of
- * the pull request takes these out again, and those comparisons then fail until the page is
- * changed.
- */
-const UNTIL_FIXED: Record<'address' | 'refused', LeaveOut> = {
-  address: {
-    address:
-      'Until fixed: the new page leaves the address of a link as it was, where the old page wrote the name in it as it reads it.',
-  },
-  refused: {
-    status:
-      'Until fixed: the new page says nothing when a name in the recent list that is not a username is pressed, where the old page said so.',
-  },
-};
-
 /** The months the old page keeps in a profile. */
 const keys = async (p: Profile): Promise<string[]> => (await dumpCache(p)).map(([k]) => k);
 /** A month as the new page keeps it (src/data/store.ts), with no games in it. */
@@ -248,9 +232,8 @@ describe('a second visit', () => {
   });
 
   it('keeps each name apart, whatever its spelling in the link', async () => {
-    const first = await Twin.open({ url: `${SITE}?u=Synthetic-Player-300-GAMES` });
-    await first.finish('once both have finished', UNTIL_FIXED.address);
-    await first.close({ leaveOut: UNTIL_FIXED.address });
+    const first = await visit({ url: `${SITE}?u=Synthetic-Player-300-GAMES` });
+    await first.close();
     expect(await keys(first.profiles.old)).toEqual(FINISHED);
     const second = await visit({ url: `${SITE}?u=synthetic-player-3000-games` }, first.profiles);
     // Nothing of the first name's is used for the second: 51 months, the profile and the list.
@@ -769,7 +752,7 @@ describe('the list of recent names', () => {
           [...s.doc.querySelectorAll<HTMLElement>('#recent button')]
             .find((b) => b.textContent === '<b>x</b>')!
             .click(),
-        { ...notNames, ...UNTIL_FIXED.refused },
+        notNames,
       );
       expect(t.status).toBe("That doesn't look like a chess.com username.");
       await t.both('pressing "ok-name"', (s) =>

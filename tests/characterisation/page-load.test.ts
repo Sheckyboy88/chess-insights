@@ -4,21 +4,12 @@
 // at which neither is busy.
 
 import { describe, expect, it } from 'vitest';
-import { snapshot, statusOf, Twin, ui, SITE, type LeaveOut } from '../support/twin.ts';
+import { snapshot, statusOf, Twin, ui, SITE } from '../support/twin.ts';
 
 const U300 = 'synthetic-player-300-games';
 const U3000 = 'synthetic-player-3000-games';
 const U20000 = 'synthetic-player-20000-games';
 const AWKWARD = 'synthetic-awkward-archive-1';
-
-/**
- * Left out of a few comparisons until a defect of the new page is fixed. The last commit of the
- * pull request takes this out again, and those comparisons then fail until the page is changed.
- */
-const UNTIL_FIXED: LeaveOut = {
-  address:
-    'Until fixed: the new page leaves the address of a link as it was, where the old page wrote the name in it as it reads it.',
-};
 
 describe('opening the page', () => {
   it('shows the same home page, and asks nobody for anything', async () => {
@@ -57,9 +48,8 @@ describe('opening the page', () => {
       const old = snapshot(t.old);
       // Everything but the address, which the old page cleaned at once.
       expect({ ...first, url: '' }, query).toEqual({ ...old, url: '' });
-      const leaveOut = query === '?u=Synthetic-Player-300-Games' ? UNTIL_FIXED : {};
-      await t.finish('once both have finished', leaveOut);
-      await t.close({ leaveOut });
+      await t.finish();
+      await t.close();
     }
   });
 
@@ -117,12 +107,11 @@ describe('opening the page', () => {
     ['#u=synthetic-player-300-games', 'home'],
   ])('reads the link %s the same way', async (query, outcome) => {
     const t = await Twin.open({ url: SITE + query });
-    const leaveOut = outcome === 'report' ? UNTIL_FIXED : {};
-    await t.finish('once both have finished', leaveOut);
+    await t.finish();
     if (outcome === 'home') expect(t.has('#status[hidden]')).toBe(true);
     else if (outcome === 'refused') expect(t.status).toBe("That doesn't look like a chess.com username.");
     else expect(t.text('#who h2')).toBe(U300);
-    await t.close({ leaveOut });
+    await t.close();
   });
 });
 
