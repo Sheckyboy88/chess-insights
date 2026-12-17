@@ -10,6 +10,7 @@ import {
   openPage,
   reportShowing,
   SITE,
+  status,
   text,
   ui,
   view,
@@ -96,6 +97,59 @@ describe('a PGN file added to a report that cannot be read', () => {
     const strip = page.doc.getElementById('strip')!;
     const stuck = text(page, '#headline') === 'Findings come once every game is in.' && strip.hidden;
     expect(stuck).toBe(false);
+  });
+});
+
+describe('a PGN file added again to the report it is in', () => {
+  /** Thirty games of anna's and bob's, in October 2026: the file is anna's. */
+  const games = (): Blob =>
+    new Blob(
+      Array.from({ length: 30 }, (_, i) => {
+        const day = String(1 + (i % 28)).padStart(2, '0');
+        const [white, black] = i % 2 ? ['bob', 'anna'] : ['anna', 'bob'];
+        const result = i % 3 ? '1-0' : '0-1';
+        return [
+          '[Event "Rated Blitz game"]',
+          `[Site "https://lichess.org/g${String(i).padStart(7, '0')}"]`,
+          `[Date "2026.10.${day}"]`,
+          `[White "${white}"]`,
+          `[Black "${black}"]`,
+          `[Result "${result}"]`,
+          `[UTCDate "2026.10.${day}"]`,
+          `[UTCTime "10:${String(i).padStart(2, '0')}:00"]`,
+          '[WhiteElo "1500"]',
+          '[BlackElo "1510"]',
+          '[TimeControl "300+0"]',
+          '',
+          `1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 5. O-O Be7 ${result}`,
+          '',
+          '',
+        ].join('\n');
+      }),
+      { type: 'text/plain' },
+    );
+
+  it('leaves the report loading, with the file in it, when it is added while the other account’s games arrive', async () => {
+    const page = openPage({ url: `${SITE}?u=${U20K}` });
+    await until(page, () => reportShowing(page));
+    const file = games();
+    ui.click(page, '#add-open');
+    choose(page, '#add-pgn', file);
+    await until(page, () => text(page, '#who p').includes('from 2 accounts'));
+    expect(loading(page)).toBe(true);
+    // The same file again, while the 20,000 games are still arriving.
+    ui.click(page, '#add-open');
+    choose(page, '#add-pgn', file);
+    await page.clock.advance(5000);
+    expect(page.errors).toEqual([]);
+    expect(status(page)).toBe('');
+    expect(loading(page)).toBe(true);
+    expect(text(page, '#who p')).toContain('from 2 accounts');
+    await page.clock.runAll();
+    expect(status(page)).toBe('');
+    expect(text(page, '#strip-title')).not.toBe('Stopped');
+    expect(text(page, '#who')).toContain('anna in');
+    expect(counts(page).body).toBe(counts(page).top);
   });
 });
 
