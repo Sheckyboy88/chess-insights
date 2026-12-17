@@ -259,6 +259,10 @@ export function startApp(env: AppEnv): void {
     if (!opts.keep) {
       paintLoading(doc, sample ? sampleLookupHtml() : lookingUpHtml(labelOf(career)));
       written.clear();
+      // The form that adds an account belongs to the report it was opened from.
+      if ($('#add')?.hidden === false) showAdd(false);
+      const said = $('#add-out');
+      if (said) said.textContent = '';
     } else $('#status')!.hidden = true;
     state.career = career;
     state.sample = sample;
