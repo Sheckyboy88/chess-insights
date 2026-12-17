@@ -595,9 +595,12 @@ export function startApp(env: AppEnv): void {
   /** The form that adds an account to the report showing. */
   function showAdd(show: boolean): void {
     const form = $('#add')!;
+    // A form hidden with the keyboard in it would leave the keyboard nowhere: give it back to its button.
+    const inside = !show && !!doc.activeElement && form.contains(doc.activeElement);
     form.hidden = !show;
     $('#add-open')?.setAttribute('aria-expanded', String(show));
     if (show) $<HTMLInputElement>('#add-user')!.focus();
+    else if (inside) $<HTMLButtonElement>('#add-open')?.focus();
   }
 
   function addAccount(): void {
