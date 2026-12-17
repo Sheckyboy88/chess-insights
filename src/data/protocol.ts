@@ -89,8 +89,10 @@ export interface EngineGame {
 }
 
 export type FromWorker =
-  /** The worker has started, and can be sent messages. The connection holds them until it has. */
-  /** The worker has started, and takes messages. `tab` names the loader worker among the browser's tabs, for `gone`. */
+  /**
+   * The worker has started, and takes messages: the connection holds them until it has. `tab`
+   * names the loader worker among the browser's tabs, for `gone`.
+   */
   | { type: 'ready'; tab?: string }
   | { type: 'strip'; id: number; strip: Strip }
   | ({ type: 'report'; id: number } & ReportParts)

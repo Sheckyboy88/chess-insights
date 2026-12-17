@@ -297,7 +297,7 @@ describe('the addresses the site knows', () => {
       'api.chess.com',
       // A link in the footer, to the engine's source.
       'github.com',
-      // The address of a game read from Lichess, kept as its key. Nothing is fetched from it yet.
+      // Lichess: its API, the page where a visitor signs in, and the address of a game read from it.
       'lichess.org',
       // Links to a player's profile and to a game, and the pattern that allows no other.
       'www.chess.com',

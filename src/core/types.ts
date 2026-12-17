@@ -213,7 +213,7 @@ export interface RatingStats {
   nowT: number;
   n: number;
   years: Map<number, number>;
-  /** Set only when the games come from more than one site: the one whose rating this is (see `ratingPool`). */
+  /** Set only when the games come from more than one site: the one whose rating this is (see the `pool` argument of `stats`). */
   site?: 'chess.com' | 'Lichess' | 'file';
 }
 

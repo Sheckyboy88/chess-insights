@@ -87,7 +87,9 @@ describe('the files', () => {
   it('have no source map and nothing left over from development', () => {
     expect(files.filter((f) => f.endsWith('.map'))).toEqual([]);
     for (const f of [...SCRIPTS, 'index.html']) {
-      expect(read(f), f).not.toMatch(/sourceMappingURL|mock-api|localhost:8000|import\.meta\.env|__vite/);
+      expect(read(f), f).not.toMatch(
+        /sourceMappingURL|mock-api|mock-lichess|localhost:8000|import\.meta\.env|__vite/,
+      );
     }
   });
 });

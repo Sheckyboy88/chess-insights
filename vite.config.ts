@@ -172,10 +172,10 @@ function mockLichessServer(): Plugin {
 const TARGET = ['es2018', 'chrome66', 'edge79', 'firefox69', 'safari13.1'];
 
 /**
- * The scripts are made smaller but their names are kept. Where the old page showed the
- * browser's own error text (a list of archives that is not a list, say), that text names a
- * variable, and the same text is still shown. Renaming would change it. Keeping the names
- * costs about 2 KB compressed on a first visit, and makes a stack trace readable.
+ * The scripts are made smaller but their names are kept. Where the page shows the browser's
+ * own words for an error nobody expected (a worker that cannot start, say), they can name a
+ * variable, and step 2 kept the old page's words that way. Keeping the names costs about 2 KB
+ * compressed on a first visit, and makes a stack trace readable.
  */
 const MINIFY = { compress: true, mangle: false };
 

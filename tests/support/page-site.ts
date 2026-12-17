@@ -9,8 +9,8 @@
 // tests/support/browser.ts, so that what a page leaves behind can be read. The engine is the
 // fake one from the same file. Nothing leaves the process, and no real time passes.
 //
-// tests/support/twin.ts runs the page as it was before step 3 beside the old one. This runs
-// the page as it is, alone.
+// tests/support/twin.ts runs the page as it is beside the page as it was before step 2, and
+// compares the two. This runs the page as it is, alone.
 
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';

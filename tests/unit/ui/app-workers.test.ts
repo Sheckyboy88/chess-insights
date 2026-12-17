@@ -2048,9 +2048,9 @@ describe('a page that was used before the app arrived', () => {
   });
 });
 
-// Defects found while these tests were written, and not fixed with them. Each test here fails
-// until the page is changed, and says what the page should do in place of what it does.
-describe('what the page leaves a visitor with, where it does not yet look after it', () => {
+// Defects found while these tests were written. Each test here failed until the page was
+// changed, and says what the page does in place of what it did.
+describe('what the page leaves a visitor with when what they started cannot go on', () => {
   it('does not go on saying that it is looking up a Lichess sign-in when this tab has none to finish', () => {
     // The lines in the page say so at once, before the app can know whether there is one.
     const painted = (doc: Document, window: JSDOM['window']): void =>

@@ -194,7 +194,7 @@ The tests.
 
 What the sites ask.
 
-- [ ] **Where the code falls short of the two sites' documentation.** [DATA.md](DATA.md) lists five under that heading: a month answered 410 is asked for again, a 301 is not remembered, a `Retry-After` under a minute would shorten Lichess's minute, two tabs that load the same account each ask for every month, and a Lichess token that stops working is kept and sent until the tab closes. Delete each line there as it is fixed, and tick this when the list is empty. Fits: a follow-up of step 3, and before launch at the latest.
+- [ ] **Where the code falls short of the two sites' documentation.** [DATA.md](DATA.md) lists two under that heading: a profile or a list of months answered 410 is asked for again at the next lookup, and a 301 is not remembered. (Step 3 fixed the other five it found: a month answered 410, a `Retry-After` that would shorten Lichess's minute, two tabs asking for the same months, a Lichess token that had stopped working, and months blamed on chess.com while the browser was offline.) Delete each line there as it is fixed, and tick this when the list is empty. Fits: a follow-up of step 3, and before launch at the latest.
 
 ## Notes for step 3
 
