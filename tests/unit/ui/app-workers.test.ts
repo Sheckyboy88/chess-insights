@@ -1014,6 +1014,16 @@ describe('the report as the worker writes it', () => {
     expect(p.logs).toEqual(['[CI] 3 games in 1.5s']);
   });
 
+  it('is logged once for a lookup, as the old page did, and not again each time a filter draws it again', () => {
+    const p = started('?u=anna');
+    p.tick(1500);
+    p.loader.say(report(1, 'Anna'));
+    p.click('[data-cls="blitz"]');
+    p.tick(60_000);
+    p.loader.say(report(1, 'Anna'));
+    expect(p.logs).toEqual(['[CI] 3 games in 1.5s']);
+  });
+
   it('holds on to the time control the worker says the filters hold', () => {
     const p = started('?u=anna');
     p.loader.say({ ...(report(1, 'Anna') as FromWorker & { type: 'report' }), tc: '180+2' });
