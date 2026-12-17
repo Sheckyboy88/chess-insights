@@ -1,31 +1,33 @@
-// The page: state, drawing and events. It takes its surroundings as arguments, so the
-// same code runs in the browser and, in tests, beside the page it replaced.
+// The page: what it shows and what each press does. The worker holds the games and writes the
+// report; the page puts the report in place, keeps the line above it, draws the rating chart,
+// runs the engine, and looks after the address, the recent list and the Lichess sign-in. It takes
+// its surroundings as arguments, so the same code runs in the browser and in tests.
 
 import { blunders } from '../core/engine-math.ts';
-import { defaultFilters, filterGames } from '../core/filters.ts';
-import { sessions } from '../core/sessions.ts';
+import { defaultFilters } from '../core/filters.ts';
 import { base } from '../core/timecontrol.ts';
-import type { Filters, Profile, SessionGame, Stats } from '../core/types.ts';
-import { monthOf } from '../data/months.ts';
-import type { FromWorker, ToWorker } from '../data/protocol.ts';
+import type { Filters, RatingStats } from '../core/types.ts';
+import {
+  askedFor,
+  cleanName,
+  isName,
+  keyOf,
+  MAX_ACCOUNTS,
+  PARAM,
+  queryOf,
+  type Account,
+} from '../data/accounts.ts';
+import { LEASE_MS } from '../data/client.ts';
+import type { EngineGame, FromWorker, ReportParts, Strip, ToWorker } from '../data/protocol.ts';
 import type { Engine } from '../engine/engine.ts';
 import type { Connect } from '../worker/connect.ts';
 import { engineErrorHtml, enginePhaseHtml, engineResultHtml, type CheckedGame } from './engine-html.ts';
-import { filtersView } from './filters-html.ts';
-import {
-  acceptUsername,
-  linkTarget,
-  paintLoading,
-  paintRecent,
-  showStatus,
-  takePage,
-} from './first-paint.ts';
+import { acceptUsername, formSite, paintLoading, paintRecent, showStatus, takePage } from './first-paint.ts';
 import { ratingChart } from './rating-chart.ts';
-import { rememberUser } from './recent.ts';
-import { engineLosses, reportView } from './report-html.ts';
-import { sampleBannerHtml, sampleLoadingHtml, sampleLookupHtml } from './sample-html.ts';
-import { loadErrorHtml, loadingHtml, lookingUpHtml, PART_MISSING, stoppedHtml } from './status-html.ts';
-import { whoHtml } from './who-html.ts';
+import { labelOf, remember } from './recent.ts';
+import { sampleBannerHtml, sampleLookupHtml } from './sample-html.ts';
+import { authorize, PKCE_KEY, returned, TOKEN_KEY, type Pending } from './sign-in.ts';
+import { badUsernameHtml, loadErrorHtml, lookingUpHtml, PART_MISSING, stoppedHtml } from './status-html.ts';
 
 export type { Connect };
 
@@ -35,8 +37,16 @@ export interface AppEnv {
   history: Pick<History, 'replaceState'>;
   /** localStorage. A function, because touching it can throw where storage is blocked. */
   storage: () => Storage;
+  /** sessionStorage, for the Lichess sign-in. A function for the same reason. */
+  session: () => Storage;
   /** navigator.clipboard, or undefined where there is none. */
   clipboard: () => Pick<Clipboard, 'writeText'> | undefined;
+  /** The browser's crypto, for the Lichess sign-in. */
+  crypto: () => Crypto;
+  /** Go to another address: Lichess, to sign in. */
+  navigate: (url: string) => void;
+  /** Lichess's address, or the stand-in's in development. */
+  lichess: string;
   /** The current time in milliseconds. */
   now: () => number;
   setTimeout: (fn: () => void, ms: number) => unknown;
@@ -48,100 +58,122 @@ export interface AppEnv {
   /** The worker that writes the sample. It is started the first time the sample is asked for. */
   sampleLoader: Connect;
   engine: Engine;
+  /** Calls back when the page goes away: closed, reloaded, or left for another (pagehide). */
+  onHide: (fn: () => void) => void;
+  /** Calls back when the page comes back from the browser's back-forward cache (pageshow, persisted). */
+  onShow: (fn: () => void) => void;
+  /** Calls back when another tab changes a value in localStorage, with its key (the storage event). */
+  onStorage: (fn: (key: string | null) => void) => void;
 }
+
+/**
+ * Under this key in localStorage: the loader workers of pages that have gone, each with when it
+ * went, for as long as a turn it held could still be running. A reload carries on at once, where
+ * it would otherwise wait for its own old page's turn to ask chess.com to run out.
+ */
+export const GONE_KEY = 'ci-gone';
 
 /** The username the sample's games are filed under. It has a space, so it can never be a real one. */
 export const SAMPLE_USER = 'sample player';
+const SAMPLE_CAREER: Account[] = [{ site: 'chess.com', name: SAMPLE_USER }];
 
-interface State {
-  /** The player whose report is showing: the last load that finished. '' for the sample. */
-  user: string;
-  profile: Profile | null;
-  games: SessionGame[];
-  variants: number;
-  failed: string[];
-  f: Filters;
-  S: Stats | null;
-  /** Whether the report showing is the sample. */
+/** A lookup: a career being loaded or shown, or a file being read. */
+interface Look {
+  id: number;
+  career: Account[];
   sample: boolean;
+  send: (m: ToWorker) => void;
+  /** When it was asked for, for the console line. */
+  asked: number;
+  /** A file being read, to start a report of its own (`add` false) or to join the one showing. */
+  file?: { add: boolean };
+  /** The last line the worker sent above the report. */
+  strip: Strip | null;
+  /** The worker has said its last word on it. */
+  ended: boolean;
 }
 
 export function startApp(env: AppEnv): void {
   const { doc } = env;
   const $ = <T extends Element = HTMLElement>(s: string): T | null => doc.querySelector<T>(s);
-  const state: State = {
-    user: '',
-    profile: null,
-    games: [],
-    variants: 0,
-    failed: [],
-    f: defaultFilters(),
-    S: null,
-    sample: false,
-  };
   const store: Pick<Storage, 'getItem' | 'setItem'> = {
     getItem: (k) => env.storage().getItem(k),
     setItem: (k, v) => env.storage().setItem(k, v),
   };
+  const session = {
+    get: (k: string): string | null => {
+      try {
+        return env.session().getItem(k);
+      } catch {
+        return null;
+      }
+    },
+    set: (k: string, v: string | null): void => {
+      try {
+        if (v === null) env.session().removeItem(k);
+        else env.session().setItem(k, v);
+      } catch {
+        // Storage is blocked: the sign-in lasts as long as this page does.
+      }
+    },
+  };
 
-  // ---------- loading ----------
-  /** The newest load, in progress or finished: its id, who it is for, and where its messages go. */
-  let load: { id: number; user: string; sample: boolean; send: (m: ToWorker) => void } | null = null;
-  /** Every load that has been started and has not ended: who it is for, and which worker has it. */
-  const going = new Map<number, { user: string; sample: boolean }>();
+  /** The career showing, its filters and the numbers the page draws itself. */
+  const state = {
+    career: [] as Account[],
+    sample: false,
+    f: defaultFilters(),
+    rating: null as RatingStats | null,
+    final: false,
+  };
+  /** What was last written into each part of the report, so that an unchanged part is left alone. */
+  const written = new Map<string, string>();
+
+  let look: Look | null = null;
   let seq = 0;
-  let engineSeq = 0;
-  const waitingMoves = new Map<
+  let req = 0;
+  const waiting = new Map<
     number,
-    { sample: boolean; res: (m: FromWorker & { type: 'moves' }) => void; rej: (e: Error) => void }
+    { sample: boolean; res: (games: EngineGame[]) => void; rej: (e: Error) => void }
   >();
+  const signingIn = new Map<number, Pending>();
 
-  /** What a worker says. `sample` tells which worker: the sample's, or the one that loads accounts. */
+  // ---------- the worker ----------
   const onMessage =
     (sample: boolean) =>
     (m: FromWorker): void => {
       if (m.type === 'moves' || m.type === 'moves-error') {
-        const w = waitingMoves.get(m.id);
-        waitingMoves.delete(m.id);
+        const w = waiting.get(m.req);
+        waiting.delete(m.req);
         if (w) {
-          if (m.type === 'moves') w.res(m);
+          if (m.type === 'moves') w.res(m.games);
           else w.rej(new Error(m.message));
         }
         return;
       }
-      if (!load) return;
-      const user = going.get(m.id)?.user ?? load.user;
-      // Anything but progress is the last word on its load.
-      if (m.type !== 'progress') going.delete(m.id);
-      // A reply about a load that a newer load has replaced.
-      //
-      // From the worker that has the newer load, it is acted on as it comes. The old page was
-      // one script, and a load that had been replaced went on writing to the page as it wound
-      // down: it said "Stopped", or, when every month was in the cache and nothing was left to
-      // ask for, it drew its report and took first place in the recent list. A worker sends
-      // its replies in the order the old page did those things, so the page still does them
-      // in that order. A reply takes a moment to cross, though, so one that was already on its
-      // way when the newer load began (a line of progress, an error, a report) is now written
-      // after the newer load's first line and not before it. The roadmap lists all of this as
-      // a defect for step 3, which rebuilds loading.
-      //
-      // From the other worker it is dropped, and every reply from the other worker is about
-      // a load that has been replaced. Such a reply can come at any moment, even after the
-      // newer report is drawn, which nothing could do before there were two workers.
-      if (sample !== load.sample) return;
-      if (m.type === 'progress') {
-        showStatus(doc, sample ? sampleLoadingHtml({ ...m }) : loadingHtml({ ...m }));
+      if (m.type === 'signed-in') {
+        signedIn(m.req, m.token, m.message);
         return;
       }
-      if (m.type === 'stopped') showStatus(doc, stoppedHtml());
-      else if (m.type === 'error') showStatus(doc, loadErrorHtml(m.message));
-      else {
+      if (m.type === 'ready') {
+        if (!sample && m.tab) mine.push(m.tab);
+        return;
+      }
+      // Anything about a lookup that a newer one has replaced, or from the other worker, is dropped.
+      if (!look || look.sample !== sample || m.id !== look.id) return;
+      if (m.type === 'strip') drawStrip(m.strip);
+      else if (m.type === 'report') {
         try {
-          finish(user, sample, m);
+          showReport(m);
         } catch (e) {
           showStatus(doc, loadErrorHtml((e as Error).message || String(e)));
         }
-      }
+      } else if (m.type === 'error') {
+        look.ended = true;
+        hideStrip();
+        $('#report')!.hidden = true;
+        showStatus(doc, loadErrorHtml(m.message));
+      } else if (m.type === 'file') fileRead(m.account, m.message);
     };
 
   /**
@@ -153,78 +185,233 @@ export function startApp(env: AppEnv): void {
     (sample: boolean) =>
     (why: string): void => {
       const message = why || PART_MISSING;
-      for (const [id, w] of waitingMoves)
+      for (const [id, w] of waiting)
         if (w.sample === sample) {
-          waitingMoves.delete(id);
+          waiting.delete(id);
           w.rej(new Error(message));
         }
-      const wasLoading = load !== null && load.sample === sample && going.has(load.id);
-      for (const [id, g] of going) if (g.sample === sample) going.delete(id);
-      if (wasLoading) showStatus(doc, loadErrorHtml(message));
+      if (look && look.sample === sample && !look.ended) {
+        look.ended = true;
+        hideStrip();
+        showStatus(doc, loadErrorHtml(message));
+      }
     };
   const sendLoader = env.loader(onMessage(false), onFailure(false));
   let sendSample: ((m: ToWorker) => void) | null = null;
 
-  function start(user: string, sample: boolean): void {
-    if (load) load.send({ type: 'cancel' });
+  // ---------- turns held by pages that have gone ----------
+  /** This page's loader workers, by the name each gave when it was ready. */
+  const mine: string[] = [];
+  const goneList = (): { t: string; at: number }[] => {
+    try {
+      const v: unknown = JSON.parse(store.getItem(GONE_KEY) || '[]');
+      const now = env.now();
+      return Array.isArray(v)
+        ? v.filter(
+            (x: { t?: unknown; at?: unknown } | null): x is { t: string; at: number } =>
+              !!x &&
+              typeof x.t === 'string' &&
+              typeof x.at === 'number' &&
+              x.at <= now &&
+              now - x.at < LEASE_MS,
+          )
+        : [];
+    } catch {
+      return [];
+    }
+  };
+  const writeGone = (list: { t: string; at: number }[]): void => {
+    try {
+      store.setItem(GONE_KEY, JSON.stringify(list));
+    } catch {
+      // Storage is blocked: a turn that a gone page held runs out on its own.
+    }
+  };
+  /** Tell the worker which pages have gone, so that a turn one of them still holds is free. */
+  const forgetGone = (): void => {
+    const tabs = goneList()
+      .map((x) => x.t)
+      .filter((t) => !mine.includes(t));
+    if (tabs.length) sendLoader({ type: 'gone', tabs });
+  };
+  env.onHide(() => writeGone([...goneList(), ...mine.map((t) => ({ t, at: env.now() }))]));
+  // Back from the back-forward cache: this page's worker is running again, and its turns are its own.
+  env.onShow(() => writeGone(goneList().filter((x) => !mine.includes(x.t))));
+  env.onStorage((key) => {
+    if (key === GONE_KEY) forgetGone();
+  });
+  forgetGone();
+
+  const tokenFor = (career: readonly Account[]): string | undefined =>
+    career.some((a) => a.site === 'lichess') ? session.get(TOKEN_KEY) || undefined : undefined;
+
+  /**
+   * Open a career. `keep` leaves the report showing while the new one comes (an account added or
+   * taken out, "Resume", "Try now"); without it the page folds away as for a new lookup. `force`
+   * asks a site that said to wait.
+   */
+  function start(career: Account[], sample: boolean, opts: { keep?: boolean; force?: boolean } = {}): void {
+    if (look && !look.ended && look.sample !== sample) look.send({ type: 'stop', id: look.id });
     const send = sample ? (sendSample ??= env.sampleLoader(onMessage(true), onFailure(true))) : sendLoader;
-    load = { id: ++seq, user, sample, send };
-    going.set(load.id, { user, sample });
-    paintLoading(doc, sample ? sampleLookupHtml() : lookingUpHtml(user));
-    send({ type: 'load', id: load.id, user, now: env.now() });
+    const same = !!look && look.sample === sample && queryOf(look.career) === queryOf(career);
+    look = { id: ++seq, career, sample, send, asked: env.now(), strip: null, ended: false };
+    if (!opts.keep || !same) state.f = defaultFilters();
+    if (!opts.keep) {
+      paintLoading(doc, sample ? sampleLookupHtml() : lookingUpHtml(labelOf(career)));
+      written.clear();
+    } else $('#status')!.hidden = true;
+    state.career = career;
+    state.sample = sample;
+    send({
+      type: 'open',
+      id: look.id,
+      career,
+      now: env.now(),
+      f: { ...state.f },
+      force: opts.force,
+      token: sample ? undefined : tokenFor(career),
+    });
   }
 
-  function finish(user: string, sample: boolean, m: FromWorker & { type: 'done' }): void {
-    const arrived = env.now();
-    Object.assign(state, {
-      user: sample ? '' : user,
-      profile: m.profile,
-      games: sessions(m.games).games,
-      variants: m.variants,
-      failed: m.failed,
-      S: null,
-      sample,
-    });
-    state.f = defaultFilters();
-    if (!sample) remember(user);
+  /** Read a PGN file: for a report of its own, or to add to the one showing. */
+  function readFile(file: Blob, add: boolean): void {
+    if (look && !look.ended && look.sample) look.send({ type: 'stop', id: look.id });
+    look = {
+      id: ++seq,
+      career: add ? state.career : [],
+      sample: false,
+      send: sendLoader,
+      asked: env.now(),
+      file: { add },
+      strip: null,
+      ended: false,
+    };
+    if (!add) paintLoading(doc, lookingUpHtml('your file'));
+    sendLoader({ type: 'file', id: look.id, file, now: env.now() });
+  }
+
+  function fileRead(account: Account | null, message: string): void {
+    const add = !!look?.file?.add;
+    look!.ended = true;
+    if (!account) {
+      hideStrip();
+      if (!add) $('#report')!.hidden = true;
+      showStatus(doc, `<div class="err"><p><b>Couldn't read that file.</b> ${esc(message)}</p></div>`);
+      return;
+    }
+    const career = add ? [...state.career.filter((a) => keyOf(a) !== keyOf(account)), account] : [account];
+    open(career.slice(-MAX_ACCOUNTS), add);
+  }
+
+  // ---------- the line above the report ----------
+  const hideStrip = (): void => {
+    $('#strip')!.hidden = true;
+  };
+
+  /** Keep focus on a button that is being hidden by moving it to the one that replaces it. */
+  function swapButtons(show: string): void {
+    const ids = ['strip-cancel', 'strip-resume', 'strip-try'];
+    const had = ids.some((id) => doc.activeElement?.id === id);
+    for (const id of ids) $(`#${id}`)!.hidden = id !== show;
+    if (had && show) $<HTMLButtonElement>(`#${show}`)!.focus();
+  }
+
+  function drawStrip(s: Strip): void {
+    look!.strip = s;
+    $('#status')!.hidden = true;
+    const box = $('#strip')!;
+    box.hidden = s.phase === 'done';
+    $('#strip-title')!.textContent = s.title;
+    $('#strip-line')!.textContent = s.line;
+    const note = $('#strip-note')!;
+    note.textContent = s.note;
+    note.hidden = !s.note;
+    const bar = $('#strip-bar')!;
+    // While loading, a bar with no total yet is a bar of unknown length. Once loading has ended
+    // with nothing known, there is nothing to measure.
+    bar.hidden = !s.total && s.phase !== 'loading';
+    if (s.total) {
+      bar.setAttribute('aria-valuemax', String(s.total));
+      bar.setAttribute('aria-valuenow', String(s.done));
+      bar.setAttribute('aria-valuetext', s.valuetext);
+      (bar.firstElementChild as HTMLElement).style.width = `${(s.done / s.total) * 100}%`;
+    } else {
+      bar.removeAttribute('aria-valuenow');
+      bar.removeAttribute('aria-valuetext');
+      (bar.firstElementChild as HTMLElement).style.width = '0';
+    }
+    swapButtons(
+      s.phase === 'loading'
+        ? 'strip-cancel'
+        : s.phase === 'stopped'
+          ? 'strip-resume'
+          : s.phase === 'trouble'
+            ? 'strip-try'
+            : '',
+    );
+    const sign = $('#strip-sign')!;
+    sign.hidden = !s.signIn;
+    sign.dataset.name = s.signIn;
+    if (s.say) $('#say')!.textContent = s.say;
+    if (s.phase !== 'loading') look!.ended = true;
+    // The download is over: a Lichess sign-in it used is given back.
+    if (s.phase === 'done') signOut();
+  }
+
+  // ---------- the report ----------
+  /** Write a part of the report when it has changed, keeping the focus where it was. */
+  function write(sel: string, html: string): void {
+    if (written.get(sel) === html) return;
+    written.set(sel, html);
+    const box = $(sel)!;
+    const had = doc.activeElement && box.contains(doc.activeElement) ? doc.activeElement : null;
+    const key = had
+      ? had.id
+        ? `#${had.id}`
+        : (had as HTMLElement).dataset?.cls
+          ? `[data-cls="${(had as HTMLElement).dataset.cls}"]`
+          : ''
+      : '';
+    box.innerHTML = html;
+    if (key) box.querySelector<HTMLElement>(key)?.focus();
+  }
+
+  function showReport(m: ReportParts & { id: number }): void {
     $('#status')!.hidden = true;
     $('#report')!.hidden = false;
-    $('#sample-note')?.remove();
-    if (sample) $('#who')!.insertAdjacentHTML('beforebegin', sampleBannerHtml(state.games.length));
-    renderWho();
-    renderFilters();
-    renderBody();
-    env.log(`[CI] ${state.games.length} games in ${(m.seconds + (env.now() - arrived) / 1000).toFixed(1)}s`);
+    if (state.sample && !$('#sample-note'))
+      $('#who')!.insertAdjacentHTML('beforebegin', sampleBannerHtml(m.games));
+    if (!state.sample) $('#sample-note')?.remove();
+    write('#who', m.who);
+    write('#filters', m.filters);
+    state.f.tc = m.tc;
+    const engineOpen = !!$('#eng')?.querySelector('.prog,.err,ol,table');
+    // A running or finished engine check stays as it is while the report around it is redrawn.
+    if (!(engineOpen && !m.final && written.get('#body') !== undefined)) write('#body', m.body);
+    state.rating = m.rating;
+    state.final = m.final;
+    if (m.rating) drawRating();
+    if (m.final) {
+      look!.ended = true;
+      env.log(`[CI] ${m.games} games in ${((env.now() - look!.asked) / 1000).toFixed(1)}s`);
+      if (!state.sample) rememberCareer(state.career);
+    }
   }
 
-  function remember(user: string): void {
-    const dropped = rememberUser(store, user);
-    if (dropped.length) sendLoader({ type: 'drop', users: dropped });
+  function rememberCareer(career: readonly Account[]): void {
+    const dropped = remember(store, career);
+    if (dropped.length) sendLoader({ type: 'drop', keys: dropped });
     paintRecent(doc, store);
   }
 
-  // ---------- report ----------
-  const filtered = (): SessionGame[] => filterGames(state.games, state.f, env.now() / 1000);
-
-  function renderFilters(): void {
-    const v = filtersView(state.games, state.f);
-    state.f.tc = v.tc;
-    $('#filters')!.innerHTML = v.html;
-  }
-
-  function renderWho(): void {
-    $('#who')!.innerHTML = whoHtml(state.profile, state.sample ? SAMPLE_USER : state.user, state.games);
-  }
-
-  function renderBody(): void {
-    const v = reportView({ F: filtered(), f: state.f, variants: state.variants, failed: state.failed });
-    if (v.S) state.S = v.S;
-    $('#body')!.innerHTML = v.html;
-    if (v.S?.rating) drawRating();
+  /** Draw the report again for the filters now set. */
+  function redraw(): void {
+    if (!look) return;
+    look.send({ type: 'view', id: look.id, f: { ...state.f }, now: env.now() });
   }
 
   function drawRating(): void {
-    const R = state.S?.rating;
+    const R = state.rating;
     const box = $('#rchart');
     if (!R || !box) return;
     const svg = box.querySelector('svg')!;
@@ -256,40 +443,22 @@ export function startApp(env: AppEnv): void {
   // ---------- engine ----------
   async function runEngine(): Promise<void> {
     const box = $('#eng')!;
-    const F = filtered();
     const want = Number($<HTMLSelectElement>('#eng-n')?.value) || 10;
-    const sample = engineLosses(F).slice(-want).reverse();
-    const user = state.sample ? SAMPLE_USER : state.user;
-    // A report is on the page, so a load has been started: the newest one is asked.
-    const from = load!;
+    // A report is on the page, so a lookup has been started: the newest one is asked.
+    const from = look!;
     const say = (t: string, pct?: number): void => {
       box.innerHTML = enginePhaseHtml(t, pct);
     };
     try {
       say(env.engine.loaded ? 'Starting the engine…' : 'Downloading the engine (7 MB, first time only)…', 2);
       await env.engine.load();
-      say('Fetching the games…', 4);
-      const months = new Map<string, SessionGame[]>();
-      for (const g of sample) {
-        const k = monthOf(g.t);
-        if (!months.has(k)) months.set(k, []);
-        months.get(k)!.push(g);
-      }
-      const byUrl = new Map(sample.map((g) => [g.u, g]));
-      const reply = await new Promise<FromWorker & { type: 'moves' }>((res, rej) => {
-        const id = ++engineSeq;
-        waitingMoves.set(id, { sample: from.sample, res, rej });
-        from.send({
-          type: 'moves',
-          id,
-          load: from.id,
-          user,
-          wanted: [...months].map(([month, gs]) => ({ month, games: gs.map((g) => ({ u: g.u, c: g.c })) })),
-        });
+      say('Reading the games…', 4);
+      const full = await new Promise<EngineGame[]>((res, rej) => {
+        const r = ++req;
+        waiting.set(r, { sample: from.sample, res, rej });
+        from.send({ type: 'moves', id: from.id, req: r, want, f: { ...state.f }, now: env.now() });
       });
-      const full = reply.games.map((x) => ({ ...x, g: byUrl.get(x.u)! }));
       if (!full.length) throw new Error("Couldn't read the moves of these games.");
-      full.sort((a, b) => b.g.t - a.g.t);
       const totalPos = full.reduce((a, x) => a + x.uci.length + 1, 0);
       let doneP = 0;
       const out: CheckedGame[] = [];
@@ -305,8 +474,7 @@ export function startApp(env: AppEnv): void {
               5 + (doneP / totalPos) * 95,
             );
         }
-        // The archive always names the opponent. If it did not, drawing the result fails below, as it always has.
-        out.push({ g: x.g, san: x.san, opp: x.opp!, an: blunders(ev, x.g.c, x.clk, base(x.g.tc)) });
+        out.push({ g: x.g, san: x.san, opp: x.opp, an: blunders(ev, x.g.c, x.clk, base(x.g.tc)) });
       }
       $('#eng')!.innerHTML = engineResultHtml(out);
     } catch (e) {
@@ -314,24 +482,90 @@ export function startApp(env: AppEnv): void {
     }
   }
 
+  // ---------- Lichess sign-in ----------
+  async function signIn(name: string): Promise<void> {
+    const { url, pending } = await authorize(
+      env.crypto(),
+      env.location.href,
+      env.lichess,
+      name,
+      queryOf(state.career),
+    );
+    session.set(PKCE_KEY, JSON.stringify(pending));
+    if (look && !look.ended) look.send({ type: 'stop', id: look.id });
+    env.navigate(url);
+  }
+
+  function signedIn(r: number, token: string, message: string): void {
+    const pending = signingIn.get(r);
+    signingIn.delete(r);
+    if (!pending) return;
+    if (token) session.set(TOKEN_KEY, token);
+    const asked = askedFor(pending.q);
+    if (asked && 'career' in asked) {
+      open(asked.career);
+      if (message) $('#say')!.textContent = message;
+    } else if (message) showStatus(doc, `<div class="err"><p>${esc(message)}</p></div>`);
+  }
+
+  /** A Lichess token that a finished download used is given back, and forgotten. */
+  function signOut(): void {
+    const token = session.get(TOKEN_KEY);
+    if (!token || !state.career.some((a) => a.site === 'lichess')) return;
+    session.set(TOKEN_KEY, null);
+    sendLoader({ type: 'sign-out', token });
+  }
+
+  /** Back from Lichess: exchange the code, then open the report that was showing. */
+  function finishSignIn(back: NonNullable<ReturnType<typeof returned>>): boolean {
+    let pending: Pending | null;
+    try {
+      pending = JSON.parse(session.get(PKCE_KEY) || 'null') as Pending | null;
+    } catch {
+      pending = null;
+    }
+    session.set(PKCE_KEY, null);
+    if (!pending || pending.state !== back.state) return false;
+    setAddress(pending.q);
+    if ('error' in back) {
+      const asked = askedFor(pending.q);
+      if (asked && 'career' in asked) open(asked.career);
+      $('#say')!.textContent = 'Not signed in with Lichess. The games load without it, more slowly.';
+      return true;
+    }
+    const r = ++req;
+    signingIn.set(r, pending);
+    paintLoading(doc, lookingUpHtml('your Lichess sign-in'));
+    sendLoader({
+      type: 'sign-in',
+      req: r,
+      code: back.code,
+      verifier: pending.verifier,
+      redirect: pending.redirect,
+      client: pending.client,
+    });
+    return true;
+  }
+
   // ---------- events ----------
-  /** Look a username up, and put it in the address. */
-  function open(u: string): void {
+  /** Put a report's query in the address, keeping anything else the address says. */
+  function setAddress(q: string): void {
     try {
       const url = new URL(env.location.href);
-      url.searchParams.delete('sample');
-      url.searchParams.set('u', u);
+      for (const k of ['sample', 'code', 'state', 'error', 'error_description', ...Object.values(PARAM)])
+        url.searchParams.delete(k);
+      const rest = url.searchParams.toString();
+      url.search = q + (rest ? (q ? '&' : '') + rest : '');
       env.history.replaceState(null, '', url);
     } catch {
       // The address could not be changed. The report still loads.
     }
-    start(u, false);
   }
 
-  /** What was typed, pressed or carried by a link: look it up if it is a username. */
-  function go(raw: string, keepBox = false): void {
-    const u = acceptUsername(doc, raw, keepBox);
-    if (u) open(u);
+  /** Open a career, and put it in the address. */
+  function open(career: Account[], keep = false): void {
+    setAddress(queryOf(career));
+    start(career, false, { keep });
   }
 
   /** The address that opens the report on the page now. */
@@ -342,12 +576,46 @@ export function startApp(env: AppEnv): void {
       if (state.sample) {
         url.search = '?sample';
         url.hash = '';
-      } else url.searchParams.set('u', state.user);
+      } else {
+        for (const k of Object.values(PARAM)) url.searchParams.delete(k);
+        const rest = url.searchParams.toString();
+        url.search = queryOf(state.career) + (rest ? '&' + rest : '');
+      }
       link = url.toString();
     } catch {
       // Keep the address as it is.
     }
     return link;
+  }
+
+  /** The form that adds an account to the report showing. */
+  function showAdd(show: boolean): void {
+    const form = $('#add')!;
+    form.hidden = !show;
+    $('#add-open')?.setAttribute('aria-expanded', String(show));
+    if (show) $<HTMLInputElement>('#add-user')!.focus();
+  }
+
+  function addAccount(): void {
+    const site = $<HTMLSelectElement>('#add-site')!.value === 'lichess' ? 'lichess' : 'chess.com';
+    const name = cleanName(site, $<HTMLInputElement>('#add-user')!.value);
+    const out = $('#add-out')!;
+    if (!isName(site, name)) {
+      out.innerHTML = badUsernameHtml(site);
+      return;
+    }
+    const a: Account = { site, name };
+    if (state.career.some((x) => keyOf(x) === keyOf(a))) {
+      out.textContent = 'That account is in this report already.';
+      return;
+    }
+    if (state.career.length >= MAX_ACCOUNTS) {
+      out.textContent = `A report takes up to ${MAX_ACCOUNTS} accounts.`;
+      return;
+    }
+    out.textContent = '';
+    showAdd(false);
+    open([...state.career, a], true);
   }
 
   // The page is the app's from here on. Had anything above failed, the page would still be
@@ -356,20 +624,46 @@ export function startApp(env: AppEnv): void {
   const held = takePage(doc);
   $('#go')!.addEventListener('submit', (e) => {
     e.preventDefault();
-    go($<HTMLInputElement>('#user')!.value);
+    const site = formSite(doc);
+    const u = acceptUsername(doc, $<HTMLInputElement>('#user')!.value, false, site);
+    if (u) open([{ site, name: u }]);
+  });
+  $('#site')?.addEventListener('change', () => {
+    $<HTMLInputElement>('#user')!.placeholder =
+      `${formSite(doc) === 'lichess' ? 'Lichess' : 'chess.com'} username`;
+  });
+  $('#add')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    addAccount();
   });
   doc.addEventListener('click', (e) => {
     const t = (e.target as Element).closest('button');
     if (!t) return;
-    if (t.id === 'cancel' && load) load.send({ type: 'cancel' });
+    if ((t.id === 'cancel' || t.id === 'strip-cancel') && look && !look.ended) {
+      look.send({ type: 'stop', id: look.id });
+      if (!look.strip) showStatus(doc, stoppedHtml());
+    } else if (t.id === 'strip-resume' && look) start(look.career, look.sample, { keep: true });
+    else if (t.id === 'strip-try' && look) start(look.career, look.sample, { keep: true, force: true });
     else if (t.id === 'retry') {
-      if (load?.sample) start(SAMPLE_USER, true);
-      else go(state.user || $<HTMLInputElement>('#user')!.value);
-    } else if (t.dataset.u) go(t.dataset.u);
-    else if (t.dataset.cls) {
+      if (look?.sample) start(SAMPLE_CAREER, true, { force: true });
+      else if (look && look.career.length) start(look.career, false, { force: true });
+      else {
+        const site = formSite(doc);
+        const u = acceptUsername(doc, $<HTMLInputElement>('#user')!.value, false, site);
+        if (u) open([{ site, name: u }]);
+      }
+    } else if (t.id === 'sign-in') void signIn($('#strip-sign')!.dataset.name || '');
+    else if (t.id === 'add-open') showAdd(!!$<HTMLFormElement>('#add')?.hidden);
+    else if (t.id === 'add-close') showAdd(false);
+    else if (t.dataset.drop) {
+      const career = state.career.filter((a) => keyOf(a) !== t.dataset.drop);
+      if (career.length) open(career, true);
+    } else if (t.dataset.q) {
+      const asked = askedFor(t.dataset.q);
+      if (asked && 'career' in asked) open(asked.career);
+    } else if (t.dataset.cls) {
       state.f.cls = t.dataset.cls;
-      renderFilters();
-      renderBody();
+      redraw();
     } else if (t.id === 'eng-go') void runEngine();
     else if (t.id === 'copy') {
       const link = reportLink();
@@ -397,8 +691,14 @@ export function startApp(env: AppEnv): void {
     if (t.id === 'f-tc') state.f.tc = t.value;
     else if (t.id === 'f-per') state.f.per = t.value;
     else if (t.id === 'f-rated') state.f.rated = t.checked;
-    else return;
-    renderBody();
+    else if ((t.id === 'pgn' || t.id === 'add-pgn') && t.files?.length) {
+      const file = t.files[0];
+      t.value = '';
+      showAdd(false);
+      readFile(file, t.id === 'add-pgn');
+      return;
+    } else return;
+    redraw();
   });
   let rw = 0;
   env.onResize(() => {
@@ -409,17 +709,28 @@ export function startApp(env: AppEnv): void {
     }
   });
   // What the visitor asked of the page before this script arrived comes before whatever the
-  // address asks for. A name is looked up even when drawing the recent list throws on what the
-  // browser has stored. The box is left as it is: the name was put there when it was asked
-  // for, and anything typed since is the visitor's. When "Cancel" was pressed, nothing is
-  // looked up: what the address asks for stays stopped.
+  // address asks for. A report is opened even when drawing the recent list throws on what the
+  // browser has stored. When "Cancel" was pressed, nothing is looked up: what the address asks
+  // for stays stopped.
   try {
     paintRecent(doc, store);
   } finally {
-    if (held && 'user' in held) open(held.user);
+    if (held && 'q' in held) {
+      const asked = askedFor(held.q);
+      if (asked && 'career' in asked) open(asked.career);
+    }
   }
   if (held) return;
-  const target = linkTarget(env.location.search);
-  if (target && 'user' in target) go(target.user, true);
-  else if (target) start(SAMPLE_USER, true);
+  const back = returned(env.location.search);
+  if (back && finishSignIn(back)) return;
+  const asked = askedFor(env.location.search);
+  if (!asked) return;
+  if ('sample' in asked) start(SAMPLE_CAREER, true);
+  else if ('bad' in asked) showStatus(doc, badUsernameHtml(asked.bad));
+  else start(asked.career, false);
 }
+
+const esc = (s: string): string =>
+  s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+
+export type { Filters };

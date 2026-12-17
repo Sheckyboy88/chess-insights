@@ -7,7 +7,16 @@ import { clockTxt, monthTxt, N, P, P0, side } from '../core/format.ts';
 import { fmtLine } from '../core/openings.ts';
 import { stats } from '../core/stats.ts';
 import { tcLabel } from '../core/timecontrol.ts';
-import type { Agg, ClockRow, Color, Filters, OpeningRow, SessionGame, Stats } from '../core/types.ts';
+import type {
+  Agg,
+  ClockRow,
+  Color,
+  Filters,
+  OpeningRow,
+  RatingStats,
+  SessionGame,
+  Stats,
+} from '../core/types.ts';
 import { esc } from './esc.ts';
 
 export const scoreRow = (label: string, a: Agg, avg: number, sub?: string): string =>
@@ -33,25 +42,41 @@ const avgNote = (avg: number): string =>
 const card = (id: string, wide: boolean, title: string, desc: string, inner: string): string =>
   `<article class="card${wide ? ' wide' : ''}" id="${id}"><h3>${title}</h3>${desc ? `<p class="desc">${desc}</p>` : ''}${inner}</article>`;
 
-export function ratingCard(S: Stats): string {
+// While games are still arriving each card has a title that states what it shows, not what it
+// finds: a conclusion drawn from part of a career could turn round when the rest arrives.
+
+/** Where a rating is from, for a career that spans sites: " on chess.com". '' for one site. */
+export const ratingWhere = (R: RatingStats): string =>
+  !R.site ? '' : R.site === 'file' ? ' in the PGN files' : ` on ${R.site}`;
+
+export function ratingCard(S: Stats, quiet = false): string {
   const R = S.rating;
   if (!R) return '';
   const best = [...R.years.entries()].sort((a, b) => b[1] - a[1])[0];
+  const where = ratingWhere(R);
+  // Two sites' ratings are on two scales: the card says which one it draws, and why only one.
+  const why = R.site
+    ? ` Each site rates on a scale of its own, so this is the one with the most ${esc(R.cls)} games here.`
+    : '';
   return card(
     'c-rating',
     true,
-    R.peak.v > R.now ? `Peak ${R.peak.v} in ${monthTxt(R.peak.t)}, now ${R.now}` : `At your peak: ${R.now}`,
-    `Your ${esc(R.cls)} rating after each game, by month: the line is where each month ended, the band its low to high.${best ? ` Best year-end: ${best[1]} in ${best[0]}.` : ''}`,
-    `<div class="chart" id="rchart"><svg role="img" aria-label="${esc(R.cls)} rating by month"></svg><div class="tip" id="rtip"></div></div>`,
+    quiet
+      ? `Your ${esc(R.cls)} rating${where} by month`
+      : R.peak.v > R.now
+        ? `Peak ${R.peak.v} in ${monthTxt(R.peak.t)}, now ${R.now}`
+        : `At your peak: ${R.now}`,
+    `Your ${esc(R.cls)} rating${where} after each game, by month: the line is where each month ended, the band its low to high.${best ? ` Best year-end: ${best[1]} in ${best[0]}.` : ''}${why}`,
+    `<div class="chart" id="rchart"><svg role="img" aria-label="${esc(R.cls)} rating${where} by month"></svg><div class="tip" id="rtip"></div></div>`,
   );
 }
 
-export function colorCard(S: Stats): string {
+export function colorCard(S: Stats, quiet = false): string {
   const w = S.col.w;
   const b = S.col.b;
   const d = sc(w) - sc(b);
   const title =
-    w.n && b.n
+    w.n && b.n && !quiet
       ? Math.abs(d) < 0.02
         ? 'About even with either color'
         : d > 0
@@ -84,7 +109,7 @@ const END: Record<string, string> = {
   timevsinsufficient: 'Time vs. insufficient material',
 };
 
-export function endCard(S: Stats): string {
+export function endCard(S: Stats, quiet = false): string {
   const panel = (obj: Record<string, number>, cls: string, title: string): string => {
     const tot = Object.values(obj).reduce((a, b) => a + b, 0);
     if (!tot) return `<div><h4>${title}</h4><p class="empty">None in this selection.</p></div>`;
@@ -103,7 +128,7 @@ export function endCard(S: Stats): string {
   const lt = S.end[0].timeout || 0;
   const top = Object.entries(S.end[0]).sort((a, b) => b[1] - a[1])[0];
   const title =
-    L >= 20
+    L >= 20 && !quiet
       ? lt / L >= 0.25
         ? `${P0(lt / L)} of your losses are on time`
         : `Your losses most often end by ${(END[top[0]] || 'other').toLowerCase()} (${P0(top[1] / L)})`
@@ -118,7 +143,7 @@ export function endCard(S: Stats): string {
   );
 }
 
-export function clockCard(S: Stats, f: Pick<Filters, 'tc'>): string {
+export function clockCard(S: Stats, f: Pick<Filters, 'tc'>, quiet = false): string {
   const C = S.clock;
   if (!C || !C.rows.length)
     return card(
@@ -146,8 +171,9 @@ export function clockCard(S: Stats, f: Pick<Filters, 'tc'>): string {
   };
   const r30 =
     C.rows.find((r) => r.res === 0 && r.mv === 30) || C.rows.find((r) => r.res === 0 && r.mv === 20);
-  const title =
-    r30 && r30.op - r30.my >= C.base * 0.08
+  const title = quiet
+    ? 'Clock: you vs your opponents'
+    : r30 && r30.op - r30.my >= C.base * 0.08
       ? `In losses you fall ${clockTxt(r30.op - r30.my)} behind on the clock by move ${r30.mv}`
       : r30 && r30.my - r30.op >= C.base * 0.08
         ? `You keep more time than your opponents, even in losses`
@@ -162,7 +188,7 @@ export function clockCard(S: Stats, f: Pick<Filters, 'tc'>): string {
   );
 }
 
-export function openingCard(S: Stats): string {
+export function openingCard(S: Stats, quiet = false): string {
   const tab = (c: Color): string => {
     const O = S.openings[c];
     const cs = sc(S.col[c]);
@@ -182,7 +208,8 @@ export function openingCard(S: Stats): string {
   if (W.best) picks.push([W.best, 'White']);
   if (B.best) picks.push([B.best, 'Black']);
   const pick = picks.sort((a, b) => sc(b[0]) - sc(a[0]))[0] as [OpeningRow, string] | undefined;
-  const title = pick ? `Best opening: ${pick[0].name} as ${pick[1]}, ${P(sc(pick[0]))}` : 'Openings';
+  const title =
+    pick && !quiet ? `Best opening: ${pick[0].name} as ${pick[1]}, ${P(sc(pick[0]))}` : 'Openings';
   return card(
     'c-open',
     true,
@@ -192,7 +219,7 @@ export function openingCard(S: Stats): string {
   );
 }
 
-export function lengthCard(S: Stats): string {
+export function lengthCard(S: Stats, quiet = false): string {
   const L = S.len;
   const A = sc(merge(...L));
   const names = ['20 moves or fewer', '21 to 30', '31 to 40', '41 to 60', 'Over 60'];
@@ -210,8 +237,9 @@ export function lengthCard(S: Stats): string {
     'games of 41 to 60 moves',
     'games past move 60',
   ];
-  const title =
-    spread < 0.05
+  const title = quiet
+    ? 'Score by game length'
+    : spread < 0.05
       ? 'Game length makes little difference'
       : rising
         ? 'The longer the game, the better you score'
@@ -227,7 +255,7 @@ export function lengthCard(S: Stats): string {
   );
 }
 
-export function sessionCard(S: Stats): string {
+export function sessionCard(S: Stats, quiet = false): string {
   const s = S.ses;
   const T = S.tilt;
   const live = merge(...s);
@@ -242,8 +270,9 @@ export function sessionCard(S: Stats): string {
     );
   const labels = ['1st game', '2nd', '3rd', '4th', '5th', '6th or later'];
   const two = merge(T.l2, T.l3);
-  const title =
-    two.n >= 30 && T.win.n >= 30 && sc(T.win) - sc(two) >= 0.04
+  const title = quiet
+    ? 'Sessions and streaks'
+    : two.n >= 30 && T.win.n >= 30 && sc(T.win) - sc(two) >= 0.04
       ? 'Losing streaks carry over into the next game'
       : s[5].n >= 30 && sc(s[0]) - sc(s[5]) >= 0.04
         ? 'Long sessions cost you points'
@@ -264,9 +293,19 @@ export const engineLosses = <T extends { r: number; n: number }>(F: readonly T[]
 const ENGINE_SELECT_STYLE =
   'min-height:44px;font-size:16px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:0 8px';
 
-export function engineCard(F: readonly SessionGame[]): string {
+export function engineCard(F: readonly SessionGame[], quiet = false): string {
   const L = engineLosses(F);
   const desc = `Stockfish replays your most recent losses in this selection and flags blunders: moves that throw away a big part of your winning chances. It runs on your device and downloads a 7 MB engine the first time.`;
+  // The losses it would pick are the newest, and an older month arriving can change none of them,
+  // but a filter for a year that has not arrived yet would find none: it opens when loading ends.
+  if (quiet)
+    return card(
+      'c-eng',
+      true,
+      'Engine check',
+      desc,
+      '<p class="empty">The engine check opens once every game is in.</p>',
+    );
   if (!L.length)
     return card(
       'c-eng',
@@ -299,7 +338,16 @@ export interface ReportInput {
   variants: number;
   /** Months that could not be loaded, as "YYYY/MM", sorted. */
   failed: readonly string[];
+  /** Games are still arriving: the numbers are shown, and no sentence draws a conclusion from them. */
+  partial?: boolean;
+  /** How many games could not be read. */
+  unreadable?: number;
+  /** Sentences for the note under the headline, in plain text: what is missing from the report, and why. */
+  notes?: readonly string[];
 }
+
+/** The headline while games are still arriving. */
+export const PARTIAL_HEADLINE = 'Findings come once every game is in.';
 
 export interface ReportView {
   html: string;
@@ -310,15 +358,23 @@ export interface ReportView {
 export const noGamesHtml = (): string =>
   `<p class="empty" style="padding:30px 0">No games match these filters.</p>`;
 
-export function reportView({ F, f, variants, failed }: ReportInput): ReportView {
+export function reportView({
+  F,
+  f,
+  variants,
+  failed,
+  partial = false,
+  unreadable = 0,
+  notes = [],
+}: ReportInput): ReportView {
   if (!F.length) return { html: noGamesHtml(), S: null };
   const S = stats(F, f);
-  const fs = findings(S);
+  const fs = partial ? [{ t: PARTIAL_HEADLINE }] : findings(S);
   const A = sc(S.all);
   const R = S.rating;
   const kpi = (v: string | number, l: string): string =>
     `<div class="kpi"><b>${v}</b><span>${l}</span></div>`;
-  let html = `<div class="lead"><h2 id="headline">${esc(fs[0].t)}</h2><div class="kpis">${kpi(N(S.all.n), 'games')}${kpi(P(A), 'score (wins + half of draws)')}${kpi(`${P0(S.all.w / S.all.n)} won`, `${P0(S.all.d / S.all.n)} drawn, ${P0(S.all.l / S.all.n)} lost`)}${R ? kpi(R.now, `${esc(R.cls)} rating now`) + kpi(R.peak.v, `peak, ${monthTxt(R.peak.t)}`) : ''}</div>${
+  let html = `<div class="lead"><h2 id="headline">${esc(fs[0].t)}</h2><div class="kpis">${kpi(N(S.all.n), 'games')}${kpi(P(A), 'score (wins + half of draws)')}${kpi(`${P0(S.all.w / S.all.n)} won`, `${P0(S.all.d / S.all.n)} drawn, ${P0(S.all.l / S.all.n)} lost`)}${R ? kpi(R.now, `${esc(R.cls)} rating now${ratingWhere(R)}`) + kpi(R.peak.v, `peak, ${monthTxt(R.peak.t)}`) : ''}</div>${
     fs.length > 1
       ? `<ul class="finds">${fs
           .slice(1, 7)
@@ -326,18 +382,19 @@ export function reportView({ F, f, variants, failed }: ReportInput): ReportView 
           .join('')}</ul>`
       : ''
   }</div>`;
-  if (variants || failed.length)
-    html += `<p class="warn">${variants ? `${N(variants)} variant games (like Chess960) are left out. ` : ''}${failed.length ? `Couldn't load ${failed.length} month${failed.length > 1 ? 's' : ''} (${esc(failed.slice(0, 4).join(', '))}${failed.length > 4 ? '…' : ''}), so those games are missing.` : ''}</p>`;
+  let warn = `${variants ? `${N(variants)} variant games (like Chess960) are left out. ` : ''}${unreadable ? `${N(unreadable)} game${unreadable > 1 ? "s couldn't be read, so they are" : " couldn't be read, so it is"} left out. ` : ''}${failed.length ? `Couldn't load ${failed.length} month${failed.length > 1 ? 's' : ''} (${esc(failed.slice(0, 4).join(', '))}${failed.length > 4 ? '…' : ''}), so those games are missing.` : ''}`;
+  for (const n of notes) warn += (warn && !warn.endsWith(' ') ? ' ' : '') + esc(n);
+  if (warn) html += `<p class="warn">${warn}</p>`;
   html += '<div class="grid">';
   html +=
-    ratingCard(S) +
-    colorCard(S) +
-    endCard(S) +
-    clockCard(S, f) +
-    openingCard(S) +
-    lengthCard(S) +
-    sessionCard(S) +
-    engineCard(F);
+    ratingCard(S, partial) +
+    colorCard(S, partial) +
+    endCard(S, partial) +
+    clockCard(S, f, partial) +
+    openingCard(S, partial) +
+    lengthCard(S, partial) +
+    sessionCard(S, partial) +
+    engineCard(F, partial);
   html += '</div>';
   return { html, S };
 }

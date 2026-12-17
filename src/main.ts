@@ -1,6 +1,7 @@
 // Start-up: connect the page to its workers and hand over to the app.
 
 import { ENGINE_FILE, createEngine, type EngineWorker } from './engine/engine.ts';
+import { LICHESS } from './data/lichess.ts';
 import { startApp } from './ui/app.ts';
 import { connect, type WorkerLike } from './worker/connect.ts';
 
@@ -21,7 +22,12 @@ startApp({
   location,
   history,
   storage: () => localStorage,
+  session: () => sessionStorage,
   clipboard: () => navigator.clipboard,
+  crypto: () => crypto,
+  navigate: (url) => location.assign(url),
+  // Signing in with Lichess goes to Lichess itself, or in development to the stand-in.
+  lichess: import.meta.env.VITE_LICHESS_BASE || LICHESS,
   now: () => Date.now(),
   setTimeout: (fn, ms) => setTimeout(fn, ms),
   onResize: (fn) => new ResizeObserver(fn).observe(document.body),
@@ -30,6 +36,12 @@ startApp({
   // would otherwise ask for a worker file that is no longer there.
   loader: connect(loaderWorker),
   sampleLoader: connect(sampleWorker),
+  onHide: (fn) => window.addEventListener('pagehide', fn),
+  onShow: (fn) =>
+    window.addEventListener('pageshow', (e: PageTransitionEvent) => {
+      if (e.persisted) fn();
+    }),
+  onStorage: (fn) => window.addEventListener('storage', (e: StorageEvent) => fn(e.key)),
   engine: createEngine({
     make: () => new Worker(new URL(ENGINE_FILE, location.href)) as unknown as EngineWorker,
     setTimeout: (fn, ms) => setTimeout(fn, ms),
