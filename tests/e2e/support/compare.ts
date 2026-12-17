@@ -295,6 +295,8 @@ interface Difference {
   sizes: string;
   pixels: number;
   box: [number, number, number, number] | null;
+  /** The first few pixels that differ, each with its colour in both pictures, for a log to show. */
+  samples: string[];
 }
 
 /** Count the pixels in which two pictures differ, in a page of their own. */
@@ -318,6 +320,8 @@ async function difference(browser: Browser, a: Buffer, b: Buffer): Promise<Diffe
         const h = Math.min(p.height, q.height);
         let pixels = 0;
         let box: [number, number, number, number] | null = null;
+        const samples: string[] = [];
+        const colour = (d: Uint8ClampedArray, i: number): string => `rgba(${d.slice(i, i + 4).join(', ')})`;
         for (let row = 0; row < h; row++)
           for (let col = 0; col < w; col++) {
             const i = (row * p.width + col) * 4;
@@ -329,12 +333,14 @@ async function difference(browser: Browser, a: Buffer, b: Buffer): Promise<Diffe
               p.data[i + 3] !== q.data[j + 3]
             ) {
               pixels++;
+              if (samples.length < 8)
+                samples.push(`(${col}, ${row}) is ${colour(p.data, i)} and ${colour(q.data, j)}`);
               box = box
                 ? [Math.min(box[0], col), Math.min(box[1], row), Math.max(box[2], col), Math.max(box[3], row)]
                 : [col, row, col, row];
             }
           }
-        return { sizes, pixels, box };
+        return { sizes, pixels, box, samples };
       },
       [a.toString('base64'), b.toString('base64')],
     );
@@ -366,7 +372,9 @@ export async function expectSamePicture(
   throw new Error(
     `${what}: the pictures differ in ${d.pixels} pixels` +
       (d.box ? `, all inside the box from (${d.box[0]}, ${d.box[1]}) to (${d.box[2]}, ${d.box[3]})` : '') +
-      `. They measure ${d.sizes}. Both are attached to this test.`,
+      `. They measure ${d.sizes}. Both are attached to this test.` +
+      // A session cannot download CI's pictures, so the log says what a few of the pixels are.
+      (d.samples.length ? ` Before and after, ${d.samples.join('; ')}.` : ''),
   );
 }
 
