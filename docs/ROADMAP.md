@@ -56,7 +56,7 @@ In the order the playbook runs them.
 
 | What | State | Pull request | Open questions |
 |---|---|---|---|
-| The career section: the career picture, records (the longest streaks and twelve more), every streak, a calendar of days played, year by year, when you play, and a preview of the part a visitor would pay for. The owner asked on 16 December 2026 for free stats with the rest paid for, more records, and spectacular visuals. | in review | | Decision E: payments are off, and the paid part can only be previewed. |
+| The career section: the career picture, records (the longest streaks and twelve more), every streak, a calendar of days played, year by year, when you play, and a preview of the part a visitor would pay for. The owner asked on 16 December 2026 for free stats with the rest paid for, more records, and spectacular visuals. | in review | [#5](https://github.com/Sheckyboy88/chess-insights/pull/5) | Decision E: payments are off, and the paid part can only be previewed. |
 
 ### Step 14, at three checkpoints
 
