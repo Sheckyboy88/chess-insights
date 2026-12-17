@@ -68,18 +68,20 @@ export interface AppEnv {
   /** The worker that writes the sample. It is started the first time the sample is asked for. */
   sampleLoader: Connect;
   engine: Engine;
-  /** Calls back when the page goes away: closed, reloaded, or left for another (pagehide). */
-  onHide: (fn: () => void) => void;
-  /** Calls back when the page comes back from the browser's back-forward cache (pageshow, persisted). */
-  onShow: (fn: () => void) => void;
+  /**
+   * Calls back when the page goes away (pagehide): closed, reloaded, or left for another. `kept`
+   * when the browser keeps it to come back to, in its back-forward cache (the event's `persisted`).
+   */
+  onHide: (fn: (kept: boolean) => void) => void;
   /** Calls back when another tab changes a value in localStorage, with its key (the storage event). */
   onStorage: (fn: (key: string | null) => void) => void;
 }
 
 /**
- * Under this key in localStorage: the loader workers of pages that have gone, each with when it
- * went, for as long as a turn it held could still be running. A reload carries on at once, where
- * it would otherwise wait for its own old page's turn to ask chess.com to run out.
+ * Under this key in localStorage: the loader workers of pages that have gone for good (closed,
+ * reloaded, or left and not kept in the back-forward cache), each with when it went, for as long
+ * as a turn it held could still be running. A reload carries on at once, where it would otherwise
+ * wait for its own old page's turn to ask chess.com to run out.
  */
 export const GONE_KEY = 'ci-gone';
 
@@ -355,9 +357,12 @@ export function startApp(env: AppEnv): void {
       .filter((t) => !mine.includes(t));
     if (tabs.length) sendLoader({ type: 'gone', tabs });
   };
-  env.onHide(() => writeGone([...goneList(), ...mine.map((t) => ({ t, at: env.now() }))]));
-  // Back from the back-forward cache: this page's worker is running again, and its turns are its own.
-  env.onShow(() => writeGone(goneList().filter((x) => !mine.includes(x.t))));
+  // Only a page that goes for good names its worker. One the browser keeps in its back-forward
+  // cache may come back, and its worker with it, to a turn it still holds: given back for it, the
+  // turn would go to another tab while this one carries on. Its lease runs out on its own.
+  env.onHide((kept) => {
+    if (!kept) writeGone([...goneList(), ...mine.map((t) => ({ t, at: env.now() }))]);
+  });
   env.onStorage((key) => {
     if (key === GONE_KEY) forgetGone();
   });

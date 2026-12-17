@@ -36,11 +36,7 @@ startApp({
   // would otherwise ask for a worker file that is no longer there.
   loader: connect(loaderWorker),
   sampleLoader: connect(sampleWorker),
-  onHide: (fn) => window.addEventListener('pagehide', fn),
-  onShow: (fn) =>
-    window.addEventListener('pageshow', (e: PageTransitionEvent) => {
-      if (e.persisted) fn();
-    }),
+  onHide: (fn) => window.addEventListener('pagehide', (e: PageTransitionEvent) => fn(e.persisted)),
   onStorage: (fn) => window.addEventListener('storage', (e: StorageEvent) => fn(e.key)),
   engine: createEngine({
     make: () => new Worker(new URL(ENGINE_FILE, location.href)) as unknown as EngineWorker,
