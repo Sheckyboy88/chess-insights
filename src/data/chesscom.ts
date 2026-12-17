@@ -2,7 +2,10 @@
 // does not have, newest first, one request at a time.
 //
 // A finished month never changes, so once it is kept it is never asked for again. The month in
-// progress is asked for again on each visit. Every request is asked for conditionally: `fresh`
+// progress is asked for again on each visit. Another tab may be loading the same account: before a
+// month is asked for, this tab takes its turn at the site and looks in the store again, and a month
+// the other tab has finished since is used as it is. A month is kept before the turn is given
+// back, so a tab that looks once it has its turn finds every month that was finished before it. Every request is asked for conditionally: `fresh`
 // makes the browser revalidate the copy it has (If-None-Match, from its own cache), which
 // chess.com answers with a 304 and no body when nothing has changed. A hand-set If-None-Match
 // header would make the browser ask chess.com's permission first (a CORS preflight), which
@@ -15,7 +18,7 @@
 
 import { fromChessCom } from '../core/record.ts';
 import type { ArchiveGame, GameDetail, GameRecord } from '../core/types.ts';
-import { Failed, type Ask } from './client.ts';
+import { Failed, type Ask, type Hold } from './client.ts';
 import { planMonths } from './months.ts';
 import type { MonthEntry } from './store.ts';
 import { cleanProfile, inOrder, keep, type Feed, type Outcome, type SourceEnv } from './source.ts';
@@ -62,9 +65,9 @@ export async function syncChessCom(
   const account = `chess.com:${name}`;
   const base = `${api}/player/${encodeURIComponent(name)}`;
   const ask: Ask = { signal, fresh: true, onWait: (w) => feed.waiting(w) };
-  const get = async (url: string): Promise<unknown> => {
+  const get = async (url: string, within?: Hold): Promise<unknown> => {
     try {
-      return await env.client.json(url, ask);
+      return await env.client.json(url, within ? { ...ask, within } : ask);
     } finally {
       feed.waiting(null);
     }
@@ -99,37 +102,49 @@ export async function syncChessCom(
   let inARow = 0;
   for (const m of months) {
     if (have.get(m.ym)?.done) continue;
-    let body: unknown;
+    const url = `${base}/games/${m.ym}`;
+    const held = await env.client.hold(url, signal);
     try {
-      body = await get(`${base}/games/${m.ym}`);
-    } catch (e) {
-      if (!(e instanceof Failed)) throw e;
-      // A refusal, or a request to slow down that every wait has not answered, is about the site
-      // and not the month: stop at once.
-      if (e.trouble === 'refused' || e.trouble === 'blocked' || e.trouble === 'slow-down')
-        return { end: 'trouble', why: e.trouble, failed: e };
-      // No answer, and none from the page's own server either: the browser is offline. That is no
-      // fault of chess.com's or of the month's, and every month after it would go the same way.
-      if (e.trouble === 'no-answer' && e.connection === false)
-        return { end: 'trouble', why: 'no-answer', failed: e };
-      // 410 Gone: chess.com no longer has the month. That is an answer, not a failure, and a
-      // lasting one: the month is kept with no games, marked, and a finished month is never asked
-      // for again. A 404 says less, and is still a failure: the month is asked for next time.
-      if (e.status === 410) {
-        inARow = 0;
-        const entry: MonthEntry = { g: [], v: 0, x: 0, done: m.cache, at: env.now(), gone: true };
-        await keep(env, account, m.ym, entry, []);
-        feed.month(m.ym, entry);
+      // This tab has its turn: a month another tab has finished since this one began is used as it is.
+      const kept = (await env.store.months(account, [m.ym]).catch(() => undefined))?.get(m.ym);
+      if (kept?.done) {
+        feed.month(m.ym, kept);
         continue;
       }
-      feed.failed(m.ym);
-      if (++inARow >= 2) return { end: 'trouble', why: 'twice', failed: e };
-      continue;
+      let body: unknown;
+      try {
+        body = await get(url, held);
+      } catch (e) {
+        if (!(e instanceof Failed)) throw e;
+        // A refusal, or a request to slow down that every wait has not answered, is about the site
+        // and not the month: stop at once.
+        if (e.trouble === 'refused' || e.trouble === 'blocked' || e.trouble === 'slow-down')
+          return { end: 'trouble', why: e.trouble, failed: e };
+        // No answer, and none from the page's own server either: the browser is offline. That is no
+        // fault of chess.com's or of the month's, and every month after it would go the same way.
+        if (e.trouble === 'no-answer' && e.connection === false)
+          return { end: 'trouble', why: 'no-answer', failed: e };
+        // 410 Gone: chess.com no longer has the month. That is an answer, not a failure, and a
+        // lasting one: the month is kept with no games, marked, and a finished month is never asked
+        // for again. A 404 says less, and is still a failure: the month is asked for next time.
+        if (e.status === 410) {
+          inARow = 0;
+          const entry: MonthEntry = { g: [], v: 0, x: 0, done: m.cache, at: env.now(), gone: true };
+          await keep(env, account, m.ym, entry, []);
+          feed.month(m.ym, entry);
+          continue;
+        }
+        feed.failed(m.ym);
+        if (++inARow >= 2) return { end: 'trouble', why: 'twice', failed: e };
+        continue;
+      }
+      inARow = 0;
+      const { m: entry, d } = readMonth(body, name, m.cache, env.now());
+      await keep(env, account, m.ym, entry, d);
+      feed.month(m.ym, entry);
+    } finally {
+      held.done();
     }
-    inARow = 0;
-    const { m: entry, d } = readMonth(body, name, m.cache, env.now());
-    await keep(env, account, m.ym, entry, d);
-    feed.month(m.ym, entry);
   }
   return { end: 'done' };
 }

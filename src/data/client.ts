@@ -137,6 +137,17 @@ export interface Ask {
   headers?: Record<string, string>;
   body?: string;
   onWait?(w: Waiting): void;
+  /**
+   * Made within this tab's hold on the site (`Client.hold`): it waits for no line and no turn, and
+   * gives none back. A hold that is done, or that is on another site, counts for nothing.
+   */
+  within?: Hold;
+}
+
+/** This tab's hold on a site, from `Client.hold`. */
+export interface Hold {
+  /** Give the site back: to this tab's next request in line, and the turn to the other tabs. Harmless twice. */
+  done(): void;
 }
 
 export interface Client {
@@ -149,6 +160,13 @@ export interface Client {
    * host back as `done()` does.
    */
   open(url: string, ask: Ask): Promise<{ answer: Answer; done(): void }>;
+  /**
+   * Take the site of `url` as a request does, this tab's place in line and its turn among the
+   * browser's tabs, and keep both until `done()`: the requests made `within` it wait for neither.
+   * For work that another tab's must not come between, such as a look at the store and the request
+   * it decides on. Stopping the signal gives the site back as `done()` does.
+   */
+  hold(url: string, signal: AbortSignal): Promise<Hold>;
 }
 
 /** The signal's own AbortError where the browser keeps one (`reason`, from 2021 on), else a new one. */
@@ -233,6 +251,9 @@ export function createClient(deps: ClientDeps): Client {
     });
   }
 
+  /** The holds that are live, and the host each is on. */
+  const holds = new WeakMap<Hold, string>();
+
   /** This tab's turn at the host among all the browser's tabs, when there is a `turn`. */
   async function turn(host: string, signal: AbortSignal): Promise<() => void> {
     if (!deps.turn) return () => undefined;
@@ -249,10 +270,14 @@ export function createClient(deps: ClientDeps): Client {
     }
   }
 
+  const siteOf = (url: string): string => (deps.hostOf ? deps.hostOf(url) : hostOf(url));
+
   async function go(url: string, ask: Ask, stream: boolean): Promise<Got> {
     const { signal } = ask;
-    const host = deps.hostOf ? deps.hostOf(url) : hostOf(url);
+    const host = siteOf(url);
     const policy = deps.policy(host);
+    // Within a live hold on this host, the hold has the line and the turn.
+    const within = !!ask.within && holds.get(ask.within) === host;
     const init: FetchInit = {
       method: ask.method || 'GET',
       headers: { ...ask.headers },
@@ -262,12 +287,14 @@ export function createClient(deps: ClientDeps): Client {
       credentials: 'omit',
     };
     if (ask.body !== undefined) init.body = ask.body;
-    const leave = await enter(host, signal);
+    let leave = (): void => undefined;
+    if (within) check(signal);
+    else leave = await enter(host, signal);
     let back = (): void => undefined;
     // Once an answer is open, the host and the turn are the caller's until done().
     let held = false;
     try {
-      back = await turn(host, signal);
+      if (!within) back = await turn(host, signal);
       let retried = 0;
       let slowed = 0;
       for (let attempt = 1; ; attempt++) {
@@ -352,9 +379,37 @@ export function createClient(deps: ClientDeps): Client {
     }
   }
 
+  async function hold(url: string, signal: AbortSignal): Promise<Hold> {
+    const host = siteOf(url);
+    const leave = await enter(host, signal);
+    let back: () => void;
+    try {
+      back = await turn(host, signal);
+    } catch (e) {
+      leave();
+      throw e;
+    }
+    const done = (): void => {
+      if (!holds.has(h)) return;
+      holds.delete(h);
+      signal.removeEventListener('abort', done);
+      back();
+      leave();
+    };
+    const h: Hold = { done };
+    holds.set(h, host);
+    if (signal.aborted) {
+      done();
+      throw stopped(signal);
+    }
+    signal.addEventListener('abort', done);
+    return h;
+  }
+
   return {
     json: async (url, ask) => ((await go(url, ask, false)) as { value: unknown }).value,
     open: (url, ask) => go(url, ask, true) as Promise<{ answer: Answer; done(): void }>,
+    hold,
   };
 }
 

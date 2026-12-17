@@ -138,6 +138,21 @@ function behaves(kind: string, make: () => Promise<Store>, kept: boolean): void 
       expect(got.get('2019/07')).not.toHaveProperty('gone');
     });
 
+    it('gives only the months it is asked for, when it is asked for some, and leaves out months it does not have', async () => {
+      const s = await make();
+      const march = month(3);
+      const april = month(1, { done: false });
+      await s.put(ME, '2024/03', march.m, march.d);
+      await s.put(ME, '2024/04', april.m, april.d);
+      await s.put('chess.com:someone-else', '2024/05', march.m, march.d);
+      const got = await s.months(ME, ['2024/04', '2024/05', '2024/03']);
+      expect(Array.from(got.keys()).sort()).toEqual(['2024/03', '2024/04']);
+      expect(got.get('2024/03')).toEqual(march.m);
+      expect(got.get('2024/04')).toEqual(april.m);
+      expect((await s.months(ME, [])).size).toBe(0);
+      expect((await s.months('chess.com:nobody', ['2024/03'])).size).toBe(0);
+    });
+
     it('gives nothing for an account it has never seen', async () => {
       const s = await make();
       expect((await s.months(ME)).size).toBe(0);
@@ -419,6 +434,21 @@ describe('the database', () => {
     const { m } = month(1);
     await scribble(idb, 'months', [[`${ME}|2019/07`, { f: 1, ...m }]]);
     expect((await s.months(ME)).get('2019/07')).toEqual(m);
+  });
+
+  it('leaves out a month it is asked for by name that another script wrote in another shape', async () => {
+    const idb = new IDBFactory();
+    const s = await openStore({ indexedDB: idb, IDBKeyRange });
+    const { m } = month(1);
+    await scribble(idb, 'months', [
+      [`${ME}|2024/01`, { f: 1, ...m }],
+      [`${ME}|2024/02`, { f: 2, ...m }],
+      [`${ME}|2024/03`, { f: 1, ...m, g: [{ ...m.g[0], ck: 'none' }] }],
+      [`${ME}|2024/04`, 'a month'],
+    ]);
+    const got = await s.months(ME, ['2024/01', '2024/02', '2024/03', '2024/04']);
+    expect(Array.from(got.keys())).toEqual(['2024/01']);
+    expect(got.get('2024/01')).toEqual(m);
   });
 
   it('leaves out a month whose mark is neither true nor false', async () => {

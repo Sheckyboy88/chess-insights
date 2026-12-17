@@ -5,7 +5,10 @@
 // game was created, so a month here is the month a game was created in, and the games this
 // browser lacks are asked for as runs of months: one request per run, usually one in all. As the
 // stream passes from one month to an older one, the newer is complete and is kept at once, so a
-// stream that is cut off, stopped or reloaded loses only the month it was in.
+// stream that is cut off, stopped or reloaded loses only the month it was in. Another tab may be
+// loading the same account: before a run is asked for, this tab takes its turn at Lichess and looks
+// in the store again, uses the months the other tab has finished since, and asks only for the rest.
+// Every month of a run is kept before the turn is given back.
 //
 // A month is finished, and never asked for again, once it is over and no game created in it is
 // still being played: a correspondence game can last for months, so the export is asked for
@@ -148,136 +151,162 @@ export async function syncLichess(
   feed.plan(plan);
   // The month list is kept too, so that a reload can say "12 of 39 months" before Lichess answers.
   await env.store.putAccount(account, { profile, at: now, plan }).catch(() => undefined);
-  const runs = runsOf(all.filter((i) => !have.get(ymOf(i))?.done));
-
-  for (const [newest, oldest] of runs) {
-    // The newest month in this run that is not complete yet: where a stream that was cut picks up.
-    let top = newest;
-    for (let cut = 0; top >= oldest; cut++) {
-      const q = new URLSearchParams({
-        moves: 'true',
-        clocks: 'true',
-        opening: 'true',
-        accuracy: 'true',
-        lastFen: 'true',
-        ongoing: 'true',
-        finished: 'true',
-        sort: 'dateDesc',
-      });
-      // A millisecond before the month, and the first millisecond of the next: whether Lichess counts
-      // its bounds in or out, every game of the run's months is sent. One from a month either side
-      // can come too, and is left out below. An account's first month needs no `since`, its newest no `until`.
-      // Neither is ever earlier than Lichess takes: before 2013 there is no `since`, and the
-      // `until` is the earliest there is.
-      const since = monthStart(oldest) - 1;
-      if (oldest > first && since >= EARLIEST) q.set('since', String(since));
-      if (top < last) q.set('until', String(Math.max(EARLIEST, monthStart(top + 1))));
-      let reading: {
-        answer: { body: ReadableStream<Uint8Array> | null; text(): Promise<string> };
-        done(): void;
-      };
-      try {
-        reading = await asking(() =>
-          env.client.open(`${site}/api/games/user/${encodeURIComponent(name)}?${q.toString()}`, {
-            signal,
-            fresh: true,
-            headers: { Accept: 'application/x-ndjson', ...auth },
-            onWait: (w) => feed.waiting(w),
-          }),
-        );
-      } catch (e) {
-        if (!(e instanceof Failed)) throw e;
-        if (e.trouble === 'not-found') return { end: 'missing' };
-        return { end: 'trouble', why: e.trouble, failed: e };
-      } finally {
-        feed.waiting(null);
+  // The months this visit need not ask for: finished in this browser, or brought in by this visit.
+  const settled = new Set(all.filter((i) => have.get(ymOf(i))?.done));
+  const games = `${site}/api/games/user/${encodeURIComponent(name)}`;
+  // One run of months at a time, newest first, each in this tab's turn at Lichess.
+  for (;;) {
+    if (all.every((i) => settled.has(i))) break;
+    const held = await env.client.hold(games, signal);
+    try {
+      // This tab has its turn: months another tab has finished since this one began are used as
+      // they are, and only the rest are asked for.
+      const unsettled = all.filter((i) => !settled.has(i));
+      const kept = await env.store
+        .months(account, unsettled.map(ymOf))
+        .catch(() => new Map<string, MonthEntry>());
+      for (const i of unsettled) {
+        const m = kept.get(ymOf(i));
+        if (!m?.done) continue;
+        settled.add(i);
+        feed.month(ymOf(i), m);
       }
-
-      // The month being read, and what it has so far.
-      let at = top;
-      let g: GameRecord[] = [];
-      let d: GameDetail[] = [];
-      let v = 0;
-      let x = 0;
-      let playing = false;
-      const seen = new Set<string>();
-      /** The month being read is complete: keep it, and move to the one before. */
-      const finish = async (): Promise<void> => {
-        const sorted = inOrder(g, d);
-        const entry: MonthEntry = { g: sorted.g, v, x, done: at < open && !playing, at: env.now() };
-        await keep(env, account, ymOf(at), entry, sorted.d);
-        feed.month(ymOf(at), entry);
-        at--;
-        top = at;
-        g = [];
-        d = [];
-        v = 0;
-        x = 0;
-        playing = false;
-        seen.clear();
-      };
-      let broken = false;
-      try {
-        const body = reading.answer.body;
-        const source = body
-          ? lines(body)
-          : (async function* () {
-              yield* (await reading.answer.text()).split('\n');
-            })();
-        for await (const line of source) {
-          if (!line.trim()) continue;
-          let game: LichessGame;
-          try {
-            game = JSON.parse(line) as LichessGame;
-          } catch {
-            // A line cut off by a dropped connection is the end of what arrived.
-            broken = true;
-            break;
-          }
-          const created = typeof game?.createdAt === 'number' ? monthIndex(game.createdAt) : NaN;
-          // The games come newest first: one from before the run, and the run is complete. Lichess
-          // is not kept sending the rest, which a run with no `since` would be.
-          if (created < oldest) break;
-          if (!(created <= at && created >= oldest)) continue;
-          while (at > created) await finish();
-          if (typeof game.id === 'string') {
-            if (seen.has(game.id)) continue;
-            seen.add(game.id);
-          }
-          if (game.status === 'started' || game.status === 'created') {
-            playing = true;
-            continue;
-          }
-          const k = fromLichess(game, name);
-          if (k === 'variant') v++;
-          else if (k === 'unreadable' || k === 'undated') x++;
-          else if (typeof k !== 'string') {
-            g.push(k.rec);
-            d.push(k.det);
-          }
-        }
-      } catch {
-        if (signal.aborted) throw new DOMException('The request was stopped.', 'AbortError');
-        broken = true;
-      } finally {
-        reading.done();
-      }
-      if (!broken) {
-        while (at >= oldest) await finish();
-        break;
-      }
-      if (cut >= CUT_RETRIES.length)
-        return {
-          end: 'trouble',
-          why: 'no-answer',
-          failed: new Failed('no-answer', 200, `${site}/api/games/user/${name}`),
+      const [run] = runsOf(all.filter((i) => !settled.has(i)));
+      if (!run) break;
+      const [newest, oldest] = run;
+      // The newest month in this run that is not complete yet: where a stream that was cut picks up.
+      let top = newest;
+      for (let cut = 0; top >= oldest; cut++) {
+        const q = new URLSearchParams({
+          moves: 'true',
+          clocks: 'true',
+          opening: 'true',
+          accuracy: 'true',
+          lastFen: 'true',
+          ongoing: 'true',
+          finished: 'true',
+          sort: 'dateDesc',
+        });
+        // A millisecond before the month, and the first millisecond of the next: whether Lichess counts
+        // its bounds in or out, every game of the run's months is sent. One from a month either side
+        // can come too, and is left out below. An account's first month needs no `since`, its newest no `until`.
+        // Neither is ever earlier than Lichess takes: before 2013 there is no `since`, and the
+        // `until` is the earliest there is.
+        const since = monthStart(oldest) - 1;
+        if (oldest > first && since >= EARLIEST) q.set('since', String(since));
+        if (top < last) q.set('until', String(Math.max(EARLIEST, monthStart(top + 1))));
+        let reading: {
+          answer: { body: ReadableStream<Uint8Array> | null; text(): Promise<string> };
+          done(): void;
         };
-      feed.waiting({ trouble: 'no-answer', ms: CUT_RETRIES[cut], attempt: cut + 1 });
-      try {
-        await env.sleep(CUT_RETRIES[cut], signal);
-      } finally {
-        feed.waiting(null);
+        try {
+          reading = await asking(() =>
+            env.client.open(`${games}?${q.toString()}`, {
+              signal,
+              fresh: true,
+              headers: { Accept: 'application/x-ndjson', ...auth },
+              onWait: (w) => feed.waiting(w),
+              within: held,
+            }),
+          );
+        } catch (e) {
+          if (!(e instanceof Failed)) throw e;
+          if (e.trouble === 'not-found') return { end: 'missing' };
+          return { end: 'trouble', why: e.trouble, failed: e };
+        } finally {
+          feed.waiting(null);
+        }
+
+        // The month being read, and what it has so far.
+        let at = top;
+        let g: GameRecord[] = [];
+        let d: GameDetail[] = [];
+        let v = 0;
+        let x = 0;
+        let playing = false;
+        const seen = new Set<string>();
+        /** The month being read is complete: keep it, and move to the one before. */
+        const finish = async (): Promise<void> => {
+          const sorted = inOrder(g, d);
+          const entry: MonthEntry = { g: sorted.g, v, x, done: at < open && !playing, at: env.now() };
+          await keep(env, account, ymOf(at), entry, sorted.d);
+          feed.month(ymOf(at), entry);
+          settled.add(at);
+          at--;
+          top = at;
+          g = [];
+          d = [];
+          v = 0;
+          x = 0;
+          playing = false;
+          seen.clear();
+        };
+        let broken = false;
+        try {
+          const body = reading.answer.body;
+          const source = body
+            ? lines(body)
+            : (async function* () {
+                yield* (await reading.answer.text()).split('\n');
+              })();
+          for await (const line of source) {
+            if (!line.trim()) continue;
+            let game: LichessGame;
+            try {
+              game = JSON.parse(line) as LichessGame;
+            } catch {
+              // A line cut off by a dropped connection is the end of what arrived.
+              broken = true;
+              break;
+            }
+            const created = typeof game?.createdAt === 'number' ? monthIndex(game.createdAt) : NaN;
+            // The games come newest first: one from before the run, and the run is complete. Lichess
+            // is not kept sending the rest, which a run with no `since` would be.
+            if (created < oldest) break;
+            if (!(created <= at && created >= oldest)) continue;
+            while (at > created) await finish();
+            if (typeof game.id === 'string') {
+              if (seen.has(game.id)) continue;
+              seen.add(game.id);
+            }
+            if (game.status === 'started' || game.status === 'created') {
+              playing = true;
+              continue;
+            }
+            const k = fromLichess(game, name);
+            if (k === 'variant') v++;
+            else if (k === 'unreadable' || k === 'undated') x++;
+            else if (typeof k !== 'string') {
+              g.push(k.rec);
+              d.push(k.det);
+            }
+          }
+        } catch {
+          if (signal.aborted) throw new DOMException('The request was stopped.', 'AbortError');
+          broken = true;
+        } finally {
+          reading.done();
+        }
+        if (!broken) {
+          while (at >= oldest) await finish();
+          break;
+        }
+        if (cut >= CUT_RETRIES.length)
+          return {
+            end: 'trouble',
+            why: 'no-answer',
+            failed: new Failed('no-answer', 200, `${site}/api/games/user/${name}`),
+          };
+        feed.waiting({ trouble: 'no-answer', ms: CUT_RETRIES[cut], attempt: cut + 1 });
+        try {
+          await env.sleep(CUT_RETRIES[cut], signal);
+        } finally {
+          feed.waiting(null);
+        }
       }
+    } finally {
+      // Every month of the run is kept by now, so a tab that looks once it has the turn finds them.
+      held.done();
     }
   }
   return { end: 'done' };

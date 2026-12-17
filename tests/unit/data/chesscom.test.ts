@@ -4,7 +4,7 @@
 
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
 import { describe, expect, it } from 'vitest';
-import type { ArchiveGame } from '../../../src/core/types.ts';
+import type { ArchiveGame, GameDetail } from '../../../src/core/types.ts';
 import { readMonth, syncChessCom } from '../../../src/data/chesscom.ts';
 import {
   CHESS_COM_POLICY,
@@ -30,7 +30,9 @@ import {
   ended,
   isStop,
   standIns,
+  tab,
   told,
+  watch,
   watchedStore,
   type StandInOptions,
   type StandIns,
@@ -330,6 +332,105 @@ describe('a visit after one that was stopped, or a page that was reloaded', () =
       monthUrl('2026/09', 'synthetic-mended'),
     ]);
     expect(again.feed.order).toEqual(['2026/12', '2026/09']);
+  });
+});
+
+describe('another tab loading the same account', () => {
+  /** What a visit in another tab kept of a month, got on a network of its own. */
+  async function keptElsewhere(ym: string): Promise<{ m: MonthEntry; d: GameDetail[] }> {
+    const before = await sync(site(), ME);
+    return {
+      m: (await before.store.months(KEY)).get(ym)!,
+      d: (await before.store.details(KEY, [ym])).get(ym)!,
+    };
+  }
+
+  it('is looked for in the store once this tab has its turn, so that a month it finished meanwhile is used and not asked for', async () => {
+    const s = site();
+    const store = memoryStore();
+    const november = await keptElsewhere('2026/11');
+    let turns = 0;
+    const client = createClient({
+      fetch: s.fetch,
+      sleep: s.sleep,
+      policy: () => CHESS_COM_POLICY,
+      // The fourth turn is November's: the profile's, the list's and December's come first. While
+      // this tab waits for it, the other tab keeps November.
+      turn: async () => {
+        if (++turns === 4) await store.put(KEY, '2026/11', november.m, november.d);
+        return () => undefined;
+      },
+    });
+    const { end, feed } = await sync(s, ME, { store, client });
+    expect(end.value).toEqual({ end: 'done' });
+    expect(asked(s, monthUrl('2026/11'))).toBe(0);
+    expect(feed.months.get('2026/11')).toEqual(november.m);
+    expect(feed.order).toEqual(MONTHS);
+    for (const ym of MONTHS.filter((x) => x !== '2026/11')) expect(asked(s, monthUrl(ym))).toBe(1);
+  });
+
+  it('finds each month this tab keeps, because it is kept before this tab gives its turn back', async () => {
+    const s = site();
+    const log: string[] = [];
+    const disk = memoryStore();
+    const store: Store = {
+      ...disk,
+      put: (a, ym, m, d) =>
+        disk.put(a, ym, m, d).then(() => {
+          log.push(`kept ${ym}`);
+        }),
+    };
+    const client = createClient({
+      fetch: s.fetch,
+      sleep: s.sleep,
+      policy: () => CHESS_COM_POLICY,
+      turn: () => {
+        log.push('take');
+        return Promise.resolve(() => {
+          log.push('give');
+        });
+      },
+    });
+    await sync(s, ME, { store, client });
+    expect(log).toEqual([
+      // The profile and the list of months.
+      ...['take', 'give', 'take', 'give'],
+      ...MONTHS.flatMap((ym) => ['take', `kept ${ym}`, 'give']),
+    ]);
+  });
+
+  it('and this one, loading at the same time, ask for each finished month once between them, and both have every month', async () => {
+    const s = site();
+    const idb = new IDBFactory();
+    const stores = [
+      await openStore({ indexedDB: idb, IDBKeyRange }),
+      await openStore({ indexedDB: idb, IDBKeyRange }),
+    ];
+    const feeds = [told(), told()];
+    const ends = stores.map((store, i) =>
+      watch(
+        syncChessCom(
+          ME,
+          CHESS_COM,
+          new Map(),
+          { ...s.env(store), client: tab(s, store, `tab-${i}`) },
+          new AbortController().signal,
+          feeds[i],
+        ),
+        s.clock,
+      ),
+    );
+    await s.clock.runAll();
+    expect(ends.map((e) => e.value)).toEqual([{ end: 'done' }, { end: 'done' }]);
+    // The month in progress is asked for by each: it is never finished.
+    expect(MONTHS.map((ym) => asked(s, monthUrl(ym)))).toEqual(
+      MONTHS.map((ym) => (ym === '2026/12' ? 2 : 1)),
+    );
+    for (const f of feeds) {
+      expect([...f.months.keys()].sort()).toEqual([...MONTHS].sort());
+      expect([...f.months.values()].reduce((n, m) => n + m.g.length, 0)).toBe(300);
+    }
+    expect(s.most).toBe(1);
   });
 });
 

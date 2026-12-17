@@ -41,8 +41,12 @@ export interface AccountEntry {
 export interface Store {
   /** false when nothing can be kept: the database would not open, or a newer release has taken it over, and everything lives in memory until the page closes. It can turn false during the store's life, never back. */
   readonly kept: boolean;
-  /** Every stored month of an account, by "YYYY/MM", in order. `account` is a string such as "chess.com:hikaru". */
-  months(account: string): Promise<Map<string, MonthEntry>>;
+  /**
+   * Every stored month of an account, by "YYYY/MM", in order. `account` is a string such as
+   * "chess.com:hikaru". With `yms`, only those months, each read by its key: a look at a few months
+   * that does not read the whole account. Months not stored are left out.
+   */
+  months(account: string, yms?: readonly string[]): Promise<Map<string, MonthEntry>>;
   /** The details of some months of an account, by "YYYY/MM", each as `put` was given them: in the order of that month's `g`. Months not stored are left out. */
   details(account: string, yms: readonly string[]): Promise<Map<string, GameDetail[]>>;
   /** Keep a month and its details, in one transaction. Resolves once the transaction has completed, so that a visitor who leaves the moment after loses nothing; rejects with the browser's error (a full disk, say), and then keeps neither. */
@@ -141,25 +145,29 @@ function over(run: Run, kept: () => boolean): Store {
     get kept() {
       return kept();
     },
-    async months(account) {
+    async months(account, yms) {
       const out = new Map<string, MonthEntry>();
       const prefix = account + '|';
-      await run(['months'], false, (tx) =>
-        tx.scan('months', prefix, true, (keys, values) =>
-          keys.forEach((key, i) => {
-            const m = values[i];
-            if (own(prefix, key) && isMonth(m) && m.g.every(isRecord))
-              out.set(key.slice(prefix.length), {
-                g: m.g,
-                v: m.v,
-                x: m.x,
-                done: m.done,
-                at: m.at,
-                ...(m.gone ? { gone: true } : {}),
-              });
-          }),
-        ),
-      );
+      const read = (ym: string, m: unknown): void => {
+        if (isMonth(m) && m.g.every(isRecord))
+          out.set(ym, {
+            g: m.g,
+            v: m.v,
+            x: m.x,
+            done: m.done,
+            at: m.at,
+            ...(m.gone ? { gone: true } : {}),
+          });
+      };
+      await run(['months'], false, (tx) => {
+        if (yms) for (const ym of yms) tx.get('months', prefix + ym, (m) => read(ym, m));
+        else
+          tx.scan('months', prefix, true, (keys, values) =>
+            keys.forEach((key, i) => {
+              if (own(prefix, key)) read(key.slice(prefix.length), values[i]);
+            }),
+          );
+      });
       return out;
     },
     async details(account, yms) {
@@ -457,7 +465,7 @@ export function lazyStore(p: Promise<Store>): Store {
     get kept() {
       return s ? s.kept : true;
     },
-    months: (a) => p.then((x) => x.months(a)),
+    months: (a, yms) => p.then((x) => x.months(a, yms)),
     details: (a, yms) => p.then((x) => x.details(a, yms)),
     put: (a, ym, m, d) => p.then((x) => x.put(a, ym, m, d)),
     account: (a) => p.then((x) => x.account(a)),

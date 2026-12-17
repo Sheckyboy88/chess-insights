@@ -6,10 +6,16 @@
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
 import { describe, expect, it } from 'vitest';
 import type { LichessGame, LichessToken } from '../../../src/core/lichess-types.ts';
-import { Failed } from '../../../src/data/client.ts';
+import {
+  CHESS_COM_POLICY,
+  createClient,
+  Failed,
+  LICHESS_POLICY,
+  type Client,
+} from '../../../src/data/client.ts';
 import { LICHESS, runsOf, syncLichess } from '../../../src/data/lichess.ts';
 import type { Outcome } from '../../../src/data/source.ts';
-import { openStore, type MonthEntry, type Store } from '../../../src/data/store.ts';
+import { memoryStore, openStore, type MonthEntry, type Store } from '../../../src/data/store.ts';
 import { lichessPlayers } from '../../../src/fixtures/dev-server.ts';
 import {
   createMockLichess,
@@ -27,7 +33,9 @@ import {
   ended,
   isStop,
   standIns,
+  tab,
   told,
+  watch,
   watchedStore,
   type StandInOptions,
   type StandIns,
@@ -73,10 +81,12 @@ async function sync(
     feed?: Told;
     stop?: AbortController;
     token?: string;
+    /** A client of the test's own, in place of the stand-ins'. */
+    client?: Client;
   } = {},
 ): Promise<Synced> {
   const feed = o.feed ?? told();
-  const env = s.env(o.store);
+  const env = { ...s.env(o.store), ...(o.client ? { client: o.client } : {}) };
   const end = await ended(
     s.clock,
     syncLichess(
@@ -621,6 +631,96 @@ describe('which months are asked for', () => {
     expect(feed.order).toEqual(['2026/12', '2026/11', '2026/10', '2026/09']);
     expect(feed.months.get('2026/11')).toMatchObject({ g: [], v: 0, x: 0, done: true });
     expect(feed.months.get('2026/10')).toMatchObject({ g: [], v: 0, x: 0, done: true });
+  });
+});
+
+describe('another tab loading the same account', () => {
+  /** A client on the stand-ins' network whose turns the test gives. */
+  const turning = (s: StandIns, turn: NonNullable<Parameters<typeof createClient>[0]['turn']>): Client =>
+    createClient({
+      fetch: s.fetch,
+      sleep: s.sleep,
+      policy: (host) => (host === 'lichess.org' ? LICHESS_POLICY : CHESS_COM_POLICY),
+      turn,
+    });
+
+  it('is looked for in the store once this tab has its turn, so that the months it finished meanwhile are used and only the rest asked for', async () => {
+    const s = site();
+    const store = memoryStore();
+    // A visit in another tab, on a network of its own, kept August and every month before it.
+    const before = await sync(site(), ME);
+    const older = MONTHS.slice(4);
+    const kept = await before.store.months(KEY);
+    const details = await before.store.details(KEY, older);
+    let turns = 0;
+    const client = turning(s, async () => {
+      // The second turn is for the games. While this tab waits for it, the other tab keeps those months.
+      if (++turns === 2) for (const ym of older) await store.put(KEY, ym, kept.get(ym)!, details.get(ym)!);
+      return () => undefined;
+    });
+    const { end, feed } = await sync(s, ME, { store, client });
+    expect(end.value).toEqual({ end: 'done' });
+    expect(exports(s).map((r) => bounds(r.url))).toEqual([{ since: first(2026, 8) - 1 }]);
+    expect([...feed.months.keys()].sort()).toEqual([...MONTHS].sort());
+    for (const ym of older) expect(feed.months.get(ym)).toEqual(kept.get(ym));
+    expect(count(feed.months.values(), 'g')).toBe(300);
+  });
+
+  it('finds every month of a run this tab keeps, because they are kept before this tab gives its turn back', async () => {
+    const s = site();
+    const log: string[] = [];
+    const disk = memoryStore();
+    const store: Store = {
+      ...disk,
+      put: (a, ym, m, d) =>
+        disk.put(a, ym, m, d).then(() => {
+          log.push(`kept ${ym}`);
+        }),
+    };
+    const client = turning(s, () => {
+      log.push('take');
+      return Promise.resolve(() => {
+        log.push('give');
+      });
+    });
+    await sync(s, ME, { store, client });
+    expect(log).toEqual(['take', 'give', 'take', ...MONTHS.map((ym) => `kept ${ym}`), 'give']);
+  });
+
+  it('and this one, loading at the same time, ask for each finished month once between them, and both have every month', async () => {
+    const s = site();
+    const idb = new IDBFactory();
+    const stores = [
+      await openStore({ indexedDB: idb, IDBKeyRange }),
+      await openStore({ indexedDB: idb, IDBKeyRange }),
+    ];
+    const feeds = [told(), told()];
+    const ends = stores.map((store, i) =>
+      watch(
+        syncLichess(
+          ME,
+          LICHESS,
+          new Map(),
+          { ...s.env(store), client: tab(s, store, `tab-${i}`) },
+          new AbortController().signal,
+          feeds[i],
+        ),
+        s.clock,
+      ),
+    );
+    await s.clock.runAll();
+    expect(ends.map((e) => e.value)).toEqual([{ end: 'done' }, { end: 'done' }]);
+    // One tab asks for every game. The other asks for the month in progress only, which is never finished.
+    expect(
+      exports(s)
+        .map((r) => bounds(r.url))
+        .sort((x, y) => Object.keys(x).length - Object.keys(y).length),
+    ).toEqual([{}, { since: first(2026, 11) - 1 }]);
+    for (const f of feeds) {
+      expect([...f.months.keys()].sort()).toEqual([...MONTHS].sort());
+      expect(count(f.months.values(), 'g')).toBe(300);
+    }
+    expect(s.most).toBe(1);
   });
 });
 

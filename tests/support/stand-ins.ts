@@ -9,6 +9,7 @@ import type { Profile } from '../../src/core/types.ts';
 import {
   CHESS_COM_POLICY,
   createClient,
+  leaseTurn,
   LICHESS_POLICY,
   makeSleep,
   type Answer,
@@ -252,6 +253,21 @@ export function standIns(o: StandInOptions = {}): StandIns {
   return s;
 }
 
+/**
+ * A tab of the browser: a client of its own, on the stand-ins' network and clock, that takes turns
+ * with the other tabs through the store's lease, as the loader worker's client does. The lease's
+ * own waits are not among the stand-ins' `waits`.
+ */
+export function tab(s: StandIns, store: Store, name: string): Client {
+  const quiet = makeSleep({ setTimeout: s.clock.setTimeout, clearTimeout: s.clock.clearTimeout });
+  return createClient({
+    fetch: s.fetch,
+    sleep: s.sleep,
+    policy: (host) => (host === 'lichess.org' ? LICHESS_POLICY : CHESS_COM_POLICY),
+    turn: leaseTurn(store, name, s.clock.now, quiet),
+  });
+}
+
 /** What a source told the career, kept in the order it was told. */
 export interface Told extends Feed {
   /** Everything, in words: "profile", "plan 12", "month 2026/12", "failed 2026/09", "waiting slow-down 2000 1", "waiting over", "signed out". */
@@ -349,7 +365,7 @@ export function watchedStore(
     get kept() {
       return inner.kept;
     },
-    months: (a) => inner.months(a),
+    months: (a, yms) => inner.months(a, yms),
     details: (a, yms) => inner.details(a, yms),
     account: (a) => inner.account(a),
     drop: (a) => inner.drop(a),

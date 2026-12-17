@@ -630,6 +630,88 @@ describe('one request at a time to each site', () => {
   });
 });
 
+describe('a hold on a site', () => {
+  it('takes the site in this tab and the turn among tabs, and keeps both until it is done: a request made within it waits for neither', async () => {
+    const n = net((url) => ok(url), { latency: 100, more: turns });
+    const c = createClient(n.deps);
+    const held = await end(n, c.hold(MONTH, live()));
+    expect(n.log).toEqual(['take api.chess.com']);
+    const inside = watch(c.json(MONTH, { signal: live(), within: held.value! }), n.clock);
+    const outside = watch(c.json(PROFILE, { signal: live() }), n.clock);
+    await n.clock.runAll();
+    expect(inside.value).toBe(MONTH);
+    expect(outside.done).toBe(false);
+    expect(n.log).toEqual(['take api.chess.com', `fetch ${MONTH}`]);
+    held.value!.done();
+    await n.clock.runAll();
+    expect(outside.value).toBe(PROFILE);
+    expect(n.log).toEqual([
+      'take api.chess.com',
+      `fetch ${MONTH}`,
+      'give api.chess.com',
+      'take api.chess.com',
+      `fetch ${PROFILE}`,
+      'give api.chess.com',
+    ]);
+  });
+
+  it('waits in line behind a request that has the site, as a request does', async () => {
+    const n = net((url) => ok(url), { latency: 100 });
+    const c = createClient(n.deps);
+    const first = watch(c.json(PROFILE, { signal: live() }), n.clock);
+    const held = watch(c.hold(MONTH, live()), n.clock);
+    await n.clock.runAll();
+    expect([first.at, held.at]).toEqual([100, 100]);
+    held.value!.done();
+  });
+
+  it('keeps the site through an answer opened within it, until the hold is done and not the answer', async () => {
+    const n = net(() => ok({}), { more: turns });
+    const c = createClient(n.deps);
+    const held = await end(n, c.hold(EXPORT, live()));
+    const opened = await end(n, c.open(EXPORT, { signal: live(), within: held.value! }));
+    opened.value!.done();
+    expect(n.log).toEqual(['take lichess.org', `fetch ${EXPORT}`]);
+    held.value!.done();
+    held.value!.done();
+    expect(n.log).toEqual(['take lichess.org', `fetch ${EXPORT}`, 'give lichess.org']);
+  });
+
+  it('counts for nothing once it is done, or for another site: a request with it takes the line and the turn as any other', async () => {
+    const n = net((url) => ok(url), { more: turns });
+    const c = createClient(n.deps);
+    const lichess = await end(n, c.hold(EXPORT, live()));
+    await end(n, c.json(PROFILE, { signal: live(), within: lichess.value! }));
+    expect(n.log).toEqual([
+      'take lichess.org',
+      'take api.chess.com',
+      `fetch ${PROFILE}`,
+      'give api.chess.com',
+    ]);
+    lichess.value!.done();
+    n.log.length = 0;
+    await end(n, c.json(EXPORT, { signal: live(), within: lichess.value! }));
+    expect(n.log).toEqual(['take lichess.org', `fetch ${EXPORT}`, 'give lichess.org']);
+  });
+
+  it('is given back when its signal is stopped, and is stopped at once while it waits in line', async () => {
+    const n = net((url) => ok(url), { latency: 100, more: turns });
+    const c = createClient(n.deps);
+    const stop = new AbortController();
+    const held = await end(n, c.hold(MONTH, stop.signal));
+    stop.abort();
+    expect(n.log).toEqual(['take api.chess.com', 'give api.chess.com']);
+    const first = watch(c.json(PROFILE, { signal: live() }), n.clock);
+    const quit = new AbortController();
+    const waiting = watch(c.hold(MONTH, quit.signal), n.clock);
+    quit.abort();
+    await n.clock.runAll();
+    expect(isStop(waiting.error)).toBe(true);
+    expect(first.value).toBe(PROFILE);
+    held.value!.done();
+  });
+});
+
 describe('stopping', () => {
   it('ends a request in a wait at once, and gives the site and the turn back', async () => {
     const n = net((url) => (url === PROFILE ? answer(503) : ok(url)), { more: turns });
