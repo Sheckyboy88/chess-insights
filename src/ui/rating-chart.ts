@@ -74,7 +74,11 @@ export function ratingChart(R: RatingStats, width: number, soFar = false): Ratin
   const y1 = Math.floor((x1 - 1) / 12);
   const yspan = y1 - y0 + 1;
   const room = Math.max(2, Math.floor((W - ML - MR) / 70));
-  const ystep = [1, 2, 3, 5].find((s) => yspan / s <= room) || roundStep(10, (s) => yspan / s <= room);
+  // The old page's rule, which falls back to every tenth year however many that makes: kept up to
+  // two centuries, so that every chess.com career is drawn as it was (an archive can hold a game
+  // dated 1970). Beyond, as only the dates in a file can be, round steps that fit the width.
+  const fit = [1, 2, 3, 5, 10].find((s) => yspan / s <= room);
+  const ystep = fit || (yspan <= 200 ? 10 : roundStep(10, (s) => yspan / s <= room));
   for (let y = Math.ceil(y0 / ystep) * ystep; y <= y1; y += ystep)
     if (y * 12 >= x0)
       g += `<line x1="${X(y * 12)}" x2="${X(y * 12)}" y1="${H - MB}" y2="${H - MB + 5}" stroke="var(--mute)"/><text x="${X(y * 12)}" y="${H - 8}" text-anchor="middle">${y}</text>`;

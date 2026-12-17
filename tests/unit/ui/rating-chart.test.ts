@@ -209,6 +209,15 @@ describe('the years along the bottom', () => {
     expect(yearLabels(ratingChart(years(2010, 2026), 390).markup)).toEqual([2010, 2015, 2020, 2025]);
   });
 
+  it('fall back to every tenth year, as the old page did, for a career of up to two centuries', () => {
+    // An archive can hold a game dated 1970 (a time of 0). On a phone the old page marked every
+    // tenth year, more than the width has room for, and so does this page.
+    expect(yearLabels(ratingChart(years(1970, 2026), 390).markup)).toEqual([
+      1970, 1980, 1990, 2000, 2010, 2020,
+    ]);
+    expect(yearLabels(ratingChart(years(1827, 2026), 390).markup)).toHaveLength(20);
+  });
+
   it('thin out to round steps for a career that spans centuries, as the dates in a file can', () => {
     expect(yearLabels(ratingChart(years(1000, 2026), 600).markup)).toEqual([
       1000, 1200, 1400, 1600, 1800, 2000,
