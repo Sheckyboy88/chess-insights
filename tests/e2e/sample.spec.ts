@@ -90,8 +90,11 @@ test('always ends in the week before the visit', async ({ visitor }) => {
   await expect(page.locator('#who p')).toContainText(/3,000 games from (Nov|Dec) 2022 to (Jun|Jul) 2027/);
   // So "the last three months" is never empty, however long after the fixture was written.
   await page.locator('#f-per').selectOption('3m');
+  // The report is drawn again by the worker: wait for it, and not only for the old one to still be there.
+  const count = page.locator('#body .kpi b').first();
+  await expect(count).not.toHaveText('3,000');
   await expect(page.locator('#body')).not.toContainText('No games match these filters.');
-  const games = Number((await page.locator('#body .kpi b').first().innerText()).replace(/,/g, ''));
+  const games = Number((await count.innerText()).replace(/,/g, ''));
   expect(games).toBeGreaterThan(0);
   expect(games).toBeLessThan(3000);
 });
