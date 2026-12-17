@@ -283,8 +283,10 @@ test('a second visit asks for the month in progress again, and reads the finishe
     `/pub/player/${USERS[300]}/games/2026/12`,
   ]);
   // The page asks for the month in progress with the browser's cache told to check with
-  // chess.com first (`cache: 'no-cache'`). The browser adds that below where a test can see a
-  // request, so it is held by the client's unit tests (tests/unit/data/client.test.ts).
+  // chess.com first (`cache: 'no-cache'`). The routes that answer for chess.com here turn the
+  // browser's cache off, so the If-None-Match and the 304 are seen by a test with nothing routed,
+  // in development (tests/e2e/dev.spec.ts), and the cache mode by the client's unit tests
+  // (tests/unit/data/client.test.ts).
 
   // A finished month the browser holds in a form this page did not write is asked for again.
   await putStored(page, 'months', `chess.com:${USERS[300]}|2026/03`, { f: 1, g: 'not a list' });
