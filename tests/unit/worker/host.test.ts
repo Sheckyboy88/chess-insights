@@ -57,6 +57,35 @@ async function gamesIn(store: Store, key: string, yms?: readonly string[]): Prom
   return n;
 }
 
+/** A token for a Lichess account, got from the stand-in as the site gets one. Nothing here is a real secret. */
+function tokenOf(w: World, user: string): string {
+  const verifier = 'a-verifier-of-forty-three-characters-or-more-0123';
+  const redirect = 'http://localhost:8000/';
+  const q = new URLSearchParams({
+    response_type: 'code',
+    client_id: 'chess-insights',
+    redirect_uri: redirect,
+    code_challenge_method: 'S256',
+    code_challenge: pkceChallenge(verifier),
+    username: user,
+  });
+  const consent = w.lichess({ method: 'GET', url: `${LICHESS}/oauth?${q.toString()}` }) as LichessReply;
+  const code = new URL(consent.headers.location).searchParams.get('code')!;
+  const answer = w.lichess({
+    method: 'POST',
+    url: `${LICHESS}/api/token`,
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      grant_type: 'authorization_code',
+      code,
+      code_verifier: verifier,
+      redirect_uri: redirect,
+      client_id: 'chess-insights',
+    }).toString(),
+  }) as LichessReply;
+  return (JSON.parse(answer.body) as { access_token: string }).access_token;
+}
+
 /** Open a career and let everything that follows happen. */
 async function lookUp(w: World, h: Hosted, id: number, career: Account[], more = {}): Promise<void> {
   h.send(open(id, career, w.clock.time, more));
@@ -1102,6 +1131,51 @@ describe('signing in to Lichess', () => {
     expect(later.filter((r) => r.url.startsWith(API)).some((r) => 'Authorization' in r.init.headers)).toBe(
       false,
     );
+  });
+});
+
+describe('a Lichess sign-in that has ended', () => {
+  it('is forgotten: the page is told, the line above the report says so and offers a sign-in again, and the games load without it', async () => {
+    const w = world({ lichess: lichessPlayers() });
+    const h = w.host();
+    const token = tokenOf(w, 'synthetic-lichess-800-games');
+    // Given back in another tab: Lichess takes it no more.
+    w.lichess({
+      method: 'DELETE',
+      url: `${LICHESS}/api/token`,
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    await lookUp(w, h, 1, [L800], { token });
+    expect(w.requests.map((r) => r.init.headers.Authorization ?? null)).toEqual([
+      `Bearer ${token}`,
+      null,
+      null,
+    ]);
+    expect(h.posted.map(({ m }) => m).filter((m) => m.type === 'signed-out')).toEqual([
+      { type: 'signed-out', token },
+    ]);
+    const ENDED = 'The Lichess sign-in has ended, so the games now load without it, more slowly.';
+    const told = strips(h.posted, 1).find((s) => s.say === ENDED)!;
+    expect(told).toMatchObject({ phase: 'loading', note: ENDED, signIn: 'synthetic-lichess-800-games' });
+    expect(strips(h.posted, 1).at(-1)).toMatchObject({ phase: 'done', note: '', signIn: '' });
+    expect(reports(h.posted, 1).at(-1)).toMatchObject({ final: true, games: 800 });
+  });
+
+  it('is said once a lookup, however many of its Lichess accounts find it out', async () => {
+    const w = world({ lichess: lichessPlayers() });
+    const h = w.host();
+    const token = tokenOf(w, 'synthetic-lichess-800-games');
+    w.lichess({
+      method: 'DELETE',
+      url: `${LICHESS}/api/token`,
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    await lookUp(w, h, 1, [L800, onLichess('synthetic-lichess-limited-once')], { token });
+    // Each account's first request carried the token, and was answered 401.
+    expect(w.requests.filter((r) => r.init.headers.Authorization === `Bearer ${token}`)).toHaveLength(2);
+    expect(h.posted.filter(({ m }) => m.type === 'signed-out')).toHaveLength(1);
+    expect(strips(h.posted, 1).filter((s) => s.say.includes('sign-in has ended'))).toHaveLength(1);
+    expect(strips(h.posted, 1).at(-1)).toMatchObject({ phase: 'done' });
   });
 });
 

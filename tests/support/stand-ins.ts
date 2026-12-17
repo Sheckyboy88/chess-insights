@@ -254,7 +254,7 @@ export function standIns(o: StandInOptions = {}): StandIns {
 
 /** What a source told the career, kept in the order it was told. */
 export interface Told extends Feed {
-  /** Everything, in words: "profile", "plan 12", "month 2026/12", "failed 2026/09", "waiting slow-down 2000 1", "waiting over". */
+  /** Everything, in words: "profile", "plan 12", "month 2026/12", "failed 2026/09", "waiting slow-down 2000 1", "waiting over", "signed out". */
   log: string[];
   profiles: Profile[];
   plans: string[][];
@@ -299,6 +299,9 @@ export function told(onMonth?: (ym: string, m: MonthEntry) => void): Told {
     waiting: (w) => {
       t.log.push(w ? `waiting ${w.trouble} ${w.ms} ${w.attempt}` : 'waiting over');
       if (w) t.waits.push(w);
+    },
+    signedOut: () => {
+      t.log.push('signed out');
     },
   };
   return t;

@@ -1035,6 +1035,69 @@ describe('when Lichess says no', () => {
   });
 });
 
+describe('a sign-in Lichess no longer takes', () => {
+  /** Give a token back, as the site does when a download ends (in another tab, say): Lichess takes it no more. */
+  const revoke = (mock: MockLichess, token: string): void => {
+    mock({ method: 'DELETE', url: `${LICHESS}/api/token`, headers: { Authorization: `Bearer ${token}` } });
+  };
+  /** Each request: where it went, with which token, and how it was answered. */
+  const seen = (s: StandIns): [string, string | null, number | undefined][] =>
+    s.requests.map((r) => [r.url.split('?')[0], r.headers.Authorization ?? null, r.status]);
+
+  it('is forgotten at its first 401, said once, and the request is made again at once without it', async () => {
+    const s = site();
+    const token = tokenFor(s.mock, ME);
+    revoke(s.mock, token);
+    const { end, feed } = await sync(s, ME, { token });
+    expect(end.value).toEqual({ end: 'done' });
+    expect(seen(s)).toEqual([
+      [profileUrl(ME), `Bearer ${token}`, 401],
+      [profileUrl(ME), null, 200],
+      [exportPath(ME), null, 200],
+    ]);
+    // At once: no wait between the 401 and the request without the token.
+    expect(s.requests[1].at).toBe(s.requests[0].done);
+    expect(s.waits).toEqual([]);
+    expect(feed.log.filter((l) => l === 'signed out')).toHaveLength(1);
+    // Without a token, Lichess sends anyone's games at 25 a second.
+    expect(s.requests[2].pace).toBe(25);
+    expect(count(feed.months.values(), 'g')).toBe(300);
+  });
+
+  it('is forgotten when it stops working part-way, and the games are asked for again at once without it', async () => {
+    const mock = createMockLichess(LICHESS, [PLAIN]);
+    const token = tokenFor(mock, ME);
+    // The token works for the profile, and is given back before the games are asked for.
+    const s = site({
+      answer: (req) => {
+        const a = mock(req);
+        if (req.url === profileUrl(ME)) revoke(mock, token);
+        return a;
+      },
+    });
+    const { end, feed } = await sync(s, ME, { token });
+    expect(end.value).toEqual({ end: 'done' });
+    expect(seen(s)).toEqual([
+      [profileUrl(ME), `Bearer ${token}`, 200],
+      [exportPath(ME), `Bearer ${token}`, 401],
+      [exportPath(ME), null, 200],
+    ]);
+    expect(s.requests[2].at).toBe(s.requests[1].done);
+    expect(feed.log.filter((l) => l === 'signed out')).toHaveLength(1);
+    expect(feed.order).toEqual(MONTHS);
+    expect(count(feed.months.values(), 'g')).toBe(300);
+  });
+
+  it('is not what a 401 to a request without a token means: that ends the download at once, as an error, and nothing is said of a sign-in', async () => {
+    const s = site({ answer: () => reply(401, JSON.stringify({ error: 'No such token' })) });
+    const { end, feed } = await sync(s, 'someone');
+    expect(end.value).toMatchObject({ end: 'trouble', why: 'server' });
+    expect((end.value as Outcome & { failed: Failed }).failed.status).toBe(401);
+    expect(s.requests).toHaveLength(1);
+    expect(feed.log).not.toContain('signed out');
+  });
+});
+
 describe('when there is nothing to load', () => {
   it('ends as missing for a name Lichess does not know, after one request', async () => {
     const s = site();

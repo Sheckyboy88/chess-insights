@@ -13,7 +13,8 @@
 //
 // Lichess asks for one request at a time and, after a 429, a minute's wait. The client keeps to
 // both. Its export sends a set number of games a second, more of a player's own games to a player
-// who has signed in (docs/DATA.md has Lichess's figures), so a token is used when there is one.
+// who has signed in (docs/DATA.md has Lichess's figures), so a token is used when there is one. A
+// token Lichess no longer takes (a 401) is dropped at once, and the request made again without it.
 
 import type { LichessGame, LichessUser } from '../core/lichess-types.ts';
 import { fromLichess } from '../core/record.ts';
@@ -96,15 +97,31 @@ export async function syncLichess(
   token?: string,
 ): Promise<Outcome> {
   const account = `lichess:${name}`;
-  const auth: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+  let auth: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+  /**
+   * Make a request, and when Lichess answers 401 to one that carried the token, forget the token
+   * and make it again at once without it. A 401 to a request without a token is an error, as before.
+   */
+  const asking = async <T>(request: () => Promise<T>): Promise<T> => {
+    try {
+      return await request();
+    } catch (e) {
+      if (!(e instanceof Failed) || e.status !== 401 || !auth.Authorization) throw e;
+      auth = {};
+      feed.signedOut();
+      return request();
+    }
+  };
   let user: LichessUser;
   try {
-    user = (await env.client.json(`${site}/api/user/${encodeURIComponent(name)}`, {
-      signal,
-      fresh: true,
-      headers: auth,
-      onWait: (w) => feed.waiting(w),
-    })) as LichessUser;
+    user = (await asking(() =>
+      env.client.json(`${site}/api/user/${encodeURIComponent(name)}`, {
+        signal,
+        fresh: true,
+        headers: auth,
+        onWait: (w) => feed.waiting(w),
+      }),
+    )) as LichessUser;
   } catch (e) {
     if (!(e instanceof Failed)) throw e;
     if (e.trouble === 'not-found') return { end: 'missing' };
@@ -160,14 +177,13 @@ export async function syncLichess(
         done(): void;
       };
       try {
-        reading = await env.client.open(
-          `${site}/api/games/user/${encodeURIComponent(name)}?${q.toString()}`,
-          {
+        reading = await asking(() =>
+          env.client.open(`${site}/api/games/user/${encodeURIComponent(name)}?${q.toString()}`, {
             signal,
             fresh: true,
             headers: { Accept: 'application/x-ndjson', ...auth },
             onWait: (w) => feed.waiting(w),
-          },
+          }),
         );
       } catch (e) {
         if (!(e instanceof Failed)) throw e;

@@ -165,6 +165,12 @@ export function startApp(env: AppEnv): void {
         signedIn(m.req, m.token, m.message);
         return;
       }
+      if (m.type === 'signed-out') {
+        // Lichess no longer takes the token, so there is nothing to give back. A token the visitor
+        // has got since is kept.
+        if (session.get(TOKEN_KEY) === m.token) session.set(TOKEN_KEY, null);
+        return;
+      }
       if (m.type === 'ready') {
         if (!sample && m.tab) mine.push(m.tab);
         return;

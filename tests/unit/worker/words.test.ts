@@ -195,6 +195,24 @@ describe('the line above the report while games load', () => {
     expect(stripOf(input({ accounts: [acct({ state: 'missing' })] })).note).toBe('');
   });
 
+  it('says that the Lichess sign-in has ended, after what is being waited for, while the games load and not after', () => {
+    const dr = acct({ site: 'lichess', name: 'Dr', months: 3, total: 20 });
+    expect(stripOf(input({ accounts: [dr], signedOut: true })).note).toBe(
+      'The Lichess sign-in has ended, so the games now load without it, more slowly.',
+    );
+    expect(
+      stripOf(input({ accounts: [{ ...dr, wait: wait('slow-down', 60000), stored: 2 }], signedOut: true }))
+        .note,
+    ).toBe(
+      'Lichess asked this browser to slow down. Asking again in 1 minute. The Lichess sign-in has ended, so the games now load without it, more slowly. 2 months were already in this browser.',
+    );
+    expect(stripOf(input({ accounts: [dr] })).note).toBe('');
+    expect(
+      stripOf(input({ running: false, accounts: [{ ...dr, state: 'done', months: 20 }], signedOut: true }))
+        .note,
+    ).toBe('');
+  });
+
   it('passes on what is to be said aloud, and the name to offer a sign-in for', () => {
     const s = stripOf(input({ say: 'First report: 52 games so far.', signIn: 'drnykterstein' }));
     expect([s.say, s.signIn]).toEqual(['First report: 52 games so far.', 'drnykterstein']);

@@ -27,6 +27,11 @@ export interface Feed {
   failed(ym: string): void;
   /** The client is waiting before it asks again; null once it asks. */
   waiting(w: Waiting | null): void;
+  /**
+   * Lichess no longer takes the visitor's sign-in: it answered 401 to a request that carried the
+   * token. The rest is asked for without it. Lichess only.
+   */
+  signedOut(): void;
 }
 
 export type Outcome =

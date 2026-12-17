@@ -52,6 +52,8 @@ export interface StripInput {
   games: number;
   say: string;
   signIn: string;
+  /** Lichess stopped taking the visitor's sign-in during this lookup. */
+  signedOut?: boolean;
 }
 
 const SITE: Readonly<Record<Site, string>> = {
@@ -59,6 +61,9 @@ const SITE: Readonly<Record<Site, string>> = {
   lichess: 'Lichess',
   file: 'The file',
 };
+
+/** Said, and shown while the games load, when Lichess stops taking the visitor's sign-in. */
+export const SIGNED_OUT = 'The Lichess sign-in has ended, so the games now load without it, more slowly.';
 
 /** "Hikaru", "Hikaru and DrNykterstein", "A, B and C". */
 export const names = (list: readonly string[]): string =>
@@ -179,6 +184,7 @@ export function stripOf(x: StripInput): Strip {
           ? `Asking ${names([...new Set(online.map((a) => SITE[a.site]))])} for the games…`
           : // A career of files alone: their games are read from this browser, and no site is asked.
             'Reading the games…';
+    if (x.signedOut) notes.push(SIGNED_OUT);
     if (x.sample)
       notes.push(
         'These games are synthetic and are written in your browser. Nothing is downloaded from chess.com.',

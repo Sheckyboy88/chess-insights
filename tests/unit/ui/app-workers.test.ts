@@ -1745,6 +1745,26 @@ describe('signing in with Lichess', () => {
     expect(types(p.loader)).toEqual(['open', 'open', 'sign-out']);
   });
 
+  it('forgets a token the worker says Lichess no longer takes, and gives nothing back for it', () => {
+    const p = started('?l=ben', { session: { [TOKEN_KEY]: 'the-token' } });
+    p.loader.say({ type: 'signed-out', token: 'the-token' });
+    expect(p.window.sessionStorage.getItem(TOKEN_KEY)).toBeNull();
+    p.loader.say(report(1, [lichess('ben')]));
+    p.loader.say(strip(1, { phase: 'done' }));
+    expect(types(p.loader)).toEqual(['open']);
+    // "Resume" or "Try now" asks without it.
+    p.loader.say(strip(1, { phase: 'stopped' }));
+    p.click('#strip-resume');
+    expect(p.loader.sent[1]).toEqual(opening(2, [lichess('ben')]));
+  });
+
+  it('keeps a token other than the one the worker says Lichess no longer takes: the visitor has signed in again since', () => {
+    const p = started('?l=ben', { session: { [TOKEN_KEY]: 'a-newer-token' } });
+    p.loader.say({ type: 'signed-out', token: 'the-token' });
+    expect(p.window.sessionStorage.getItem(TOKEN_KEY)).toBe('a-newer-token');
+    expect(types(p.loader)).toEqual(['open']);
+  });
+
   it('keeps the token while the career showing has no Lichess account', () => {
     const p = started('?u=anna', { session: { [TOKEN_KEY]: 'the-token' } });
     p.loader.say(strip(1, { phase: 'done' }));

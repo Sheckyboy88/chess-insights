@@ -28,7 +28,15 @@ import type { MonthEntry, Store } from '../data/store.ts';
 import { filtersView } from '../ui/filters-html.ts';
 import { engineLosses, reportView } from '../ui/report-html.ts';
 import { careerWhoHtml, type WhoAccount } from '../ui/who-html.ts';
-import { absentNote, stripOf, troubleNote, troubleTitle, type AccountLine, type HeldState } from './words.ts';
+import {
+  absentNote,
+  SIGNED_OUT,
+  stripOf,
+  troubleNote,
+  troubleTitle,
+  type AccountLine,
+  type HeldState,
+} from './words.ts';
 
 export interface HostEnv {
   store: Store;
@@ -112,6 +120,8 @@ interface Job {
   stripTimer: unknown;
   stripAt: number;
   say: string;
+  /** Lichess stopped taking the visitor's sign-in during this lookup. */
+  signedOut: boolean;
 }
 
 const isAbort = (e: unknown): boolean => (e as { name?: string } | null)?.name === 'AbortError';
@@ -252,6 +262,7 @@ export function createHost(
         games: games.length,
         say: j.say,
         signIn,
+        signedOut: j.signedOut,
       }),
     });
     j.say = '';
@@ -434,6 +445,15 @@ export function createHost(
         h.wait = w;
         if (w) sendStrip(j);
         else stripSoon(j);
+      },
+      signedOut: () => {
+        // Said once a lookup, however many of its accounts find it out.
+        if (!j.token) return;
+        post({ type: 'signed-out', token: j.token });
+        j.token = undefined;
+        j.signedOut = true;
+        j.say = SIGNED_OUT;
+        sendStrip(j);
       },
     };
   }
@@ -625,6 +645,7 @@ export function createHost(
       stripTimer: null,
       stripAt: 0,
       say: '',
+      signedOut: false,
     };
     const j = job;
     run(j).catch((e: unknown) => {

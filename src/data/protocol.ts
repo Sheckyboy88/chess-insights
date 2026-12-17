@@ -101,4 +101,9 @@ export type FromWorker =
   /** A file has been read: the account its games are kept under, or why there is none. */
   | { type: 'file'; id: number; account: Account | null; message: string }
   /** The sign-in's token, or why there is none. */
-  | { type: 'signed-in'; req: number; token: string; message: string };
+  | { type: 'signed-in'; req: number; token: string; message: string }
+  /**
+   * Lichess no longer takes this token: it answered 401 to a request that carried it. The page
+   * forgets it, and gives nothing back for it. The lookup carries on without it.
+   */
+  | { type: 'signed-out'; token: string };
