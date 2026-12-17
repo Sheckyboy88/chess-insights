@@ -8,13 +8,14 @@ import { replaySan, replayTcn, START_FEN, type Replay } from '../../../src/core/
 import type { LichessGame, LichessGamePlayer } from '../../../src/core/lichess-types.ts';
 import { family } from '../../../src/core/openings.ts';
 import { parseGame } from '../../../src/core/parse.ts';
-import { readPgn, type PgnGame } from '../../../src/core/pgn-file.ts';
+import { MAX_PLIES, readPgn, type PgnGame } from '../../../src/core/pgn-file.ts';
 import { moves } from '../../../src/core/pgn.ts';
 import {
   fromChessCom,
   fromLichess,
   fromPgn,
   openingSlug,
+  pgnEnd,
   type Kept,
   type Skip,
 } from '../../../src/core/record.ts';
@@ -38,6 +39,7 @@ import {
   type RenderOptions,
 } from '../../../src/fixtures/render.ts';
 import { FIXTURES, careerOf } from '../../../src/fixtures/standard.ts';
+import { heldBy } from '../../support/memory.ts';
 
 const API = 'https://api.chess.com/pub';
 /** Every switch of Lichess's export that adds something to a game. */
@@ -885,6 +887,18 @@ describe('a Lichess game written by hand', () => {
     });
   });
 
+  it('takes a rating of up to four digits and a change of up to four, as from a file, and nothing else as a rating', () => {
+    const hero = (rating: unknown, ratingDiff?: unknown): LichessGame['players'] =>
+      ({ white: { ...HERO, rating, ratingDiff }, black: VILLAIN }) as unknown as LichessGame['players'];
+    expect(rec({ players: hero(9999, 0) }).me).toBe(9999);
+    expect(rec({ players: hero(0, 0) }).me).toBe(0);
+    for (const rating of [10000, 99999999, -1500, 1500.5])
+      expect(rec({ players: hero(rating, 8) }).me).toBe(0);
+    for (const ratingDiff of [10000, -10000, 8.5])
+      expect(rec({ players: hero(1500, ratingDiff) }).me).toBe(1500);
+    expect(rec({ players: hero(1500, -9999) }).me).toBe(1500 - 9999);
+  });
+
   it('keeps no clock reading past the last ply, and marks a reading that is not a number as missing', () => {
     expect(det({ clocks: [18000, 17990, 17550, 17420, 17110, 16980, 16620, 16500, 15000] }).cl).toHaveLength(
       8,
@@ -994,6 +1008,27 @@ describe('the fixtures as PGN files', () => {
       expect(fromPgn(games[0], me), `game ${g.index}`).toEqual(fromLichess(wire(less), me));
     }
     expect(left).toBeGreaterThan(20);
+  });
+});
+
+describe('what a kept game holds in memory', () => {
+  it('is its moves and its final position as strings of their own, from any source, and not chains of the pieces they were made from', () => {
+    // A thousand games of the 3,000-game fixture, about 80 plies each: 160 letters of move code
+    // and a position of about 60, which take about 250 bytes a game as strings of their own (less
+    // where the archive gives the position). Built a move at a time, the move code would take
+    // about 4 KB a game, and a position built a piece at a time about 300 bytes more.
+    const { me } = fixture(3000);
+    const some = pairs(3000).slice(0, 1000);
+    const files = some.map(({ a }) => readPgn(a.pgn!)[0]);
+    const sources: [string, () => (Kept | Skip)[]][] = [
+      ['chess.com', () => some.map(({ a }) => fromChessCom(a, me))],
+      ['Lichess', () => some.map(({ l }) => fromLichess(l, me))],
+      ['a PGN file', () => files.map((g) => fromPgn(g, me))],
+    ];
+    for (const [from, read] of sources) {
+      const held = heldBy(() => read().flatMap((k) => (typeof k === 'string' ? [] : [k.det.mv, k.det.f])));
+      expect(held, from).toBeLessThan(1000 * 400);
+    }
   });
 });
 
@@ -1277,6 +1312,54 @@ describe('a PGN file written by hand', () => {
       op: 1490,
     });
     expect(pick(rec(), ['me', 'op'])).toEqual({ me: 0, op: 0 });
+  });
+
+  it('reads a rating of up to four digits and a change of up to four, and nothing longer as a rating', () => {
+    // A file can give a player any number. The rating chart draws what it is given, so a rating of
+    // 99999999999 must not reach it.
+    expect(pick(rec({ WhiteElo: '99999999999', BlackElo: '1490' }), ['me', 'op'])).toEqual({
+      me: 0,
+      op: 1490,
+    });
+    expect(rec({ WhiteElo: '10000' }).me).toBe(0);
+    expect(rec({ WhiteElo: '9999' }).me).toBe(9999);
+    expect(rec({ WhiteElo: '1500', WhiteRatingDiff: '+10000' }).me).toBe(1500);
+    expect(rec({ WhiteElo: '1500', WhiteRatingDiff: '-9999' }).me).toBe(1500 - 9999);
+  });
+
+  it('dates the end of a game as its record does, whoever played it, and gives no date to a game that has none', () => {
+    const dated: Record<string, string>[] = [
+      {},
+      { UTCDate: '2024.03.05', UTCTime: '23:58:00', EndDate: '2024.03.06', EndTime: '00:05:00' },
+      { Date: '2024.03.05', Time: '10:00:00' },
+    ];
+    for (const over of dated) {
+      // The same for the player's game and for a game the file holds that is someone else's.
+      expect(read(over, PLAIN, 'somebody else')).toBe('other');
+      expect(pgnEnd(only(text(over)))).toBe(rec(over).t);
+    }
+    expect(rec(dated[1]).t).toBe(Date.UTC(2024, 2, 6, 0, 5) / 1000);
+    expect(pgnEnd(only(text({ Date: null })))).toBeNull();
+    expect(pgnEnd(only(text({ Date: '2024.??.??' })))).toBeNull();
+    for (const x of ODD) expect(pgnEnd(x as PgnGame)).toBeNull();
+    // Nor to a game whose date throws when it is read, which its record cannot read either.
+    const game = only(text());
+    const throws = Object.defineProperty({ ...game.tags }, 'Date', {
+      enumerable: true,
+      get() {
+        throw new Error('A tag that throws.');
+      },
+    });
+    expect(fromPgn({ ...game, tags: throws }, 'hero')).toBe('unreadable');
+    expect(pgnEnd({ ...game, tags: throws })).toBeNull();
+  });
+
+  it('is not kept when it goes on past 12,000 plies: it cannot be read', () => {
+    const knights = ['Nf3', 'Nf6', 'Ng1', 'Ng8'];
+    const plies = (n: number): string =>
+      Array.from({ length: n }, (_, i) => `${i % 2 ? '' : `${i / 2 + 1}. `}${knights[i % 4]}`).join(' ');
+    expect(rec({ Result: '1/2-1/2' }, plies(MAX_PLIES)).n).toBe(MAX_PLIES);
+    expect(read({ Result: '1/2-1/2' }, plies(MAX_PLIES + 1))).toBe('unreadable');
   });
 
   it.each([

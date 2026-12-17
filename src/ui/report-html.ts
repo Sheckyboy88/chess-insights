@@ -1,7 +1,7 @@
 // The report: the headline, the tiles, the findings and the eight cards, as HTML.
 // Everything here is a pure function of the numbers. Drawing into the page is app.ts's job.
 
-import { merge, sc } from '../core/agg.ts';
+import { merge, sc, topKey } from '../core/agg.ts';
 import { findings } from '../core/findings.ts';
 import { clockTxt, monthTxt, N, P, P0, side } from '../core/format.ts';
 import { fmtLine } from '../core/openings.ts';
@@ -49,25 +49,29 @@ const card = (id: string, wide: boolean, title: string, desc: string, inner: str
 export const ratingWhere = (R: RatingStats): string =>
   !R.site ? '' : R.site === 'file' ? ' in the PGN files' : ` on ${R.site}`;
 
+/** The kind of game a rating is of, and a space, escaped: "blitz ". '' for games of no kind, as a file from over the board has. */
+const ratingKind = (R: RatingStats): string => (R.cls ? `${esc(R.cls)} ` : '');
+
 export function ratingCard(S: Stats, quiet = false): string {
   const R = S.rating;
   if (!R) return '';
   const best = [...R.years.entries()].sort((a, b) => b[1] - a[1])[0];
   const where = ratingWhere(R);
+  const kind = ratingKind(R);
   // Two sites' ratings are on two scales: the card says which one it draws, and why only one.
   const why = R.site
-    ? ` Each site rates on a scale of its own, so this is the one with the most ${esc(R.cls)} games here.`
+    ? ` Each site rates on a scale of its own, so this is the one with the most ${kind}games here.`
     : '';
   return card(
     'c-rating',
     true,
     quiet
-      ? `Your ${esc(R.cls)} rating${where} by month`
+      ? `Your ${kind}rating${where} by month`
       : R.peak.v > R.now
         ? `Peak ${R.peak.v} in ${monthTxt(R.peak.t)}, now ${R.now}`
         : `At your peak: ${R.now}`,
-    `Your ${esc(R.cls)} rating${where} after each game, by month: the line is where each month ended, the band its low to high.${best ? ` Best year-end: ${best[1]} in ${best[0]}.` : ''}${why}`,
-    `<div class="chart" id="rchart"><svg role="img" aria-label="${esc(R.cls)} rating${where} by month"></svg><div class="tip" id="rtip"></div></div>`,
+    `Your ${kind}rating${where} after each game, by month: the line is where each month ended, the band its low to high.${best ? ` Best year-end: ${best[1]} in ${best[0]}.` : ''}${why}`,
+    `<div class="chart" id="rchart"><svg role="img" aria-label="${kind}rating${where} by month"></svg><div class="tip" id="rtip"></div></div>`,
   );
 }
 
@@ -143,6 +147,17 @@ export function endCard(S: Stats, quiet = false): string {
   );
 }
 
+/**
+ * Whether the games the clock card has no clock for are daily games: their time control, chosen or
+ * the one most played, is a daily one; or they have none, and every game is a daily game, as
+ * Lichess's correspondence games with no limit are. The games of a file from over the board have
+ * no time control either, and are not daily games.
+ */
+function daily(S: Stats, f: Pick<Filters, 'tc'>): boolean {
+  const tc = f.tc && f.tc !== 'all' ? f.tc : topKey(S.tcN);
+  return tc ? tc.includes('/') : Object.keys(S.clsN).every((k) => k === 'daily');
+}
+
 export function clockCard(S: Stats, f: Pick<Filters, 'tc'>, quiet = false): string {
   const C = S.clock;
   if (!C || !C.rows.length)
@@ -151,7 +166,7 @@ export function clockCard(S: Stats, f: Pick<Filters, 'tc'>, quiet = false): stri
       true,
       'Clock',
       '',
-      `<p class="empty">No clock data for this selection${C ? '' : ' (daily games have no clock)'}.</p>`,
+      `<p class="empty">No clock data for this selection${C || !daily(S, f) ? '' : ' (daily games have no clock)'}.</p>`,
     );
   const max = Math.max(C.base, ...C.rows.map((r) => Math.max(r.my, r.op))) * 1.02;
   const dumb = (r: ClockRow): string => {
@@ -380,7 +395,7 @@ export function reportView({
   const R = S.rating;
   const kpi = (v: string | number, l: string): string =>
     `<div class="kpi"><b>${v}</b><span>${l}</span></div>`;
-  let html = `<div class="lead"><h2 id="headline">${esc(fs[0].t)}</h2><div class="kpis">${kpi(N(S.all.n), 'games')}${kpi(P(A), 'score (wins + half of draws)')}${kpi(`${P0(S.all.w / S.all.n)} won`, `${P0(S.all.d / S.all.n)} drawn, ${P0(S.all.l / S.all.n)} lost`)}${R ? kpi(R.now, `${esc(R.cls)} rating now${ratingWhere(R)}`) + kpi(R.peak.v, `peak, ${monthTxt(R.peak.t)}`) : ''}</div>${
+  let html = `<div class="lead"><h2 id="headline">${esc(fs[0].t)}</h2><div class="kpis">${kpi(N(S.all.n), 'games')}${kpi(P(A), 'score (wins + half of draws)')}${kpi(`${P0(S.all.w / S.all.n)} won`, `${P0(S.all.d / S.all.n)} drawn, ${P0(S.all.l / S.all.n)} lost`)}${R ? kpi(R.now, `${ratingKind(R)}rating now${ratingWhere(R)}`) + kpi(R.peak.v, `peak${partial ? ' so far' : ''}, ${monthTxt(R.peak.t)}`) : ''}</div>${
     fs.length > 1
       ? `<ul class="finds">${fs
           .slice(1, 7)

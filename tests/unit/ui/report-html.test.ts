@@ -4,12 +4,15 @@
 // A report drawn while games are still arriving, and one of a career on more than one site,
 // had no old page to be compared with: what they say is written down here.
 
+import { JSDOM } from 'jsdom';
 import { describe, expect, it } from 'vitest';
 import { agg } from '../../../src/core/agg.ts';
 import { defaultFilters } from '../../../src/core/filters.ts';
+import { readPgn } from '../../../src/core/pgn-file.ts';
+import { fromPgn } from '../../../src/core/record.ts';
 import { sessions } from '../../../src/core/sessions.ts';
 import { filePool } from '../../../src/core/stats.ts';
-import type { Agg, OpeningRow, Stats } from '../../../src/core/types.ts';
+import type { Agg, GameRecord, OpeningRow, Stats } from '../../../src/core/types.ts';
 import {
   clockCard,
   colorCard,
@@ -151,6 +154,20 @@ describe('the rating card', () => {
   it('escapes the kind of game where it says why it draws one site', () => {
     const card = ratingCard(plain({ rating: rating({ cls: '<b>', site: 'Lichess' }) }));
     expect(desc(card)).toContain('the one with the most &lt;b&gt; games here.');
+  });
+
+  it('names no kind of game when the games have none, as a file from over the board, and leaves no blank where one goes', () => {
+    const card = ratingCard(plain({ rating: rating({ cls: '' }) }));
+    expect(desc(card)).toBe(
+      'Your rating after each game, by month: the line is where each month ended, the band its low to high.',
+    );
+    expect(card).toContain('<svg role="img" aria-label="rating by month"></svg>');
+    expect(title(ratingCard(plain({ rating: rating({ cls: '' }) }), true))).toBe('Your rating by month');
+    const two = ratingCard(plain({ rating: rating({ cls: '', site: 'file' }) }));
+    expect(desc(two)).toBe(
+      'Your rating in the PGN files after each game, by month: the line is where each month ended, the band its low to high. Each site rates on a scale of its own, so this is the one with the most games here.',
+    );
+    expect(two).toContain('aria-label="rating in the PGN files by month"');
   });
 });
 
@@ -387,6 +404,20 @@ describe('the clock card', () => {
   it('says only that there is no clock data when live games have none', () => {
     const card = clockCard(plain({ clock: clock({ rows: [] }) }), all);
     expect(card).toContain('<p class="empty">No clock data for this selection.</p>');
+  });
+
+  it('says daily games have no clock only of daily games, and not of games that have no time control', () => {
+    const empty = (S: Stats, f = all): string => /<p class="empty">(.*?)<\/p>/.exec(clockCard(S, f))![1];
+    const DAILY = 'No clock data for this selection (daily games have no clock).';
+    const NONE = 'No clock data for this selection.';
+    // Daily games, as chess.com writes their time control, chosen or the most played.
+    expect(empty(plain({ tcN: { '1/86400': 40, '300': 10 }, clsN: { daily: 40, blitz: 10 } }))).toBe(DAILY);
+    expect(empty(plain({ tcN: { '300': 40, '1/259200': 10 } }), { tc: '1/259200' })).toBe(DAILY);
+    // Lichess's correspondence games with no limit, which have no time control but are daily games.
+    expect(empty(plain({ tcN: { '': 40 }, clsN: { daily: 40 } }))).toBe(DAILY);
+    // A file from over the board: no time control, and no kind of game.
+    expect(empty(plain({ tcN: { '': 60 }, clsN: { '': 60 } }))).toBe(NONE);
+    expect(empty(plain({ tcN: { '': 60, '300': 5 }, clsN: { '': 60, blitz: 5 } }))).toBe(NONE);
   });
 
   it('leads with how far behind the player falls in losses, from 8% of the starting time', () => {
@@ -777,6 +808,20 @@ describe('the whole report', () => {
     ]);
   });
 
+  it('says the peak is the peak so far while games arrive, and the peak once every game is in', () => {
+    // The newest months arrive first, so the best of what is in can still be beaten.
+    expect(view({ partial: true }).html).toContain(
+      '<div class="kpi"><b>1239</b><span>peak so far, Jul 2026</span></div>',
+    );
+    expect(view().html).toContain('<div class="kpi"><b>1239</b><span>peak, Jul 2026</span></div>');
+    expect(view().html).not.toContain('so far');
+  });
+
+  it('names no kind of game in the rating tile when the games have none, and leaves no blank where one goes', () => {
+    const F = games().map((g) => ({ ...g, k: '' }));
+    expect(view({ F }).html).toContain('<div class="kpi"><b>1239</b><span>rating now</span></div>');
+  });
+
   it('escapes the kind of game in the rating tile, which the old page wrote as it came from the archive', () => {
     // The one place where the new page's markup differs from the old page's on the same games.
     const F = games().map((g) => ({ ...g, k: '<b>"x"' }));
@@ -889,9 +934,11 @@ describe('the whole report', () => {
       /^<div class="lead"><h2 id="headline">Findings come once every game is in\.<\/h2>/,
     );
     expect(partial).not.toContain('<ul class="finds">');
-    // The same tiles, the same eight cards and the same numbers in them: only the sentences differ.
+    // The same tiles, the same eight cards and the same numbers in them: only the sentences differ,
+    // and the peak tile says it is the peak so far.
     const numbers = (html: string): string =>
       html
+        .replace('<span>peak so far, ', '<span>peak, ')
         .replace(/<h2 id="headline">.*?<\/h2>/, '')
         .replace(/<ul class="finds">.*?<\/ul>/, '')
         .replace(/<h3>.*?<\/h3>/g, '')
@@ -942,5 +989,40 @@ describe('the whole report', () => {
     // Without a pool, every game's rating is one site's, as it was before step 3.
     expect(view({ F }).S!.rating).toMatchObject({ n: 40, now: 1839 });
     expect(view({ F }).S!.rating!.site).toBeUndefined();
+  });
+});
+
+describe('the report of a PGN file from over the board: dates and ratings, but no clock and no time control', () => {
+  // From the review of the page: such a report said "You're at your  peak right now" and
+  // "1859 rating now", and that its games were daily games.
+  const report = (): Document => {
+    let pgn = '';
+    for (let i = 0; i < 60; i++) {
+      const date = `2025.${String(1 + (i % 12)).padStart(2, '0')}.${String(1 + Math.floor(i / 12)).padStart(2, '0')}`;
+      const res = i % 3 === 0 ? '0-1' : i % 3 === 1 ? '1-0' : '1/2-1/2';
+      pgn += `[Event "Club"]\n[Date "${date}"]\n[White "Me Player"]\n[Black "Opp ${i}"]\n[Result "${res}"]\n[WhiteElo "${1800 + i}"]\n[BlackElo "1800"]\n\n1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 5. O-O Be7 6. Re1 b5 7. Bb3 d6 8. c3 O-O ${res}\n\n`;
+    }
+    const kept: GameRecord[] = [];
+    for (const g of readPgn(pgn)) {
+      const k = fromPgn(g, 'me player');
+      if (typeof k !== 'string') kept.push(k.rec);
+    }
+    expect(kept).toHaveLength(60);
+    const view = reportView({ F: sessions(kept).games, f: defaultFilters(), variants: 0, failed: [] });
+    return new JSDOM(view.html).window.document;
+  };
+
+  it('names the kind of game whose rating it gives, and never leaves a blank where it goes', () => {
+    const doc = report();
+    const said = [
+      ...[...doc.querySelectorAll('.finds li, .kpi')].map((x) => x.textContent ?? ''),
+      doc.querySelector('#c-rating .desc')?.textContent ?? '',
+    ];
+    expect(said.join(' ')).toContain('peak');
+    for (const s of said) expect(s).not.toMatch(/your {2}peak|Your {2}rating|^\d+ rating now/);
+  });
+
+  it('does not say the games are daily games when they have no clock for another reason', () => {
+    expect(report().querySelector('#c-clock')?.textContent).toBe('ClockNo clock data for this selection.');
   });
 });

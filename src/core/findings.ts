@@ -99,10 +99,12 @@ export function findings(S: Stats): Finding[] {
   out.sort((a, b) => b.w - a.w);
   if (S.rating && S.rating.n >= 20) {
     const R = S.rating;
+    // The kind of game, when the games have one: a file from over the board has none.
+    const cls = R.cls ? `${R.cls} ` : '';
     const t =
       R.peak.v > R.now
-        ? `Your ${R.cls} peak was ${R.peak.v} in ${monthTxt(R.peak.t)}; you're at ${R.now} now.`
-        : `You're at your ${R.cls} peak right now: ${R.now}.`;
+        ? `Your ${cls}peak was ${R.peak.v} in ${monthTxt(R.peak.t)}; you're at ${R.now} now.`
+        : `You're at your ${cls}peak right now: ${R.now}.`;
     // A career on two sites: say whose rating it is, as the rating card does.
     const on = !R.site ? '' : R.site === 'file' ? 'In the PGN files, ' : `On ${R.site}, `;
     out.push({ w: 0, k: 'rating', t: on ? on + t[0].toLowerCase() + t.slice(1) : t });

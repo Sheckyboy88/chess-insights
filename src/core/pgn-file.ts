@@ -2,10 +2,15 @@
 // Lichess, or from any other program. This only reads the text. It does not know the rules of
 // chess, and does not check that a move is legal.
 //
-// A file can be 40 MB, so the text is taken in pieces, as it is read, and a game is given back
+// A file can be 200 MB, so the text is taken in pieces, as it is read, and a game is given back
 // as soon as the line that ends it is complete. The start of a line whose end has not arrived
 // waits, untouched, for the rest: only new text is searched, so the work grows in step with the
 // file, whatever the size of the pieces.
+//
+// What the reader holds stays small, whatever the file. A game it gives back shares no memory
+// with the text it was read from (see `flat`), so a value kept from it does not keep the file.
+// A line is held until its end arrives, and a comment until its closing brace, but no line is
+// held past LONGEST_LINE and no comment past LONGEST_NOTE, and no game past MAX_PLIES plies.
 //
 // Where a game ends, which a file does not always say:
 // - At its result: "1-0", "0-1", "1/2-1/2" or "*".
@@ -40,12 +45,45 @@ export interface PgnGame {
   /**
    * Set when the movetext holds something that is not a move this reader understands (a null move
    * "--" or "Z0", an unbalanced comment or variation that ran to the end of the game, a token that
-   * is not SAN-shaped), or when something among the tags is not a tag. `san` then holds the moves
-   * before it. The value is what was found, cut to 40 characters: the token, or "{", "(" or "["
+   * is not SAN-shaped), when a game goes on past MAX_PLIES plies, or when something among the tags
+   * is not a tag. `san` then holds the moves before it. The value is what was found, cut to 40
+   * characters: the token (for a game too long, the first move past the limit), or "{", "(" or "["
    * for a comment, a variation or a tag that never closed.
    */
   bad?: string;
 }
+
+/**
+ * The most plies a game is read for. Played to the fifty-move rule, as both sites play it, no game
+ * can last beyond about 5,950 moves, under 12,000 plies, and the longest ever played over the board
+ * was 269 moves. A longer game is not a game of chess, and replaying it would hold the worker up:
+ * each ply takes a few microseconds.
+ */
+export const MAX_PLIES = 12000;
+
+/**
+ * The longest line held whole: 4 MB of text. A game's moves can be on one line, and a game of
+ * MAX_PLIES plies with a clock and an evaluation after every move comes to about half a megabyte.
+ * A longer line is read in parts, as if it ended at its last space, so that a file with no line
+ * ends is not held whole. A game such a cut goes through can be lost, and is then unreadable.
+ */
+const LONGEST_LINE = 1 << 22;
+
+/**
+ * The most of a comment that is held, and searched for a clock: 64 KB. A clock is a few characters
+ * near the start of a short comment. A brace that never closes takes the rest of the file with it,
+ * and none of that is held.
+ */
+const LONGEST_NOTE = 1 << 16;
+
+/**
+ * The same text, in memory of its own. A JavaScript engine may keep a part of a string as a view of
+ * the whole, and a string built a piece at a time as a chain of its pieces. V8 does both: a tag's
+ * value read from a piece of a file keeps the megabyte it was found in, and a move code built two
+ * letters at a time takes ten times the room its letters need. Written out and read back as JSON,
+ * a string is made again, letter for letter, as one string of its own.
+ */
+export const flat = (s: string): string => JSON.parse(JSON.stringify(s)) as string;
 
 // One token of PGN text. No token but a brace comment goes past the end of its line, which is
 // what lets the reader take whole lines without knowing what follows them. What lies between two
@@ -100,8 +138,12 @@ const blank = (): PgnGame => ({ tags: {}, san: [], clk: [], result: '*' });
 export class PgnReader {
   /** The pieces of a line whose end has not arrived. Kept apart, so that none is copied twice. */
   private rest: string[] = [];
-  /** The pieces of a brace comment whose closing brace has not arrived. */
+  /** How long the line in `rest` is so far. */
+  private waiting = 0;
+  /** The start of a brace comment whose closing brace has not arrived, up to LONGEST_NOTE, in pieces. */
   private note: string[] | null = null;
+  /** How much of that comment is held. */
+  private noted = 0;
   private game = blank();
   /** Whether the game in hand has a tag. */
   private tagged = false;
@@ -117,13 +159,28 @@ export class PgnReader {
       this.rest.push(chunk.slice(0, cut));
       this.read(this.rest.join(''));
       this.rest = [chunk.slice(cut)];
-    } else this.rest.push(chunk);
+      this.waiting = chunk.length - cut;
+    } else {
+      this.rest.push(chunk);
+      this.waiting += chunk.length;
+      if (this.waiting > LONGEST_LINE) {
+        // Cut before the last space, so that no move or result is cut in two and the rest of the
+        // line, which then begins with that space, is not taken for the start of a line.
+        const text = this.rest.join('');
+        const at = Math.max(text.lastIndexOf(' '), text.lastIndexOf('\t'));
+        const upTo = at > 0 ? at : text.length;
+        this.read(text.slice(0, upTo));
+        this.rest = [text.slice(upTo)];
+        this.waiting = text.length - upTo;
+      }
+    }
     return this.done.splice(0);
   }
 
   end(): PgnGame[] {
     this.read(this.rest.join(''));
     this.rest = [];
+    this.waiting = 0;
     if (this.note) this.junk('{');
     this.note = null;
     this.finish();
@@ -136,7 +193,7 @@ export class PgnReader {
     if (this.note) {
       // Inside a comment nothing means anything but its closing brace.
       const close = text.indexOf('}');
-      this.note.push(close < 0 ? text : text.slice(0, close));
+      this.hold(close < 0 ? text : text.slice(0, close));
       if (close < 0) return;
       this.comment(this.note.join(''));
       this.note = null;
@@ -148,11 +205,24 @@ export class PgnReader {
       if (m[5] !== undefined) this.word(m[5]);
       else if (m[1] !== undefined) {
         if (m[2]) this.comment(m[1]);
-        else this.note = [m[1]];
+        else {
+          this.note = [];
+          this.noted = 0;
+          this.hold(m[1]);
+        }
       } else if (m[4] !== undefined) this.tag(m[3], m[4]);
       else if (m[3] !== undefined) this.mark('[');
       else if (m[6] !== undefined) this.mark(m[6]);
     }
+  }
+
+  /** Keep the start of a comment that goes on past the text in hand, as far as LONGEST_NOTE. */
+  private hold(text: string): void {
+    const room = LONGEST_NOTE - this.noted;
+    if (room <= 0 || !text) return;
+    const part = flat(text.length > room ? text.slice(0, room) : text);
+    this.note!.push(part);
+    this.noted += part.length;
   }
 
   private tag(name: string, value: string): void {
@@ -161,7 +231,7 @@ export class PgnReader {
     // closed, or after text that was no game's. After unreadable text among a game's own tags it
     // still belongs to that game: half of its tags would otherwise pass for a game with no fault.
     if (this.depth || g.san.length || (g.bad !== undefined && !this.tagged)) this.finish();
-    this.game.tags[name] = value.replace(/\\([\\"])/g, '$1');
+    this.game.tags[name] = flat(value.replace(/\\([\\"])/g, '$1'));
     this.tagged = true;
   }
 
@@ -169,7 +239,7 @@ export class PgnReader {
     const g = this.game;
     // A clock is the clock of the main-line move before it. Before the first move there is none.
     if (this.depth || g.bad !== undefined || !g.san.length) return;
-    const c = CLK.exec(text);
+    const c = CLK.exec(text.length > LONGEST_NOTE ? text.slice(0, LONGEST_NOTE) : text);
     if (c) g.clk[g.san.length - 1] = (+c[1] * 60 + +c[2]) * 6000 + Math.round(+c[3] * 100);
   }
 
@@ -177,8 +247,11 @@ export class PgnReader {
     if (this.depth) return;
     const m = SAN.exec(w);
     if (m) {
+      const g = this.game;
       // After something unreadable, the moves that follow cannot be trusted to be the next ones.
-      if (this.game.bad === undefined) this.game.san.push(m[1]);
+      if (g.bad !== undefined) return;
+      if (g.san.length < MAX_PLIES) g.san.push(m[1]);
+      else this.junk(w);
     } else if (isResult(w)) this.finish(w);
     else if (!ASIDE.test(w)) this.junk(w);
   }
@@ -193,7 +266,7 @@ export class PgnReader {
 
   /** Something that is not a move. The first in a game is the one that is kept. */
   private junk(what: string): void {
-    if (this.game.bad === undefined) this.game.bad = what.slice(0, 40);
+    if (this.game.bad === undefined) this.game.bad = flat(what.slice(0, 40));
   }
 
   /** The end of a game: at its result, at the next game's first tag, or at the end of the file. */

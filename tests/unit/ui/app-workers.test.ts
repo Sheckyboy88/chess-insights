@@ -1024,6 +1024,24 @@ describe('the report as the worker writes it', () => {
     expect(p.logs).toEqual(['[CI] 3 games in 1.5s']);
   });
 
+  it('puts in place a rating chart that has nothing to draw, and goes on with the report', () => {
+    const p = started('?u=anna');
+    const m = report(1, 'Anna') as FromWorker & { type: 'report' };
+    const R = m.rating!;
+    p.loader.say({ ...m, rating: { ...R, months: R.months.map((x) => ({ ...x, hi: Infinity })) } });
+    expect(p.el('#rchart svg').innerHTML).toBe('');
+    expect(p.recent()).toEqual(['u=anna']);
+  });
+
+  it('says on the rating chart that the peak is the peak so far while games arrive, and the peak once all are in', () => {
+    const p = started('?u=anna');
+    p.loader.say(report(1, 'Anna', { final: false }));
+    expect(p.el('#rchart svg').innerHTML).toMatch(/>Peak so far: \d+<\/text>/);
+    p.loader.say(report(1, 'Anna'));
+    expect(p.el('#rchart svg').innerHTML).toMatch(/>Peak \d+<\/text>/);
+    expect(p.el('#rchart svg').innerHTML).not.toContain('so far');
+  });
+
   it('holds on to the time control the worker says the filters hold', () => {
     const p = started('?u=anna');
     p.loader.say({ ...(report(1, 'Anna') as FromWorker & { type: 'report' }), tc: '180+2' });

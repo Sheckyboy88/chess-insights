@@ -14,7 +14,7 @@
 import { replaySan, replayTcn, START_FEN, type Replay } from './chess.ts';
 import type { LichessGame, LichessGamePlayer } from './lichess-types.ts';
 import { parseGame } from './parse.ts';
-import type { PgnGame } from './pgn-file.ts';
+import { flat, type PgnGame } from './pgn-file.ts';
 import { moves } from './pgn.ts';
 import type { ArchiveGame, ArchivePlayer, Color, GameDetail, GameRecord, Result, Site } from './types.ts';
 
@@ -188,11 +188,11 @@ function chessCom(g: ArchiveGame, me: string): Kept | Skip {
     u: rec.u,
     site: 'chess.com',
     o: text((rec.c === 'w' ? b : w).username),
-    mv: rp ? rp.tcn : '',
+    mv: rp ? flat(rp.tcn) : '',
     cl: readings(mv.clk, mv.n, false).cl,
-    f: text(g.fen) || (rp ? rp.fen : ''),
+    f: text(g.fen) || (rp ? flat(rp.fen) : ''),
     rs: [text(w.result), text(b.result)],
-    op: text(g.eco) || (ECO_URL.exec(pgn) || [])[1] || '',
+    op: text(g.eco) || flat((ECO_URL.exec(pgn) || [])[1] || ''),
   };
   if (sf) det.sf = sf;
   const acc: unknown = g.accuracies;
@@ -214,9 +214,16 @@ export function fromLichess(g: LichessGame, me: string): Kept | Skip {
 /** The lower-case username of one side of a Lichess game, or '' when it has none. */
 const idOf = (p: LichessGamePlayer): string => (isObj(p.user) ? text(p.user.id).toLowerCase() : '');
 
+/**
+ * Whether a number is a whole one of up to four digits, as a rating is, or with `signed` a change
+ * of one. A rating from anywhere is held to that, so that one absurd number cannot reach the chart.
+ */
+const fourDigits = (x: unknown, signed: boolean): x is number =>
+  num(x) && Math.floor(x) === x && x <= 9999 && x >= (signed ? -9999 : 0);
+
 /** Rating after the game: Lichess gives the one before it and the change, chess.com the one after. */
 const ratingAfter = (p: LichessGamePlayer): number =>
-  num(p.rating) ? p.rating + (num(p.ratingDiff) ? p.ratingDiff : 0) : 0;
+  fourDigits(p.rating, false) ? p.rating + (fourDigits(p.ratingDiff, true) ? p.ratingDiff : 0) : 0;
 
 /** chess.com's code for the side that lost, from Lichess's status. */
 function lostBy(status: string): string {
@@ -326,9 +333,9 @@ function lichess(g: LichessGame, me: string): Kept | Skip {
     site: 'lichess',
     // A player with no account has a name and no user.
     o: isObj(op.user) ? text(op.user.name) : text(op.name),
-    mv: rp ? rp.tcn : '',
+    mv: rp ? flat(rp.tcn) : '',
     cl,
-    f: text(g.lastFen) || (rp ? rp.fen : ''),
+    f: text(g.lastFen) || (rp ? flat(rp.fen) : ''),
     rs,
     op: eco && name ? `${eco} ${name}` : name || eco,
   };
@@ -365,6 +372,40 @@ function when(date: string, time: string): number | null {
   if (!d || +d[2] < 1 || +d[2] > 12 || +d[3] < 1 || +d[3] > 31) return null;
   const t = TIME.exec(time) || [];
   return Date.UTC(+d[1], +d[2] - 1, +d[3], +(t[1] || 0), +(t[2] || 0), +(t[3] || 0)) / 1000;
+}
+
+/** A file's game's tags, each read trimmed, and as '' when it is missing or "?", which says it is not known. */
+function tagsOf(g: PgnGame): (name: string) => string {
+  const tags: Loose = isObj(g) && isObj(g.tags) ? g.tags : {};
+  return (name) => {
+    const v = text(tags[name]).trim();
+    return v === '?' ? '' : v;
+  };
+}
+
+/** When a file's game began and ended, in seconds: null when it has no whole date to begin on. */
+function dates(tag: (name: string) => string): { s: number; t: number } | null {
+  // Both sites write the start in UTCDate and UTCTime. Another program's Date and Time are read as UTC.
+  const time = TIME.test(tag('UTCTime')) ? tag('UTCTime') : tag('Time');
+  const s = when(tag('UTCDate'), time) ?? when(tag('Date'), time);
+  if (s === null) return null;
+  // chess.com writes when the game ended. Lichess does not, and its games end when they start here.
+  const t = (TIME.test(tag('EndTime')) ? when(tag('EndDate'), tag('EndTime')) : null) ?? s;
+  return { s, t };
+}
+
+/**
+ * When a file's game ended, in seconds, as its record has it (`t`), whoever played it: null for a
+ * game with no date. A file is read twice, and the first reading counts the games of each month
+ * with this, before it is known whose games are kept. It never throws.
+ */
+export function pgnEnd(g: PgnGame): number | null {
+  try {
+    const d = dates(tagsOf(g));
+    return d ? d.t : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -427,11 +468,7 @@ function ended(decisive: boolean, how: string, rp: Replay | null): string {
 
 function pgnFile(g: PgnGame, me: string): Kept | Skip {
   const tags: Loose = isObj(g) && isObj(g.tags) ? g.tags : {};
-  // A tag whose value is "?" says that it is not known, as the PGN standard has it.
-  const tag = (name: string): string => {
-    const v = text(tags[name]).trim();
-    return v === '?' ? '' : v;
-  };
+  const tag = tagsOf(g);
   const white = tag('White');
   const black = tag('Black');
   const c: Color | null = !me
@@ -448,12 +485,9 @@ function pgnFile(g: PgnGame, me: string): Kept | Skip {
   if (variant && variant !== 'standard' && variant !== 'fromposition') return 'variant';
   if (g.bad !== undefined || (result !== '1-0' && result !== '0-1' && result !== '1/2-1/2'))
     return 'unreadable';
-  // Both sites write the start in UTCDate and UTCTime. Another program's Date and Time are read as UTC.
-  const time = TIME.test(tag('UTCTime')) ? tag('UTCTime') : tag('Time');
-  const s = when(tag('UTCDate'), time) ?? when(tag('Date'), time);
-  if (s === null) return 'undated';
-  // chess.com writes when the game ended. Lichess does not, and its games end when they start here.
-  const t = (TIME.test(tag('EndTime')) ? when(tag('EndDate'), tag('EndTime')) : null) ?? s;
+  const d = dates(tag);
+  if (!d) return 'undated';
+  const { s, t } = d;
 
   const fen = tag('FEN');
   const sf = fen && tag('SetUp') !== '0' && !usual(fen) ? fen : undefined;
@@ -485,7 +519,8 @@ function pgnFile(g: PgnGame, me: string): Kept | Skip {
     const elo = tag(`${side}Elo`);
     const diff = tag(`${side}RatingDiff`);
     // Lichess writes the rating before the game and the change. chess.com writes the rating after.
-    return /^\d+$/.test(elo) ? +elo + (/^[+-]?\d+$/.test(diff) ? +diff : 0) : 0;
+    // Each is held to four digits, as a rating from Lichess is.
+    return /^\d{1,4}$/.test(elo) ? +elo + (/^[+-]?\d{1,4}$/.test(diff) ? +diff : 0) : 0;
   };
   const ecoUrl = tag('ECOUrl');
   const opening = tag('Opening');
@@ -526,11 +561,11 @@ function pgnFile(g: PgnGame, me: string): Kept | Skip {
     u,
     site: where,
     o: c === 'w' ? black : white,
-    mv: rp ? rp.tcn : '',
+    mv: rp ? flat(rp.tcn) : '',
     cl,
     // The board, as for the ending. chess.com's file also writes the final position, which stands in
     // when the moves cannot be played, as the archive's does.
-    f: rp ? rp.fen : tag('CurrentPosition'),
+    f: rp ? flat(rp.fen) : tag('CurrentPosition'),
     rs,
     op: ecoUrl || (eco && opening ? `${eco} ${opening}` : opening || eco),
   };
