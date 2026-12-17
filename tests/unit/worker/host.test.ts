@@ -116,13 +116,9 @@ describe('a lookup', () => {
     expect(paths(w.requests)).toEqual(askedFor(P300, MONTHS));
     // Each is asked for once the one before has been answered.
     expect(w.requests.map((r) => r.at - NOW)).toEqual(w.requests.map((_, i) => i * 100));
-    // The profile, the list and the month still being played are checked again; a finished month never is.
-    expect(w.requests.map((r) => r.init.cache)).toEqual([
-      'no-cache',
-      'no-cache',
-      'no-cache',
-      ...MONTHS.slice(1).map(() => 'default'),
-    ]);
+    // Each is checked with chess.com by the browser, a finished month too: a copy the browser kept
+    // while a month was being played is never kept as the finished month.
+    expect(w.requests.map((r) => r.init.cache)).toEqual(w.requests.map(() => 'no-cache'));
   });
 
   it('draws a first report as soon as the first month is in, with its numbers and no finding yet', async () => {

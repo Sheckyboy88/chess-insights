@@ -6,7 +6,14 @@ import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
 import { describe, expect, it } from 'vitest';
 import type { ArchiveGame } from '../../../src/core/types.ts';
 import { readMonth, syncChessCom } from '../../../src/data/chesscom.ts';
-import { CHESS_COM_POLICY, Failed } from '../../../src/data/client.ts';
+import {
+  CHESS_COM_POLICY,
+  createClient,
+  Failed,
+  type Answer,
+  type Client,
+  type Fetch,
+} from '../../../src/data/client.ts';
 import type { Outcome } from '../../../src/data/source.ts';
 import { memoryStore, openStore, type MonthEntry, type Store } from '../../../src/data/store.ts';
 import { mockPlayers } from '../../../src/fixtures/dev-server.ts';
@@ -59,10 +66,17 @@ interface Synced {
 async function sync(
   s: StandIns,
   name = ME,
-  o: { have?: ReadonlyMap<string, MonthEntry>; store?: Store; feed?: Told; stop?: AbortController } = {},
+  o: {
+    have?: ReadonlyMap<string, MonthEntry>;
+    store?: Store;
+    feed?: Told;
+    stop?: AbortController;
+    /** A client of the test's own, in place of the stand-ins'. */
+    client?: Client;
+  } = {},
 ): Promise<Synced> {
   const feed = o.feed ?? told();
-  const env = s.env(o.store);
+  const env = { ...s.env(o.store), ...(o.client ? { client: o.client } : {}) };
   const end = await ended(
     s.clock,
     syncChessCom(name, CHESS_COM, o.have ?? new Map(), env, (o.stop ?? new AbortController()).signal, feed),
@@ -116,33 +130,65 @@ describe('chess.com, as a source of games', () => {
     }
   });
 
-  it('asks afresh for the profile, the list and the month in progress, and for a finished month as the browser may hold it', async () => {
+  it('asks afresh for everything: the profile, the list, and every month, finished or not', async () => {
+    // Step 3 first asked for a finished month as the browser might already hold it. See the next test for why it does not.
     const s = site();
     await sync(s);
     expect(s.requests.map((r) => [r.url.slice(PLAYER.length), r.cache])).toEqual([
       ['', 'no-cache'],
       ['/games/archives', 'no-cache'],
-      ['/games/2026/12', 'no-cache'],
-      ...MONTHS.slice(1).map((m) => [`/games/${m}`, 'default']),
+      ...MONTHS.map((m) => [`/games/${m}`, 'no-cache']),
     ]);
     // "Afresh" is the browser's own revalidation: no header is set by hand, so nothing asks chess.com's leave first.
     for (const r of s.requests) expect([r.method, r.headers]).toEqual(['GET', {}]);
   });
 
+  it('never keeps as a finished month a copy the browser held from while the month was still being played', async () => {
+    // A browser's own cache in front of chess.com: it keeps every answer, and hands a kept one back
+    // without asking whenever a request lets it, as it may while chess.com's max-age has not run out.
+    const held = new Map<string, Answer>();
+    let november: 'begun' | 'whole' = 'begun';
+    const s = site([], {
+      now: Date.UTC(2026, 10, 20, 12),
+      answer: (path, mock) =>
+        path.endsWith('/games/2026/11') && november === 'begun' ? json({ games: [] }) : mock(path),
+    });
+    const browser: Fetch = async (url, init) => {
+      const kept = held.get(url);
+      if (kept && init.cache === 'default') return kept;
+      const a = await s.fetch(url, init);
+      held.set(url, a);
+      return a;
+    };
+    const client = createClient({ fetch: browser, sleep: s.sleep, policy: () => CHESS_COM_POLICY });
+    const store = memoryStore();
+    const visit = async (): Promise<Outcome | undefined> =>
+      (await sync(s, ME, { store, client, have: await store.months(KEY) })).end.value;
+    // On 20 November, November is being played: it is kept as not finished, and the browser keeps its copy.
+    expect(await visit()).toEqual({ end: 'done' });
+    expect((await store.months(KEY)).get('2026/11')).toMatchObject({ g: [], done: false });
+    // On 5 December November is over, and is asked for again. chess.com now sends all of it.
+    s.clock.time = Date.UTC(2026, 11, 5, 12);
+    november = 'whole';
+    expect(await visit()).toEqual({ end: 'done' });
+    const kept = (await store.months(KEY)).get('2026/11')!;
+    expect(kept.done).toBe(true);
+    expect(kept.g.length).toBeGreaterThan(0);
+    expect(asked(s, monthUrl('2026/11'))).toBe(2);
+  });
+
   it('treats the month before as in progress too, on the first two days of a month', async () => {
     const s = site([], { now: Date.UTC(2026, 11, 2, 12) });
-    const { feed } = await sync(s);
-    const cache = new Map(s.requests.map((r) => [r.url, r.cache]));
-    expect([
-      cache.get(monthUrl('2026/12')),
-      cache.get(monthUrl('2026/11')),
-      cache.get(monthUrl('2026/10')),
-    ]).toEqual(['no-cache', 'no-cache', 'default']);
+    const { feed, store } = await sync(s);
     expect(['2026/12', '2026/11', '2026/10'].map((ym) => feed.months.get(ym)!.done)).toEqual([
       false,
       false,
       true,
     ]);
+    // So a visit later that day asks for both again, and for October no more.
+    const before = s.requests.length;
+    await sync(s, ME, { store, have: await store.months(KEY) });
+    expect(urls(s).slice(before + 2)).toEqual([monthUrl('2026/12'), monthUrl('2026/11')]);
   });
 
   it('decides which months are finished when the list of months arrives, which can be later than the visit began', async () => {
@@ -151,7 +197,6 @@ describe('chess.com, as a source of games', () => {
     const { feed } = await sync(s);
     expect(s.requests[1].done).toBe(Date.UTC(2026, 11, 3, 0, 0, 0, 100));
     // By then it was 3 December, and November was over.
-    expect(s.requests.find((r) => r.url === monthUrl('2026/11'))!.cache).toBe('default');
     expect(feed.months.get('2026/11')!.done).toBe(true);
   });
 

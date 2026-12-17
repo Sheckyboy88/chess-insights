@@ -121,7 +121,7 @@ export interface ClientDeps {
 
 export interface Ask {
   signal: AbortSignal;
-  /** Revalidate (cache 'no-cache'): the profile, the list of archives, a month still being played. Otherwise 'default'. */
+  /** Revalidate (cache 'no-cache'): every request for games, a profile or a list of archives. Otherwise 'default'. */
   fresh?: boolean;
   method?: 'GET' | 'POST' | 'DELETE';
   headers?: Record<string, string>;

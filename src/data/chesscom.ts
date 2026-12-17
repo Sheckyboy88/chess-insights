@@ -2,12 +2,16 @@
 // does not have, newest first, one request at a time.
 //
 // A finished month never changes, so once it is kept it is never asked for again. The month in
-// progress is asked for again on each visit, and asked for conditionally: `fresh` makes the
-// browser revalidate the copy it has (If-None-Match, from its own cache), which chess.com answers
-// with a 304 and no body when nothing has changed. A hand-set If-None-Match header would make the
-// browser ask chess.com's permission first (a CORS preflight), which chess.com may not answer.
+// progress is asked for again on each visit. Every request is asked for conditionally: `fresh`
+// makes the browser revalidate the copy it has (If-None-Match, from its own cache), which
+// chess.com answers with a 304 and no body when nothing has changed. A hand-set If-None-Match
+// header would make the browser ask chess.com's permission first (a CORS preflight), which
+// chess.com may not answer.
 //
-// The profile and the list of months are asked for the same way: they change, but rarely.
+// A finished month is asked for the same way, though it never changes: the copy the browser holds
+// may be one it kept while the month was still being played, and that copy, handed back without
+// asking, would be kept for good as the finished month. The profile and the list of months are
+// asked for the same way too: they change, but rarely.
 
 import { fromChessCom } from '../core/record.ts';
 import type { ArchiveGame, GameDetail, GameRecord } from '../core/types.ts';
@@ -57,10 +61,10 @@ export async function syncChessCom(
 ): Promise<Outcome> {
   const account = `chess.com:${name}`;
   const base = `${api}/player/${encodeURIComponent(name)}`;
-  const ask = (fresh: boolean): Ask => ({ signal, fresh, onWait: (w) => feed.waiting(w) });
-  const get = async (url: string, fresh: boolean): Promise<unknown> => {
+  const ask: Ask = { signal, fresh: true, onWait: (w) => feed.waiting(w) };
+  const get = async (url: string): Promise<unknown> => {
     try {
-      return await env.client.json(url, ask(fresh));
+      return await env.client.json(url, ask);
     } finally {
       feed.waiting(null);
     }
@@ -69,9 +73,9 @@ export async function syncChessCom(
   let profile: unknown;
   let list: unknown;
   try {
-    profile = await get(base, true);
+    profile = await get(base);
     feed.profile(cleanProfile(profile));
-    list = ((await get(`${base}/games/archives`, true)) as { archives?: unknown } | null)?.archives;
+    list = ((await get(`${base}/games/archives`)) as { archives?: unknown } | null)?.archives;
   } catch (e) {
     if (!(e instanceof Failed)) throw e;
     if (e.trouble === 'not-found') return { end: 'missing' };
@@ -97,7 +101,7 @@ export async function syncChessCom(
     if (have.get(m.ym)?.done) continue;
     let body: unknown;
     try {
-      body = await get(`${base}/games/${m.ym}`, !m.cache);
+      body = await get(`${base}/games/${m.ym}`);
     } catch (e) {
       if (!(e instanceof Failed)) throw e;
       // A refusal, or a request to slow down that every wait has not answered, is about the site
