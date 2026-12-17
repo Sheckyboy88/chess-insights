@@ -86,7 +86,7 @@ interface Look {
   /** When it was asked for, for the console line. */
   asked: number;
   /** A file being read, to start a report of its own (`add` false) or to join the one showing. */
-  file?: { add: boolean };
+  file?: { add: boolean; blob: Blob };
   /** The last line the worker sent above the report. */
   strip: Strip | null;
   /** The worker has said its last word on it. */
@@ -259,6 +259,10 @@ export function startApp(env: AppEnv): void {
     if (!opts.keep) {
       paintLoading(doc, sample ? sampleLookupHtml() : lookingUpHtml(labelOf(career)));
       written.clear();
+      // The form that adds an account belongs to the report it was opened from.
+      if ($('#add')?.hidden === false) showAdd(false);
+      const said = $('#add-out');
+      if (said) said.textContent = '';
     } else $('#status')!.hidden = true;
     state.career = career;
     state.sample = sample;
@@ -282,11 +286,12 @@ export function startApp(env: AppEnv): void {
       sample: false,
       send: sendLoader,
       asked: env.now(),
-      file: { add },
+      file: { add, blob: file },
       strip: null,
       ended: false,
     };
     if (!add) paintLoading(doc, lookingUpHtml('your file'));
+    else $('#status')!.hidden = true;
     sendLoader({ type: 'file', id: look.id, file, now: env.now() });
   }
 
@@ -379,19 +384,24 @@ export function startApp(env: AppEnv): void {
   function showReport(m: ReportParts & { id: number }): void {
     $('#status')!.hidden = true;
     $('#report')!.hidden = false;
-    if (state.sample && !$('#sample-note'))
-      $('#who')!.insertAdjacentHTML('beforebegin', sampleBannerHtml(m.games));
-    if (!state.sample) $('#sample-note')?.remove();
+    // The note above a sample counts its games, which grow while it is being built.
+    const note = $('#sample-note');
+    if (!state.sample) note?.remove();
+    else if (!note) $('#who')!.insertAdjacentHTML('beforebegin', sampleBannerHtml(m.games));
+    else if (note.outerHTML !== sampleBannerHtml(m.games)) note.outerHTML = sampleBannerHtml(m.games);
     write('#who', m.who);
+    // The worker writes the button that opens the form as closed: say whether it is open.
+    $('#add-open')?.setAttribute('aria-expanded', String($('#add')?.hidden === false));
     write('#filters', m.filters);
     state.f.tc = m.tc;
-    const engineOpen = !!$('#eng')?.querySelector('.prog,.err,ol,table');
+    const engineOpen = !!$('#eng')?.querySelector('.prog,.err,.facts');
     // A running or finished engine check stays as it is while the report around it is redrawn.
     if (!(engineOpen && !m.final && written.get('#body') !== undefined)) write('#body', m.body);
     state.rating = m.rating;
     state.final = m.final;
     if (m.rating) drawRating();
-    if (m.final) {
+    // The first final report ends the lookup. Drawn again for a filter, it is the same lookup.
+    if (m.final && !look!.ended) {
       look!.ended = true;
       env.log(`[CI] ${m.games} games in ${((env.now() - look!.asked) / 1000).toFixed(1)}s`);
       if (!state.sample) rememberCareer(state.career);
@@ -591,9 +601,12 @@ export function startApp(env: AppEnv): void {
   /** The form that adds an account to the report showing. */
   function showAdd(show: boolean): void {
     const form = $('#add')!;
+    // A form hidden with the keyboard in it would leave the keyboard nowhere: give it back to its button.
+    const inside = !show && !!doc.activeElement && form.contains(doc.activeElement);
     form.hidden = !show;
     $('#add-open')?.setAttribute('aria-expanded', String(show));
     if (show) $<HTMLInputElement>('#add-user')!.focus();
+    else if (inside) $<HTMLButtonElement>('#add-open')?.focus();
   }
 
   function addAccount(): void {
@@ -645,7 +658,9 @@ export function startApp(env: AppEnv): void {
     } else if (t.id === 'strip-resume' && look) start(look.career, look.sample, { keep: true });
     else if (t.id === 'strip-try' && look) start(look.career, look.sample, { keep: true, force: true });
     else if (t.id === 'retry') {
-      if (look?.sample) start(SAMPLE_CAREER, true, { force: true });
+      // A file whose worker failed is read again: the page still has it.
+      if (look?.file) readFile(look.file.blob, look.file.add);
+      else if (look?.sample) start(SAMPLE_CAREER, true, { force: true });
       else if (look && look.career.length) start(look.career, false, { force: true });
       else {
         const site = formSite(doc);

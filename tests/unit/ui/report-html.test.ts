@@ -1,11 +1,14 @@
 // The report as markup: each card's title and contents for numbers written by hand.
 // Whole reports on whole careers are compared with the old page elsewhere
 // (tests/characterisation/page-report.test.ts); these tests say what each piece is for.
+// A report drawn while games are still arriving, and one of a career on more than one site,
+// had no old page to be compared with: what they say is written down here.
 
 import { describe, expect, it } from 'vitest';
 import { agg } from '../../../src/core/agg.ts';
 import { defaultFilters } from '../../../src/core/filters.ts';
 import { sessions } from '../../../src/core/sessions.ts';
+import { filePool } from '../../../src/core/stats.ts';
 import type { Agg, OpeningRow, Stats } from '../../../src/core/types.ts';
 import {
   clockCard,
@@ -16,12 +19,15 @@ import {
   lengthCard,
   noGamesHtml,
   openingCard,
+  PARTIAL_HEADLINE,
   ratingCard,
+  ratingWhere,
   reportView,
   scoreRow,
   sessionCard,
   wdl,
 } from '../../../src/ui/report-html.ts';
+import { download, loadNew, standardPlayer } from '../../support/archives.ts';
 import { clock, noOpenings, plain, rating, scoring } from '../../support/numbers.ts';
 import { placed, record } from '../../support/records.ts';
 
@@ -120,6 +126,129 @@ describe('the rating card', () => {
     expect(card).toContain('Your &lt;b&gt;&quot;x&quot; rating after each game');
     expect(card).toContain('aria-label="&lt;b&gt;&quot;x&quot; rating by month"');
     expect(card).not.toContain('<b>"x"');
+  });
+
+  it('says whose rating it is when the games come from more than one site, and why it draws only one', () => {
+    const card = ratingCard(plain({ rating: rating({ site: 'chess.com' }) }));
+    expect(title(card)).toBe('Peak 1540 in Jun 2026, now 1493');
+    expect(desc(card)).toBe(
+      'Your blitz rating on chess.com after each game, by month: the line is where each month ended, the band its low to high. Each site rates on a scale of its own, so this is the one with the most blitz games here.',
+    );
+    expect(card).toContain('aria-label="blitz rating on chess.com by month"');
+    expect(desc(ratingCard(plain({ rating: rating({ site: 'Lichess' }) })))).toMatch(
+      /^Your blitz rating on Lichess after each game/,
+    );
+    expect(desc(ratingCard(plain({ rating: rating({ site: 'file' }) })))).toMatch(
+      /^Your blitz rating in the PGN files after each game/,
+    );
+  });
+
+  it('names no site when the games come from one', () => {
+    expect(ratingWhere(rating({}))).toBe('');
+    expect(desc(ratingCard(plain({ rating: rating({}) })))).not.toContain('scale');
+  });
+
+  it('escapes the kind of game where it says why it draws one site', () => {
+    const card = ratingCard(plain({ rating: rating({ cls: '<b>', site: 'Lichess' }) }));
+    expect(desc(card)).toContain('the one with the most &lt;b&gt; games here.');
+  });
+});
+
+describe('a card while games are still arriving', () => {
+  // Its title states what it shows: a conclusion drawn from part of a career could turn round
+  // when the rest arrives. Everything under the title is as it will be.
+  const body = (card: string): string => card.replace(/<h3>.*?<\/h3>/, '');
+  const cases: [string, (quiet: boolean) => string, string, string][] = [
+    [
+      'the rating card',
+      (q) => ratingCard(plain({ rating: rating({}) }), q),
+      'Peak 1540 in Jun 2026, now 1493',
+      'Your blitz rating by month',
+    ],
+    [
+      'the rating card of a career on more than one site',
+      (q) => ratingCard(plain({ rating: rating({ site: 'Lichess' }) }), q),
+      'Peak 1540 in Jun 2026, now 1493',
+      'Your blitz rating on Lichess by month',
+    ],
+    [
+      'the colour card',
+      (q) => colorCard(plain({ col: { w: scoring(100, 0.56), b: scoring(100, 0.5) } }), q),
+      '6.0 points better with White',
+      'Results by color',
+    ],
+    [
+      'the endings card',
+      (q) => endCard(plain({ end: { 1: {}, 0.5: {}, 0: { timeout: 5, resigned: 15 } } }), q),
+      '25% of your losses are on time',
+      'How games end',
+    ],
+    [
+      'the clock card',
+      (q) =>
+        clockCard(
+          plain({
+            clock: clock({ rows: [{ res: 0, mv: 30, my: 72, op: 143, n: 120 }] }),
+          }),
+          { tc: 'all' },
+          q,
+        ),
+      'In losses you fall 1:11 behind on the clock by move 30',
+      'Clock: you vs your opponents',
+    ],
+    [
+      'the openings card',
+      (q) =>
+        openingCard(
+          plain({
+            openings: {
+              w: { ...noOpenings(), best: { name: 'Italian Game', ...scoring(80, 0.6) } },
+              b: noOpenings(),
+            },
+          }),
+          q,
+        ),
+      'Best opening: Italian Game as White, 60.0%',
+      'Openings',
+    ],
+    [
+      'the game length card',
+      (q) => lengthCard(plain({ len: [0.4, 0.45, 0.5, 0.55, 0.6].map((x) => scoring(100, x)) }), q),
+      'The longer the game, the better you score',
+      'Score by game length',
+    ],
+    [
+      'the sessions card',
+      (q) =>
+        sessionCard(
+          plain({
+            ses: [scoring(100, 0.55), agg(), agg(), agg(), agg(), scoring(100, 0.5)],
+            tilt: { start: agg(), win: agg(), draw: agg(), l1: agg(), l2: agg(), l3: agg() },
+            nSess: 100,
+          }),
+          q,
+        ),
+      'Long sessions cost you points',
+      'Sessions and streaks',
+    ],
+  ];
+
+  it.each(cases)(
+    '%s states what it shows, and keeps everything under its title',
+    (_card, draw, loud, quiet) => {
+      expect(title(draw(false))).toBe(loud);
+      expect(title(draw(true))).toBe(quiet);
+      expect(body(draw(true))).toBe(body(draw(false)));
+    },
+  );
+
+  it('the engine card says that it opens once every game is in, and offers nothing to run', () => {
+    const losses = Array.from({ length: 25 }, () => placed({ r: 0, n: 40 }));
+    const card = engineCard(losses, true);
+    expect(title(card)).toBe('Engine check');
+    expect(card).toContain('<p class="empty">The engine check opens once every game is in.</p>');
+    expect(card).not.toContain('id="eng-go"');
+    expect(desc(card)).toBe(desc(engineCard(losses)));
   });
 });
 
@@ -709,5 +838,91 @@ describe('the whole report', () => {
 
   it('escapes what it is told about months', () => {
     expect(view({ failed: ['<b>'] }).html).toContain("Couldn't load 1 month (&lt;b&gt;)");
+  });
+
+  it('says how many games could not be read, one or more', () => {
+    expect(view({ unreadable: 1 }).html).toContain(
+      '<p class="warn">1 game couldn\'t be read, so it is left out. </p>',
+    );
+    expect(view({ unreadable: 1234 }).html).toContain(
+      '<p class="warn">1,234 games couldn\'t be read, so they are left out. </p>',
+    );
+    expect(view({ variants: 2, unreadable: 3, failed: ['2024/03'] }).html).toContain(
+      '<p class="warn">2 variant games (like Chess960) are left out. 3 games couldn\'t be read, so they are left out. Couldn\'t load 1 month (2024/03), so those games are missing.</p>',
+    );
+  });
+
+  it('adds the notes it is given to that note, as text, a space between sentences', () => {
+    expect(view({ notes: ['Lichess sent 200 games so far.', '<b>x</b>'] }).html).toContain(
+      '<p class="warn">Lichess sent 200 games so far. &lt;b&gt;x&lt;/b&gt;</p>',
+    );
+    expect(view({ failed: ['2024/03'], notes: ['One more.'] }).html).toContain(
+      "Couldn't load 1 month (2024/03), so those games are missing. One more.</p>",
+    );
+    expect(view({ variants: 2, notes: ['One more.'] }).html).toContain(
+      '<p class="warn">2 variant games (like Chess960) are left out. One more.</p>',
+    );
+  });
+
+  it('leads, while games are still arriving, with a headline that draws no conclusion, and lists no finding', () => {
+    expect(PARTIAL_HEADLINE).toBe('Findings come once every game is in.');
+    const partial = view({ partial: true }).html;
+    expect(partial).toMatch(
+      /^<div class="lead"><h2 id="headline">Findings come once every game is in\.<\/h2>/,
+    );
+    expect(partial).not.toContain('<ul class="finds">');
+    // The same tiles, the same eight cards and the same numbers in them: only the sentences differ.
+    const numbers = (html: string): string =>
+      html
+        .replace(/<h2 id="headline">.*?<\/h2>/, '')
+        .replace(/<ul class="finds">.*?<\/ul>/, '')
+        .replace(/<h3>.*?<\/h3>/g, '')
+        .replace(/<article class="card wide" id="c-eng">.*?<\/article>/, '');
+    const whole = view().html;
+    expect(whole).toContain('<ul class="finds">');
+    expect(numbers(partial)).toBe(numbers(whole));
+  });
+
+  it('draws every card, while games are still arriving, as that card is drawn then', () => {
+    // The 3,000-game fixture, whose planted patterns give nearly every card a finding, with its
+    // losses run short of time so that the clock card has one too.
+    const F = loadNew(download(standardPlayer(3000))).games.map((g) =>
+      g.r === 0 && g.n >= 60 && g.ck[0] >= 0 ? { ...g, ck: [150, 90, 30, 200, 180, 160, 5, 120] } : g,
+    );
+    const f = defaultFilters();
+    const cards = (html: string): string[] =>
+      [...html.matchAll(/<article class="card[^"]*" id="c-[\w-]+">.*?<\/article>/gs)].map((m) => m[0]);
+    const partial = reportView({ F, f, variants: 0, failed: [], partial: true });
+    const S = partial.S!;
+    const drawn = (quiet: boolean): string[] => [
+      ratingCard(S, quiet),
+      colorCard(S, quiet),
+      endCard(S, quiet),
+      clockCard(S, f, quiet),
+      openingCard(S, quiet),
+      lengthCard(S, quiet),
+      sessionCard(S, quiet),
+      engineCard(F, quiet),
+    ];
+    expect(cards(partial.html)).toEqual(drawn(true));
+    expect(cards(reportView({ F, f, variants: 0, failed: [] }).html)).toEqual(drawn(false));
+    // Every one of them is drawn differently once every game is in, so none can be drawn wrong unseen.
+    expect(drawn(true).filter((card, i) => card === drawn(false)[i])).toEqual([]);
+  });
+
+  it('draws the rating of one site, and says which in the tile, when the games are from more than one', () => {
+    // The first 25 games were played on chess.com and the last 15 on Lichess.
+    const F = games().map((g, i) => ({
+      ...g,
+      u: i < 25 ? `https://www.chess.com/game/live/${i}` : `https://lichess.org/game${i}`,
+      me: i < 25 ? 1200 + i : 1800 + i,
+    }));
+    const v = view({ F, pool: (g) => filePool(g.u) });
+    expect(v.S!.rating).toMatchObject({ site: 'chess.com', n: 25, now: 1224 });
+    expect(v.html).toContain('<div class="kpi"><b>1224</b><span>blitz rating now on chess.com</span></div>');
+    expect(v.html).toContain('aria-label="blitz rating on chess.com by month"');
+    // Without a pool, every game's rating is one site's, as it was before step 3.
+    expect(view({ F }).S!.rating).toMatchObject({ n: 40, now: 1839 });
+    expect(view({ F }).S!.rating!.site).toBeUndefined();
   });
 });
