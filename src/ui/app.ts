@@ -191,6 +191,11 @@ export function startApp(env: AppEnv): void {
    */
   let bodyDrawn = 0;
   /**
+   * The lookup whose report is on the page, by id. Once another lookup has started, the report
+   * stays on the page until that lookup's first report takes its place.
+   */
+  let shown = 0;
+  /**
    * The newest line above the report that came while the report was being put in place, drawn once
    * it is whole, with the last thing a line among them had to say.
    */
@@ -761,9 +766,12 @@ export function startApp(env: AppEnv): void {
     $('#add-open')?.setAttribute('aria-expanded', String($('#add')?.hidden === false));
     write('#filters', m.filters);
     state.f.tc = m.tc;
-    const engineOpen = !!$('#eng')?.querySelector('.prog,.err,.facts');
-    // A running or finished engine check stays as it is while the report around it is redrawn.
-    if (!(engineOpen && !m.final && written.get('#body') !== undefined)) write('#body', m.body);
+    // The body is always the body of the report on the page, an engine check's card with it. A
+    // check running in the card stops once the body is written again (runEngine). A body drawn
+    // while games arrive has no card to check in, only a note that the check opens once every
+    // game is in.
+    write('#body', m.body);
+    shown = look!.id;
     state.rating = m.rating;
     state.final = m.final;
     // Drawn again at the width it had, which needs no layout: the layout of what was just written
@@ -840,11 +848,13 @@ export function startApp(env: AppEnv): void {
   /**
    * Check the newest losses of the report showing. The check belongs to that report's lookup and
    * to the card it was started in. It writes its progress and its result into that card, and only
-   * while its lookup is the newest and the card is on the page. Once either is no longer so it
-   * stops, at its next step, and a card still on the page says why.
+   * while its lookup is the newest, its report is the one on the page, and the card is there. Once
+   * any of these is no longer so it stops, at its next step, and a card still on the page says why.
    */
   async function runEngine(): Promise<void> {
-    const box = $('#eng')!;
+    const box = $('#eng');
+    // The card went with the last piece of a report put in place just now (finishPieces).
+    if (!box) return;
     const drawn = bodyDrawn;
     const want = Number($<HTMLSelectElement>('#eng-n')?.value) || 10;
     // A report is on the page, so a lookup has been started: the newest one is asked.
@@ -854,7 +864,9 @@ export function startApp(env: AppEnv): void {
       // The card is the check's until the body around it is written again, even where the card
       // itself is kept in place (patch.ts) and given the new report's own card.
       const mine = drawn === bodyDrawn && box.isConnected;
-      if (look === from && mine) return true;
+      // A report that another lookup is replacing stays on the page until that lookup's first
+      // report comes. A check started in it meanwhile would read the games of the other lookup.
+      if (look === from && shown === from.id && mine) return true;
       if (mine) box.innerHTML = engineErrorHtml(REPORT_CHANGED);
       return false;
     };
@@ -862,6 +874,7 @@ export function startApp(env: AppEnv): void {
       box.innerHTML = enginePhaseHtml(t, pct);
     };
     try {
+      if (!goOn()) return;
       say(env.engine.loaded ? 'Starting the engine…' : 'Downloading the engine (7 MB, first time only)…', 2);
       await env.engine.load();
       if (!goOn()) return;

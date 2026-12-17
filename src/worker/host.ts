@@ -517,9 +517,14 @@ export function createHost(
     };
   }
 
-  /** What the browser kept of an account: read once per worker. */
-  function readStored(h: Held): Promise<void> {
+  /**
+   * What the browser kept of an account: read once per worker. `again` reads it once more, for a
+   * file that has just been read again: its name is the one it was read under this time, and its
+   * games may be in this browser now where they were missing before.
+   */
+  function readStored(h: Held, again = false): Promise<void> {
     const e = env!;
+    if (again) h.read = null;
     return (h.read ??= (async () => {
       const [months, acct] = await Promise.all([
         e.store.months(h.key).catch(() => new Map<string, MonthEntry>()),
@@ -537,6 +542,7 @@ export function createHost(
         if (h.account.site === 'file' && typeof acct.plan === 'object' && acct.plan !== null)
           h.file = acct.plan as FilePlan;
       }
+      if (again && h.state === 'missing' && h.months.size) h.state = 'done';
       version++;
     })());
   }
@@ -824,8 +830,12 @@ export function createHost(
       );
       if ('message' in res) post({ type: 'file', id: m.id, account: null, message: res.message });
       else {
-        // The same file read again is the same account: what this worker holds of it is read again too.
-        held.delete(keyOf(res.account));
+        // The same file read again is the same account, with the same games. What this worker
+        // holds of it is read again in place, so that a lookup that has the file carries on with
+        // it: one that is loading the career's other accounts goes on sending the line above the
+        // report, which names every account, before the page has heard of the file.
+        const h = held.get(keyOf(res.account));
+        if (h) await readStored(h, true);
         version++;
         post({ type: 'file', id: m.id, account: res.account, message: '' });
       }

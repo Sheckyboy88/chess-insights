@@ -1196,7 +1196,7 @@ describe('the report as the worker writes it', () => {
     ]);
   });
 
-  it('keeps an engine check that is running while the report around it is drawn again from part of the games, until the check finds that its report was replaced and says it stopped', async () => {
+  it('stops an engine check that is running when a bigger report takes the place of its own, and draws all of the bigger report, whose card opens once every game is in', async () => {
     let loaded = (): void => undefined;
     const later: Later[] = [];
     const p = started('?u=anna', {
@@ -1207,10 +1207,12 @@ describe('the report as the worker writes it', () => {
     p.click('#eng-go');
     await settle();
     expect(p.el('#eng').textContent).toBe('Downloading the engine (7 MB, first time only)…');
-    // An account is added: the bigger report comes in parts, and the check is left running.
+    // An account is added. Until the bigger report comes, the report on the page is still the
+    // one the check was started on.
     p.click('#add-open');
     p.el<HTMLInputElement>('#add-user').value = 'ben';
     p.el('#add button[type="submit"]').click();
+    expect(p.el('#eng').textContent).toBe('Downloading the engine (7 MB, first time only)…');
     const more = sessions([
       ...GAMES,
       record({ r: 1, t: Date.UTC(2026, 10, 5, 12) / 1000 }),
@@ -1218,22 +1220,21 @@ describe('the report as the worker writes it', () => {
     ]).games;
     const career = [chess('anna'), chess('ben')];
     p.loader.say(report(2, career, { final: false, games: more.slice(0, 4) }));
+    // The bigger report, all of it: its games, no findings yet, and no check to run on games
+    // that are still arriving.
     expect(p.el('#who').textContent).toContain('from 2 accounts');
-    expect(p.el('#eng').textContent).toBe('Downloading the engine (7 MB, first time only)…');
+    expect(p.el('#body .kpi b').textContent).toBe('4');
+    expect(p.el('#headline').textContent).toBe('Findings come once every game is in.');
+    expect(p.doc.querySelector('#eng')).toBeNull();
+    expect(p.el('#c-eng .empty').textContent).toBe('The engine check opens once every game is in.');
     // The engine arrives. The check was started on the report of one account, which the bigger
-    // report has replaced: it asks the worker for nothing, and says in its card that it stopped.
+    // report has replaced: it asks the worker for nothing, and writes nothing into the report.
+    const body = p.el('#body').innerHTML;
     loaded();
     await settle();
     expect(types(p.loader).filter((t) => t === 'moves')).toEqual([]);
     expect(p.positions).toEqual([]);
-    expect(p.el('#eng').textContent).toBe(
-      'Engine check stopped. The report changed before the check finished.Try again',
-    );
-    // The card stays as it is while more of the bigger report comes.
-    p.loader.say(report(2, career, { final: false, games: more.slice(0, 5) }));
-    expect(p.el('#eng').textContent).toBe(
-      'Engine check stopped. The report changed before the check finished.Try again',
-    );
+    expect(p.el('#body').innerHTML).toBe(body);
     // Once every game is in, the report is drawn whole, with an engine check of its own games.
     p.loader.say(report(2, career, { games: more }));
     runLater(later, p.el('#body'));
@@ -2063,9 +2064,10 @@ describe('the engine check', () => {
     expect(p.all()).toBe(before);
   });
 
-  it('keeps a finished check while the report around it is drawn again from part of the games', async () => {
+  it('puts a finished check away with the report it was made on when a bigger report takes its place, and draws all of the bigger report', async () => {
     const p = started('?u=anna');
     p.loader.say(report(1, 'Anna'));
+    const findings = p.el('#headline').textContent;
     p.click('#eng-go');
     await settle();
     p.loader.say({ type: 'moves', req: 1, games: [loss()] });
@@ -2077,12 +2079,99 @@ describe('the engine check', () => {
     p.el('#add button[type="submit"]').click();
     const more = sessions([...GAMES, record({ r: 0, n: 40, t: Date.UTC(2026, 10, 6, 12) / 1000 })]).games;
     const career = [chess('anna'), chess('ben')];
-    p.loader.say(report(2, career, { final: false, games: more.slice(0, 3) }));
-    expect(p.doc.querySelectorAll('#eng .eg')).toHaveLength(1);
+    p.loader.say(report(2, career, { final: false, games: more.slice(0, 2) }));
+    // The body is the bigger report's, as the line at the top is: its games, without the findings
+    // of the report before, and without the check made on that report's losses.
+    expect(p.el('#who').textContent).toContain('2 games from');
+    expect(p.el('#body .kpi b').textContent).toBe('2');
+    expect(p.el('#headline').textContent).toBe('Findings come once every game is in.');
+    expect(p.el('#headline').textContent).not.toBe(findings);
+    expect(p.doc.querySelector('#eng')).toBeNull();
+    expect(p.el('#c-eng .empty').textContent).toBe('The engine check opens once every game is in.');
     // Once every game is in, the report is drawn whole, with an engine check of its own games.
     p.loader.say(report(2, career, { games: more }));
     expect(p.doc.querySelector('#eng .eg')).toBeNull();
+    expect(p.el('#eng-go').textContent).toBe('Run engine check');
+  });
+
+  it('says the report changed, and asks nothing, when the check is pressed in a report that another lookup is about to replace', async () => {
+    let loads = 0;
+    const p = started('?u=anna', {
+      engine: {
+        load: () => {
+          loads++;
+          return Promise.resolve();
+        },
+      },
+    });
+    p.loader.say(report(1, 'Anna'));
+    p.click('#eng-go');
+    await settle();
+    p.loader.say({ type: 'moves', req: 1, games: [loss()] });
+    await settle();
+    expect(p.el('#eng-go').textContent).toBe('Run again');
+    // An account is added. The bigger report has not come yet, so the report on the page, and
+    // its card, are still those of the one account.
+    p.click('#add-open');
+    p.el<HTMLInputElement>('#add-user').value = 'ben';
+    p.el('#add button[type="submit"]').click();
+    expect(names(p.loader)).toEqual(['anna', 'anna+ben']);
+    const asked = p.positions.length;
+    // "Run again" in that card would check the games of the lookup that is replacing it, which
+    // are still arriving. It says why it stops at once, without starting the engine, and asks
+    // the worker and the engine nothing.
+    p.click('#eng-go');
+    expect(p.el('#eng').textContent).toBe(
+      'Engine check stopped. The report changed before the check finished.Try again',
+    );
+    await settle();
+    expect(loads).toBe(1);
+    expect(types(p.loader).filter((t) => t === 'moves')).toHaveLength(1);
+    expect(p.positions).toHaveLength(asked);
+    // "Try again" there says the same, until the bigger report takes the card away.
+    p.click('#eng-go');
+    await settle();
+    expect(loads).toBe(1);
+    expect(types(p.loader).filter((t) => t === 'moves')).toHaveLength(1);
+    expect(p.el('#eng').textContent).toBe(
+      'Engine check stopped. The report changed before the check finished.Try again',
+    );
+    p.loader.say(report(2, [chess('anna'), chess('ben')], { final: false }));
+    expect(p.doc.querySelector('#eng')).toBeNull();
+  });
+
+  it('asks nothing when the check is pressed in a card that the report going in piece by piece is about to take away', async () => {
+    const later: Later[] = [];
+    const p = started('?u=anna', { later });
+    p.loader.say(report(1, 'Anna', { games: MANY }));
+    runLater(later, p.el('#body'));
+    expect(p.el('#eng-go').textContent).toBe('Run engine check');
+    // An account is added, and the first report of the bigger career is too large for one piece:
+    // the card of the report before is still on the page, below the piece that went in.
+    p.click('#add-open');
+    p.el<HTMLInputElement>('#add-user').value = 'ben';
+    p.el('#add button[type="submit"]').click();
+    p.loader.say(report(2, [chess('anna'), chess('ben')], { final: false, games: MANY }));
+    expect(later.length).toBeGreaterThan(0);
     expect(p.doc.querySelector('#eng-go')).not.toBeNull();
+    // Pressing it puts the rest of the report in place first, which takes the card away. The
+    // check then has nowhere to write, and ends there without an error.
+    const failed: unknown[] = [];
+    const note = (e: unknown): void => {
+      failed.push(e);
+    };
+    process.on('unhandledRejection', note);
+    try {
+      p.click('#eng-go');
+      await settle();
+    } finally {
+      process.off('unhandledRejection', note);
+    }
+    expect(failed).toEqual([]);
+    expect(p.doc.querySelector('#eng')).toBeNull();
+    expect(p.el('#headline').textContent).toBe('Findings come once every game is in.');
+    expect(types(p.loader).filter((t) => t === 'moves')).toEqual([]);
+    expect(p.positions).toEqual([]);
   });
 
   /** An engine whose download ends when the test says. */
@@ -2221,6 +2310,26 @@ describe('the engine check', () => {
     await settle();
     expect(e.asked).toEqual(['new game', '']);
     expect(p.el('#eng').innerHTML).toBe(idle);
+  });
+
+  it('moves the keyboard from the list of losses beside "Run again" to the list of the same name in the card drawn for another selection', async () => {
+    const p = started('?u=anna');
+    p.loader.say(report(1, 'Anna'));
+    p.click('#eng-go');
+    await settle();
+    p.loader.say({ type: 'moves', req: 1, games: [loss()] });
+    await settle();
+    const list = p.el('#eng-n');
+    list.focus();
+    // Blitz is chosen with the mouse, which leaves the keyboard where it was. The card drawn for
+    // it puts its list and its button in a line of their own, so neither of the old two is kept.
+    p.click('[data-cls="blitz"]');
+    p.loader.say(report(1, 'Anna', { games: GAMES.slice(0, 2), f: { ...F0, cls: 'blitz' } }));
+    expect(list.isConnected).toBe(false);
+    expect(p.el('#eng-go').textContent).toBe('Run engine check');
+    // The keyboard is on the new list, which has the old one's name, and not on the button beside it.
+    expect(p.focused()).toBe('eng-n');
+    expect(p.doc.activeElement).toBe(p.el('#eng-n'));
   });
 
   it('waits for the engine to answer the position an earlier check asked about before it asks about its own', async () => {

@@ -1714,6 +1714,65 @@ describe('a PGN file', () => {
     expect(reports(h.posted, 2).at(-1)).toMatchObject({ final: true, games: 302 });
     expect(strips(h.posted, 2)[0].title).toBe('Loading games for a PGN file and synthetic-player-300-games');
   });
+
+  /** Move the clock on until the host has said what became of the file read under `id`. */
+  async function fileSaid(w: World, h: Hosted, id: number): Promise<Account | null> {
+    const said = (): FromWorker | undefined => h.posted.find(({ m }) => m.type === 'file' && m.id === id)?.m;
+    for (let i = 0; i < 1000 && !said(); i++) await w.clock.step();
+    const m = said();
+    if (m?.type !== 'file') throw new Error(`The file read under ${id} was never answered.`);
+    return m.account;
+  }
+
+  it('read again, under another name, while a report that has it loads, leaves that report loading with the file in it, under its new name', async () => {
+    const w = world({ chessCom: mockPlayers(API) });
+    const h = w.host();
+    h.send(open(1, [C300], NOW));
+    await w.clock.advance(250);
+    // The file is added to the report while its other account loads.
+    h.send({ type: 'file', id: 2, file: w.file(TWO, 'games.pgn'), now: w.clock.time });
+    const account = (await fileSaid(w, h, 2))!;
+    const from = w.requests.length;
+    h.send(open(3, [C300, account], w.clock.time));
+    await w.clock.advance(250);
+    expect(strips(h.posted, 3).at(-1)).toMatchObject({ phase: 'loading' });
+    // The same games again, under another name, while the chess.com account still loads. The line
+    // above the report goes on being sent before the page has heard of the file.
+    h.send({ type: 'file', id: 4, file: w.file(TWO, 'again.pgn'), now: w.clock.time });
+    expect(await fileSaid(w, h, 4)).toEqual(account);
+    await w.clock.advance(STRIP_MS);
+    // The page opens the same career, which carries on.
+    h.send(open(5, [C300, account], w.clock.time));
+    await w.clock.runAll();
+    expect(h.posted.filter(({ m }) => m.type === 'error')).toEqual([]);
+    expect(reports(h.posted, 5).at(-1)).toMatchObject({ final: true, games: 302 });
+    expect(plain(reports(h.posted, 5).at(-1)!.who)).toContain('in again.pgn');
+    expect(strips(h.posted, 5).at(-1)).toMatchObject({ phase: 'done', say: 'Report ready: 302 games.' });
+    // The lookup of the career carried on: since the file was added, chess.com has been asked for
+    // nothing twice.
+    const since = paths(w.requests, from);
+    expect(since.length).toBeGreaterThan(3);
+    expect(new Set(since).size).toBe(since.length);
+  });
+
+  it('read again in a report that said its games were not in this browser, brings them into the report', async () => {
+    const w = world({ chessCom: mockPlayers(API) });
+    // A link to a report of an account and a file, opened in a browser that has not read the file.
+    const account = (await read(w, w.host(), TWO, 'games.pgn'))!;
+    await w.store.drop([`file:${account.name}`]);
+    const h = w.host();
+    await lookUp(w, h, 1, [C300, account]);
+    const absent = "The games of a PGN file aren't in this browser. Add the file again to see them.";
+    expect(reports(h.posted, 1).at(-1)).toMatchObject({ final: true, games: 300 });
+    expect(warning(reports(h.posted, 1).at(-1)!)).toContain(absent);
+    // The visitor adds the file to the report, and the page opens the same career again.
+    expect(await read(w, h, TWO, 'games.pgn', 2)).toEqual(account);
+    await lookUp(w, h, 3, [C300, account]);
+    expect(reports(h.posted, 3).at(-1)).toMatchObject({ final: true, games: 302 });
+    expect(warning(reports(h.posted, 3).at(-1)!)).not.toContain("aren't in this browser");
+    expect(plain(reports(h.posted, 3).at(-1)!.who)).toContain('in games.pgn');
+    expect(strips(h.posted, 3).at(-1)).toMatchObject({ phase: 'done', note: '' });
+  });
 });
 
 describe('accounts dropped from the recent list', () => {
