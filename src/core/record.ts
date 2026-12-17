@@ -214,9 +214,16 @@ export function fromLichess(g: LichessGame, me: string): Kept | Skip {
 /** The lower-case username of one side of a Lichess game, or '' when it has none. */
 const idOf = (p: LichessGamePlayer): string => (isObj(p.user) ? text(p.user.id).toLowerCase() : '');
 
+/**
+ * Whether a number is a whole one of up to four digits, as a rating is, or with `signed` a change
+ * of one. A rating from anywhere is held to that, so that one absurd number cannot reach the chart.
+ */
+const fourDigits = (x: unknown, signed: boolean): x is number =>
+  num(x) && Math.floor(x) === x && x <= 9999 && x >= (signed ? -9999 : 0);
+
 /** Rating after the game: Lichess gives the one before it and the change, chess.com the one after. */
 const ratingAfter = (p: LichessGamePlayer): number =>
-  num(p.rating) ? p.rating + (num(p.ratingDiff) ? p.ratingDiff : 0) : 0;
+  fourDigits(p.rating, false) ? p.rating + (fourDigits(p.ratingDiff, true) ? p.ratingDiff : 0) : 0;
 
 /** chess.com's code for the side that lost, from Lichess's status. */
 function lostBy(status: string): string {
@@ -512,7 +519,8 @@ function pgnFile(g: PgnGame, me: string): Kept | Skip {
     const elo = tag(`${side}Elo`);
     const diff = tag(`${side}RatingDiff`);
     // Lichess writes the rating before the game and the change. chess.com writes the rating after.
-    return /^\d+$/.test(elo) ? +elo + (/^[+-]?\d+$/.test(diff) ? +diff : 0) : 0;
+    // Each is held to four digits, as a rating from Lichess is.
+    return /^\d{1,4}$/.test(elo) ? +elo + (/^[+-]?\d{1,4}$/.test(diff) ? +diff : 0) : 0;
   };
   const ecoUrl = tag('ECOUrl');
   const opening = tag('Opening');

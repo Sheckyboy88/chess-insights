@@ -468,8 +468,10 @@ export function startApp(env: AppEnv): void {
     svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
     svg.setAttribute('height', String(H));
     svg.innerHTML = chart.markup;
-    const hit = svg.querySelector('#rhit')!;
-    const rx = svg.querySelector('#rx')!;
+    const hit = svg.querySelector('#rhit');
+    const rx = svg.querySelector('#rx');
+    // A chart of ratings that are not numbers to draw is empty, and has no pointer.
+    if (!hit || !rx) return;
     hit.addEventListener('pointermove', (ev) => {
       const rect = svg.getBoundingClientRect();
       const t = chart.tipAt(((ev as PointerEvent).clientX - rect.left) * (W / rect.width));

@@ -27,6 +27,16 @@ export interface RatingChart {
   tipAt(x: number): RatingTip;
 }
 
+/**
+ * The first round step, from `first` up, that `fits`: 1, 2, 2.5 and 5 times each power of ten.
+ * Infinity when none does, as for a span that is not a number.
+ */
+function roundStep(first: number, fits: (step: number) => boolean): number {
+  for (let p = 1; p < Infinity; p *= 10)
+    for (const m of [1, 2, 2.5, 5]) if (m * p >= first && fits(m * p)) return m * p;
+  return Infinity;
+}
+
 /** `width` is the width of the box the chart sits in, in CSS pixels. 0 falls back to 600. */
 export function ratingChart(R: RatingStats, width: number): RatingChart {
   const W = width || 600;
@@ -41,20 +51,29 @@ export function ratingChart(R: RatingStats, width: number): RatingChart {
     hi = Math.max(hi, m.hi);
   }
   const span = Math.max(50, hi - lo);
-  const stepY = [25, 50, 100, 200, 250, 500].find((s) => span / s <= 5) || 1000;
+  // No more than five steps to the span, so no more than eight lines however far apart the
+  // ratings are: 25, 50, 100, 200, 250, 500, 1000, 2000 and on.
+  const stepY = roundStep(25, (s) => span / s <= 5);
   lo = Math.floor((lo - span * 0.05) / stepY) * stepY;
   hi = Math.ceil((hi + span * 0.05) / stepY) * stepY;
+  // Ratings or months that are not numbers to draw, or too far apart for the scale to be one:
+  // nothing is drawn, not even the surface the pointer moves over.
+  if (!isFinite(lo) || !isFinite(hi) || !isFinite(x0) || !isFinite(x1))
+    return { W, H, markup: '', tipAt: () => ({ cx: 0, y: 0, text: '' }) };
   const X = (k: number): number => ML + ((k - x0) / Math.max(1, x1 - x0)) * (W - ML - MR);
   const Y = (v: number): number => MT + ((hi - v) / (hi - lo)) * (H - MT - MB);
   let g = '';
-  for (let v = lo; v <= hi; v += stepY)
+  for (let i = 0, lines = Math.round((hi - lo) / stepY); i <= lines; i++) {
+    const v = lo + i * stepY;
     g += `<line x1="${ML}" x2="${W - MR}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${ML - 8}" y="${Y(v) + 4}" text-anchor="end">${v}</text>`;
+  }
   const y0 = Math.floor(x0 / 12);
   const y1 = Math.floor((x1 - 1) / 12);
   const yspan = y1 - y0 + 1;
-  const ystep = [1, 2, 3, 5, 10].find((s) => yspan / s <= Math.max(2, Math.floor((W - ML - MR) / 70))) || 10;
-  for (let y = y0; y <= y1; y++)
-    if (y % ystep === 0 && y * 12 >= x0)
+  const room = Math.max(2, Math.floor((W - ML - MR) / 70));
+  const ystep = [1, 2, 3, 5].find((s) => yspan / s <= room) || roundStep(10, (s) => yspan / s <= room);
+  for (let y = Math.ceil(y0 / ystep) * ystep; y <= y1; y += ystep)
+    if (y * 12 >= x0)
       g += `<line x1="${X(y * 12)}" x2="${X(y * 12)}" y1="${H - MB}" y2="${H - MB + 5}" stroke="var(--mute)"/><text x="${X(y * 12)}" y="${H - 8}" text-anchor="middle">${y}</text>`;
   const mid = (k: number): number => X(k + 0.5);
   const band =

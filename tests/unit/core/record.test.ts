@@ -887,6 +887,18 @@ describe('a Lichess game written by hand', () => {
     });
   });
 
+  it('takes a rating of up to four digits and a change of up to four, as from a file, and nothing else as a rating', () => {
+    const hero = (rating: unknown, ratingDiff?: unknown): LichessGame['players'] =>
+      ({ white: { ...HERO, rating, ratingDiff }, black: VILLAIN }) as unknown as LichessGame['players'];
+    expect(rec({ players: hero(9999, 0) }).me).toBe(9999);
+    expect(rec({ players: hero(0, 0) }).me).toBe(0);
+    for (const rating of [10000, 99999999, -1500, 1500.5])
+      expect(rec({ players: hero(rating, 8) }).me).toBe(0);
+    for (const ratingDiff of [10000, -10000, 8.5])
+      expect(rec({ players: hero(1500, ratingDiff) }).me).toBe(1500);
+    expect(rec({ players: hero(1500, -9999) }).me).toBe(1500 - 9999);
+  });
+
   it('keeps no clock reading past the last ply, and marks a reading that is not a number as missing', () => {
     expect(det({ clocks: [18000, 17990, 17550, 17420, 17110, 16980, 16620, 16500, 15000] }).cl).toHaveLength(
       8,
@@ -1298,6 +1310,19 @@ describe('a PGN file written by hand', () => {
       op: 1490,
     });
     expect(pick(rec(), ['me', 'op'])).toEqual({ me: 0, op: 0 });
+  });
+
+  it('reads a rating of up to four digits and a change of up to four, and nothing longer as a rating', () => {
+    // A file can give a player any number. The rating chart draws what it is given, so a rating of
+    // 99999999999 must not reach it.
+    expect(pick(rec({ WhiteElo: '99999999999', BlackElo: '1490' }), ['me', 'op'])).toEqual({
+      me: 0,
+      op: 1490,
+    });
+    expect(rec({ WhiteElo: '10000' }).me).toBe(0);
+    expect(rec({ WhiteElo: '9999' }).me).toBe(9999);
+    expect(rec({ WhiteElo: '1500', WhiteRatingDiff: '+10000' }).me).toBe(1500);
+    expect(rec({ WhiteElo: '1500', WhiteRatingDiff: '-9999' }).me).toBe(1500 - 9999);
   });
 
   it('dates the end of a game as its record does, whoever played it, and gives no date to a game that has none', () => {
