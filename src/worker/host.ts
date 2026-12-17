@@ -224,12 +224,16 @@ export function createHost(
     });
   }
 
+  /** Forget a strip that is waiting to go. */
+  function forgetStrip(j: Job): void {
+    if (j.stripTimer === null) return;
+    env!.clearTimeout(j.stripTimer);
+    j.stripTimer = null;
+  }
+
   function sendStrip(j: Job): void {
     if (j !== job) return;
-    if (j.stripTimer !== null) {
-      env!.clearTimeout(j.stripTimer);
-      j.stripTimer = null;
-    }
+    forgetStrip(j);
     j.stripAt = env!.now();
     const { games } = gamesOf(j);
     const signIn = j.running
@@ -373,7 +377,7 @@ export function createHost(
     });
     if (!final && !j.firstSaid) {
       j.firstSaid = true;
-      j.say = `First report: ${N(games.length)} games so far.`;
+      j.say = `First report: ${N(games.length)} game${games.length === 1 ? '' : 's'} so far.`;
       sendStrip(j);
     }
   }
@@ -560,6 +564,8 @@ export function createHost(
     const lines$ = lines(j);
     // Nothing loaded, and nothing to try again later or resume: say why, as an error with "Try again".
     if (!games.length && !lines$.some((l) => l.state === 'trouble' || l.state === 'stopped')) {
+      // The error is the last word: a strip still waiting to go would take its place on the page.
+      forgetStrip(j);
       post({ type: 'error', id: j.id, message: emptyMessage(j) });
       return;
     }
@@ -568,7 +574,7 @@ export function createHost(
       : lines$.some((l) => l.state === 'stopped')
         ? 'Stopped.'
         : games.length
-          ? `Report ready: ${N(games.length)} games.`
+          ? `Report ready: ${N(games.length)} game${games.length === 1 ? '' : 's'}.`
           : '';
     draw(j);
     sendStrip(j);
@@ -576,8 +582,9 @@ export function createHost(
 
   function open(m: ToWorker & { type: 'open' }): void {
     const cur = job;
-    if (cur && env && sameCareer(cur.career, m.career) && cur.running && !m.force) {
+    if (cur && env && sameCareer(cur.career, m.career) && cur.running && !cur.ac.signal.aborted && !m.force) {
       // The same lookup, asked for again (a reload of the page's state, a second "Resume"): carry on.
+      // One that was stopped is winding down, and would end in "Stopped": it is started again below.
       cur.id = m.id;
       cur.f = { ...m.f };
       cur.now = m.now;
@@ -615,6 +622,7 @@ export function createHost(
     run(j).catch((e: unknown) => {
       if (j !== job) return;
       j.running = false;
+      forgetStrip(j);
       post({ type: 'error', id: j.id, message: (e as Error)?.message || String(e) });
     });
   }
@@ -772,12 +780,15 @@ export function createHost(
     else if (m.type === 'sign-in') void signIn(m);
     else if (m.type === 'sign-out') {
       const e = env ?? useEnv(0);
+      // Lichess answers 204 with no body, so the answer is not read as JSON: an empty body would be
+      // "unreadable", and the request sent again.
       e.client
-        .json(`${e.lichess}/api/token`, {
+        .open(`${e.lichess}/api/token`, {
           signal: new AbortController().signal,
           method: 'DELETE',
           headers: { Authorization: `Bearer ${m.token}` },
         })
+        .then((r) => r.done())
         .catch(() => undefined);
     } else if (m.type === 'drop') {
       const e = env ?? useEnv(0);

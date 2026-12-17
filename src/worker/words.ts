@@ -130,7 +130,10 @@ export function troubleNote(a: AccountLine): string {
 /** What is wrong with an account that has nothing to load. */
 export function absentNote(a: AccountLine): string {
   const s = SITE[a.site];
-  if (a.state === 'missing') return `There's no ${s} player called "${a.name}".`;
+  if (a.state === 'missing')
+    return a.site === 'file'
+      ? `The games of ${a.name} aren't in this browser. Add the file again to see them.`
+      : `There's no ${s} player called "${a.name}".`;
   if (a.state === 'closed') return `${a.name}'s ${s} account has been closed.`;
   if (a.state === 'empty') return `${a.name} hasn't finished any games on ${s} yet.`;
   return '';
@@ -158,7 +161,10 @@ export function stripOf(x: StripInput): Strip {
     const absent = absentNote(a);
     if (absent && x.accounts.length > 1) notes.push(absent);
   }
-  const count = total ? `${done} of ${total} months` : '';
+  const count = total ? `${done} of ${total} month${total > 1 ? 's' : ''}` : '';
+  /** "4 of 12 months are in", "1 of 12 months is in". */
+  const countIn = `${count} ${done === 1 ? 'is' : 'are'} in`;
+  const games = `${N(x.games)} game${x.games === 1 ? '' : 's'}`;
   let title: string;
   let line: string;
   if (phase === 'loading') {
@@ -166,10 +172,13 @@ export function stripOf(x: StripInput): Strip {
       ? 'Building the sample report'
       : `Loading games for ${names(x.accounts.map((a) => a.name))}`;
     line = count
-      ? `${count}${span ? `: covers ${span} so far` : ''}${x.games ? ` · ${N(x.games)} games` : ''}`
+      ? `${count}${span ? `: covers ${span} so far` : ''}${x.games ? ` · ${games}` : ''}`
       : x.sample
         ? 'Writing the games…'
-        : `Asking ${names([...new Set(online.map((a) => SITE[a.site]))])} for the games…`;
+        : online.length
+          ? `Asking ${names([...new Set(online.map((a) => SITE[a.site]))])} for the games…`
+          : // A career of files alone: their games are read from this browser, and no site is asked.
+            'Reading the games…';
     if (x.sample)
       notes.push(
         'These games are synthetic and are written in your browser. Nothing is downloaded from chess.com.',
@@ -183,14 +192,17 @@ export function stripOf(x: StripInput): Strip {
         ? troubleTitle(troubled!)
         : phase === 'stopped'
           ? 'Stopped'
-          : total
-            ? `All ${total} months are in`
-            : 'All games are in';
+          : // Months that failed to load leave the count short, and the report says which.
+            total && done < total
+            ? countIn
+            : total > 1
+              ? `All ${total} months are in`
+              : 'All games are in';
     line = !x.games
       ? 'Nothing has loaded yet.'
       : all || !count
-        ? `${N(x.games)} games from ${span}.`
-        : `${count} are in: the report covers ${span}.`;
+        ? `${games} from ${span}.`
+        : `${countIn}: the report covers ${span}.`;
     if (troubled) notes.push(troubleNote(troubled));
   }
   return {
