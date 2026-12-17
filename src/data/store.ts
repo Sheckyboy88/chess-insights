@@ -65,8 +65,9 @@ export interface Store {
    * is waiting. Another tab takes it only when no lease of another tab lasts past `now`, the site
    * is not quiet, and no other tab has been waiting longer: tabs take turns. A tab that does not
    * get it keeps its place in the line, or joins it at the end, until `until`. A lease or a place
-   * that ends after `until`, which no tab on this clock can have written, is not believed. The tab
-   * that has the turn is told whether another is waiting for it.
+   * that ends after `until`, which no tab on this clock can have written (the clock has stepped
+   * back, or another script wrote it), is taken to end at `until`, and kept so. The tab that has
+   * the turn is told whether another is waiting for it.
    */
   lease(site: string, tab: string, now: number, until: number): Promise<Lease>;
   /** Give the lease back, if this tab holds it, and leave the line. */
@@ -275,15 +276,27 @@ function over(run: Run, kept: () => boolean): Store {
         tx.get('state', LEASE + site, (l) =>
           tx.get('state', LINE + site, (w) =>
             tx.get('state', QUIET + site, (q) => {
-              // A lease that ends after the one asked for was written by a clock ahead of this one,
-              // or by another script: believed, it could keep every tab from the site for good.
-              const lease = isLease(l) && l.until <= until ? l : null;
-              const line = placesIn(w).filter((p) => p.until > now && p.until <= until);
+              // A lease or a place that ends after the one asked for was written by a clock ahead
+              // of this one: the clock has stepped back since, or another script wrote it.
+              // Believed, it could keep every tab from the site for good. Passed over, it would let
+              // this tab ask while the tab that holds it may still be asking. So it ends when this
+              // tab's own would, and is written back so: a tab that is there renews it, and one
+              // that has gone leaves it to run out.
+              let lease: { tab: string; until: number } | null = null;
+              if (isLease(l)) {
+                lease = { tab: l.tab, until: Math.min(l.until, until) };
+                if (l.until > until) tx.put('state', LEASE + site, { f: F, ...lease });
+              }
+              const places = placesIn(w);
+              const line = places
+                .map((p) => ({ tab: p.tab, until: Math.min(p.until, until) }))
+                .filter((p) => p.until > now);
               const at = line.findIndex((p) => p.tab === tab);
               const write = (): void => {
                 if (line.length) tx.put('state', LINE + site, { f: F, v: line });
                 else tx.del('state', LINE + site);
               };
+              if (places.some((p) => p.until > until)) write();
               const take = (): void => {
                 if (at >= 0) {
                   line.splice(at, 1);

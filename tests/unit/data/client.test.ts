@@ -1200,7 +1200,7 @@ describe('the lease, between two tabs of one browser', () => {
     await clock.runAll();
   });
 
-  it('believes no lease, and no place in the line, that ends later than one it would write itself', async () => {
+  it('believes no lease, and no place in the line, for longer than one it would write itself: left by a clock a day ahead, they hold the site 15 seconds and not a day', async () => {
     // Written by tabs whose clock is a day ahead of this one, which then closed without a word:
     // believed, they would keep every other tab from the site for a day.
     const { clock, a, b } = await tabs();
@@ -1209,10 +1209,47 @@ describe('the lease, between two tabs of one browser', () => {
     expect(await b.lease('api.chess.com', 'tab-y', ahead, ahead + LEASE_MS)).toMatchObject({ mine: false });
     const turnA = leaseTurn(a, 'tab-a', clock.now, clockSleep(clock));
     const took = watch(turnA('api.chess.com', live(), {}), clock);
-    await clock.advance(0);
-    expect(took.done && !took.error).toBe(true);
+    await clock.advance(LEASE_MS - 1);
+    expect(took.done).toBe(false);
+    await clock.advance(1);
+    expect(took.at).toBe(LEASE_MS);
     took.value!.give();
     await clock.runAll();
+  });
+
+  it('keeps the turn of a tab whose request is on its way when the clock steps back, so that no other tab asks meanwhile', async () => {
+    const { clock, a, b } = await tabs();
+    // The visitor's clock, which a correction steps back two seconds half a second in.
+    let offset = Date.UTC(2026, 11, 17, 12);
+    const now = (): number => clock.time + offset;
+    const asking: [string, number, number][] = [];
+    const tab = (store: Store, name: string) =>
+      createClient({
+        fetch: (url) =>
+          new Promise((res) => {
+            const from = clock.time;
+            clock.setTimeout(() => {
+              asking.push([name, from, clock.time]);
+              res(ok(url));
+            }, 3000);
+          }),
+        sleep: clockSleep(clock),
+        policy: () => CHESS_COM_POLICY,
+        turn: leaseTurn(store, name, now, clockSleep(clock)),
+      });
+    const asked = [watch(tab(a, 'tab-a').json(PROFILE, { signal: live() }), clock)];
+    await clock.advance(100);
+    asked.push(watch(tab(b, 'tab-b').json(ARCHIVES, { signal: live() }), clock));
+    await clock.advance(400);
+    offset -= 2000;
+    await clock.runAll();
+    expect(asked.map((w) => w.value)).toEqual([PROFILE, ARCHIVES]);
+    // Tab B, which looks every 200 ms from 100 ms, asks at its first look once tab A's answer has
+    // come, and not while it is on its way.
+    expect(asking).toEqual([
+      ['tab-a', 0, 3000],
+      ['tab-b', 3100, 6100],
+    ]);
   });
 
   it('holds a lease for 15 seconds unless it is renewed', () => {

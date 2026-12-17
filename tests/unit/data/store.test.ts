@@ -472,7 +472,7 @@ function behaves(kind: string, make: () => Promise<Store>, kept: boolean): void 
         expect(await mine(s.lease('api.chess.com', 'tab-a', 0, 30_000))).toBe(true);
       });
 
-      it('is not believed when it was written with a clock far ahead, for longer than one this tab would write', async () => {
+      it('is believed for no longer than one this tab would write, and written back so: a lease or a place left by a clock ahead runs out 15 seconds after it is first read', async () => {
         // A tab whose clock was a day fast took the lease and closed without giving it back, and
         // another joined the line behind it (or another page of the same origin wrote them).
         const s = await make();
@@ -480,8 +480,53 @@ function behaves(kind: string, make: () => Promise<Store>, kept: boolean): void 
         const ahead = now + 24 * 60 * 60 * 1000;
         expect(await mine(s.lease('lichess.org', 'tab-a', ahead, ahead + 15_000))).toBe(true);
         expect(await mine(s.lease('lichess.org', 'tab-c', ahead, ahead + 15_000))).toBe(false);
-        // "Try now" ends a pause, not a lease: believed, every other tab would wait a day.
-        expect(await mine(s.lease('lichess.org', 'tab-b', now + 30_000, now + 45_000))).toBe(true);
+        // "Try now" ends a pause, not a lease: believed, every other tab would wait a day. Read
+        // now, the two end when tab B's own would, 15 seconds from now, and are kept so.
+        expect(await mine(s.lease('lichess.org', 'tab-b', now, now + 15_000))).toBe(false);
+        expect(await mine(s.lease('lichess.org', 'tab-b', now + 14_999, now + 29_999))).toBe(false);
+        expect(await mine(s.lease('lichess.org', 'tab-b', now + 15_000, now + 30_000))).toBe(true);
+        // Tab D joins the line, the clock steps back five seconds, and tab D goes without a word.
+        // Its place ends 15 seconds after tab B, which holds the lease, first reads it.
+        await s.lease('lichess.org', 'tab-d', now + 20_000, now + 35_000);
+        expect(await s.lease('lichess.org', 'tab-b', now + 16_000, now + 31_000)).toEqual({
+          mine: true,
+          quiet: 0,
+          wanted: true,
+        });
+        expect((await s.lease('lichess.org', 'tab-b', now + 30_999, now + 45_999)).wanted).toBe(true);
+        expect((await s.lease('lichess.org', 'tab-b', now + 31_000, now + 46_000)).wanted).toBe(false);
+      });
+
+      it('stays with the tab that holds it when the clock steps back, and that tab renews it', async () => {
+        const s = await make();
+        // Tab A takes it at 10 s. The clock then steps back two seconds, and tab B looks at 8.5 s:
+        // tab A's request may still be on its way.
+        expect(await mine(s.lease('api.chess.com', 'tab-a', 10_000, 25_000))).toBe(true);
+        expect(await s.lease('api.chess.com', 'tab-b', 8_500, 23_500)).toEqual({
+          mine: false,
+          quiet: 0,
+          wanted: false,
+        });
+        expect(await s.lease('api.chess.com', 'tab-a', 13_000, 28_000)).toEqual({
+          mine: true,
+          quiet: 0,
+          wanted: true,
+        });
+        expect(await mine(s.lease('api.chess.com', 'tab-b', 27_999, 42_999))).toBe(false);
+        expect(await mine(s.lease('api.chess.com', 'tab-b', 28_000, 43_000))).toBe(true);
+      });
+
+      it('keeps a waiting tab’s place in the line when the clock steps back', async () => {
+        const s = await make();
+        await s.lease('api.chess.com', 'tab-a', 9_000, 24_000);
+        await s.lease('api.chess.com', 'tab-b', 10_100, 25_100);
+        // The clock steps back two seconds: tab A renews its lease, and tab C joins the line.
+        await s.lease('api.chess.com', 'tab-a', 8_150, 23_150);
+        await s.lease('api.chess.com', 'tab-c', 8_200, 23_200);
+        await s.release('api.chess.com', 'tab-a');
+        // Tab C looks first, and still waits behind tab B, which came first.
+        expect(await mine(s.lease('api.chess.com', 'tab-c', 8_400, 23_400))).toBe(false);
+        expect(await mine(s.lease('api.chess.com', 'tab-b', 8_500, 23_500))).toBe(true);
       });
     });
   });
