@@ -378,18 +378,19 @@ export async function ended<T>(clock: VirtualClock, p: Promise<T>): Promise<Ende
 /** Whether an error is the AbortError a stopped request or wait ends with. */
 export const isStop = (e: unknown): boolean => e instanceof DOMException && e.name === 'AbortError';
 
-/** A store that writes down every call to `put` and `putAccount`, and can be made to refuse them. */
+/** A store that writes down every call to `put` and `putAccount`, and can be made to refuse them. Once it has refused a month, it says that it keeps nothing, as a store does. */
 export function watchedStore(
   inner: Store = memoryStore(),
   refuse: { put?: boolean; putAccount?: boolean } = {},
 ): Store & { puts: string[] } {
   const puts: string[] = [];
+  let refused = false;
   const full = (): Promise<void> =>
     Promise.reject(new DOMException('The disk is full.', 'QuotaExceededError'));
   return {
     puts,
     get kept() {
-      return inner.kept;
+      return inner.kept && !refused;
     },
     months: (a, yms) => inner.months(a, yms),
     details: (a, yms) => inner.details(a, yms),
@@ -400,9 +401,11 @@ export function watchedStore(
     lease: (site, tab, now, until) => inner.lease(site, tab, now, until),
     release: (site, tab) => inner.release(site, tab),
     quiet: (site, now, until) => inner.quiet(site, now, until),
-    put: (account, ym, m, d) => {
+    put: (account, ym, m, d, part) => {
       puts.push(`${account}|${ym}`);
-      return refuse.put ? full() : inner.put(account, ym, m, d);
+      if (!refuse.put) return inner.put(account, ym, m, d, part);
+      refused = true;
+      return full();
     },
     putAccount: (account, a) => {
       puts.push(account);

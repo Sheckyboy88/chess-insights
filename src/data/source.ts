@@ -81,15 +81,20 @@ export function inOrder(g: GameRecord[], d: GameDetail[]): { g: GameRecord[]; d:
   return { g: order.map((i) => g[i]), d: order.map((i) => d[i]) };
 }
 
-/** A month, kept. A store that cannot keep it (a full disk) is no reason to stop: the month is in memory. */
+/**
+ * A month, kept: with `part`, what has come of it so far, kept only over less of it (`Store.put`).
+ * A store that cannot keep it (a full disk) is no reason to stop: the month is in memory, and the
+ * store says from then on that it keeps nothing.
+ */
 export async function keep(
   env: SourceEnv,
   account: string,
   ym: string,
   m: MonthEntry,
   d: readonly GameDetail[],
+  part?: boolean,
 ): Promise<void> {
-  await env.store.put(account, ym, m, d).catch(() => undefined);
+  await env.store.put(account, ym, m, d, part).catch(() => undefined);
 }
 
 /** A profile's fields the report shows, each only when it has the right type. */

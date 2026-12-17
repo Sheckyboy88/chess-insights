@@ -1262,6 +1262,63 @@ describe('a month of many games, while it arrives', () => {
     expect(ids(feed.months.get('2026/10')).sort()).toEqual(everyGame);
     expect(s.most).toBe(1);
   });
+
+  it('never keeps what has come of it over the month another tab finished meanwhile, and does not ask for that month again', async () => {
+    const key = 'lichess:someone';
+    // October whole and finished, as another tab of the browser keeps it.
+    const elsewhere = await sync(paced(), 'someone');
+    const finished = (await elsewhere.store.months(key)).get('2026/10')!;
+    const details = (await elsewhere.store.details(key, ['2026/10'])).get('2026/10')!;
+    expect(finished).toMatchObject({ done: true });
+    expect(finished.g).toHaveLength(300);
+    // This tab reads October at Lichess's pace, with a turn the test can take away.
+    const s = paced();
+    let lost = new AbortController();
+    const turn: Turn = {
+      quiet: () => undefined,
+      get lost() {
+        return lost.signal;
+      },
+      wanted: false,
+      ensure: () => {
+        if (lost.signal.aborted) lost = new AbortController();
+        return Promise.resolve();
+      },
+      give: () => undefined,
+    };
+    const client = createClient({
+      fetch: s.fetch,
+      sleep: s.sleep,
+      policy: () => LICHESS_POLICY,
+      turn: () => Promise.resolve(turn),
+    });
+    const store = memoryStore();
+    const tells: [number, boolean][] = [];
+    let held = false;
+    const feed = told((ym, m, part) => {
+      if (ym !== '2026/10') return;
+      tells.push([m.g.length, part]);
+      // Once the report has 101 of October's games, the browser holds this tab still for longer than
+      // its lease: the other tab takes Lichess and keeps October finished. This tab, woken, reads what
+      // arrived meanwhile, and its renewal finds the turn lost only a second later.
+      if (part && m.g.length === 101 && !held) {
+        held = true;
+        s.clock.setTimeout(() => {
+          void store.put(key, '2026/10', finished, details);
+          s.clock.setTimeout(() => lost.abort(), 1100);
+        }, 0);
+      }
+    });
+    const { end } = await sync(s, 'someone', { client, store, feed });
+    expect(end.value).toEqual({ end: 'done' });
+    // The month the other tab finished is kept as it kept it, with its details.
+    expect((await store.months(key)).get('2026/10')).toEqual(finished);
+    expect((await store.details(key, ['2026/10'])).get('2026/10')).toEqual(details);
+    // At its next turn this tab finds October finished, tells the report of it whole, and asks only
+    // for September.
+    expect(tells.at(-1)).toEqual([300, false]);
+    expect(exports(s, 'someone').map((r) => bounds(r.url))).toEqual([{}, { until: first(2026, 9) }]);
+  });
 });
 
 describe('a game still being played', () => {

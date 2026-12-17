@@ -294,6 +294,8 @@ export async function syncLichess(
           /**
            * Keep the month being read, then tell the report of it: whole, or with what has come of it,
            * as a month not finished, so that a stream cut off or stopped leaves it to be asked for again.
+           * What has come of it is kept only over less of it, never over the month another tab has
+           * finished meanwhile: a tab the browser held still reads on before it finds its turn lost.
            */
           const tell = async (whole: boolean): Promise<void> => {
             checkStop();
@@ -306,7 +308,7 @@ export async function syncLichess(
               done: whole && at < open && !playing,
               at: env.now(),
             };
-            await keep(env, account, ym, entry, sorted.d);
+            await keep(env, account, ym, entry, sorted.d, !whole);
             feed.month(ym, entry, !whole);
             shown.set(ym, g.length);
             toldAt = env.now();

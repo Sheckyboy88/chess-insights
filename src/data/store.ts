@@ -40,7 +40,7 @@ export interface AccountEntry {
 }
 
 export interface Store {
-  /** false when nothing can be kept: the database would not open, or a newer release has taken it over, and everything lives in memory until the page closes. It can turn false during the store's life, never back. */
+  /** false when nothing can be kept: the database would not open, or a newer release has taken it over, and everything lives in memory until the page closes; or the browser has refused to keep a month (a full disk, say), whose games then live in memory only. It can turn false during the store's life, never back. */
   readonly kept: boolean;
   /**
    * Every stored month of an account, by "YYYY/MM", in order. `account` is a string such as
@@ -50,8 +50,15 @@ export interface Store {
   months(account: string, yms?: readonly string[]): Promise<Map<string, MonthEntry>>;
   /** The details of some months of an account, by "YYYY/MM", each as `put` was given them: in the order of that month's `g`. Months not stored are left out. */
   details(account: string, yms: readonly string[]): Promise<Map<string, GameDetail[]>>;
-  /** Keep a month and its details, in one transaction. Resolves once the transaction has completed, so that a visitor who leaves the moment after loses nothing; rejects with the browser's error (a full disk, say), and then keeps neither. */
-  put(account: string, ym: string, m: MonthEntry, d: readonly GameDetail[]): Promise<void>;
+  /**
+   * Keep a month and its details, in one transaction. Resolves once the transaction has completed,
+   * so that a visitor who leaves the moment after loses nothing; rejects with the browser's error (a
+   * full disk, say), and then keeps neither. With `part`, the month is what has come of it so far (a
+   * Lichess month still arriving), and is kept only over less of it: never over the month finished,
+   * or more of it, that another tab kept meanwhile. That is read and written in the same
+   * transaction, so no other tab's write comes between.
+   */
+  put(account: string, ym: string, m: MonthEntry, d: readonly GameDetail[], part?: boolean): Promise<void>;
   account(account: string): Promise<AccountEntry | undefined>;
   putAccount(account: string, a: AccountEntry): Promise<void>;
   /** Delete everything kept for these accounts: their months, details and account entries. */
@@ -184,9 +191,11 @@ const own = (prefix: string, key: string): boolean => !key.includes('|', prefix.
 
 /** The store, the same over IndexedDB and in memory. */
 function over(run: Run, kept: () => boolean): Store {
+  // Once the browser has refused to keep a month, the store keeps nothing it can count on.
+  let refused = false;
   return {
     get kept() {
-      return kept();
+      return kept() && !refused;
     },
     async months(account, yms) {
       const out = new Map<string, MonthEntry>();
@@ -223,18 +232,29 @@ function over(run: Run, kept: () => boolean): Store {
       });
       return out;
     },
-    put: (account, ym, m, d) =>
+    put: (account, ym, m, d, part) =>
       run(['months', 'details'], true, (tx) => {
-        tx.put('months', `${account}|${ym}`, {
-          f: F,
-          g: m.g,
-          v: m.v,
-          x: m.x,
-          done: m.done,
-          at: m.at,
-          ...(m.gone ? { gone: true } : {}),
-        });
-        tx.put('details', `${account}|${ym}`, { f: F, d });
+        const key = `${account}|${ym}`;
+        const write = (): void => {
+          tx.put('months', key, {
+            f: F,
+            g: m.g,
+            v: m.v,
+            x: m.x,
+            done: m.done,
+            at: m.at,
+            ...(m.gone ? { gone: true } : {}),
+          });
+          tx.put('details', key, { f: F, d });
+        };
+        if (part)
+          tx.get('months', key, (old) => {
+            if (!isMonth(old) || (!old.done && old.g.length < m.g.length)) write();
+          });
+        else write();
+      }).catch((e: Error) => {
+        refused = true;
+        throw e;
       }),
     async account(account) {
       let out: AccountEntry | undefined;
@@ -566,7 +586,7 @@ export function lazyStore(p: Promise<Store>): Store {
     },
     months: (a, yms) => p.then((x) => x.months(a, yms)),
     details: (a, yms) => p.then((x) => x.details(a, yms)),
-    put: (a, ym, m, d) => p.then((x) => x.put(a, ym, m, d)),
+    put: (a, ym, m, d, part) => p.then((x) => x.put(a, ym, m, d, part)),
     account: (a) => p.then((x) => x.account(a)),
     putAccount: (a, e) => p.then((x) => x.putAccount(a, e)),
     drop: (a) => p.then((x) => x.drop(a)),

@@ -943,6 +943,36 @@ describe('a browser that keeps nothing', () => {
     expect(notKept(all.at(-1)!)).toBe(SAID);
   });
 
+  it('says it once the browser has refused to keep a month, as a full disk does', async () => {
+    // A database that opens, and then fails every transaction that writes a month, as a full disk
+    // does once the transaction's requests have been made. The turns' small values are still kept.
+    const idb = new IDBFactory();
+    const full = {
+      open: (name: string, version?: number) => {
+        const rq = idb.open(name, version);
+        rq.addEventListener('success', () => {
+          const db = rq.result;
+          const transaction = db.transaction.bind(db);
+          db.transaction = ((names: string | string[], mode?: IDBTransactionMode) => {
+            const t = transaction(names, mode);
+            if (mode === 'readwrite' && [names].flat().includes('months')) queueMicrotask(() => t.abort());
+            return t;
+          }) as IDBDatabase['transaction'];
+        });
+        return rq;
+      },
+    } as unknown as IDBFactory;
+    const store = lazyStore(openStore({ indexedDB: full, IDBKeyRange }));
+    const w = world({ chessCom: mockPlayers(API), store });
+    const h = w.host();
+    await lookUp(w, h, 1, [C300]);
+    const all = reports(h.posted);
+    expect(all.at(-1)).toMatchObject({ final: true, games: 300 });
+    // Nothing was kept, so the next visit downloads every month again, and every report says so.
+    expect((await store.months('chess.com:synthetic-player-300-games')).size).toBe(0);
+    expect(all.map(notKept)).toEqual(all.map(() => SAID));
+  });
+
   it('is said as the loader worker opens its database: not at all where it opens, and under the report where a newer release has it', async () => {
     /** The notes of a lookup, with the store made as src/worker/loader.worker.ts makes it: handed out before the database has answered. */
     const notes = async (idb: IDBFactory): Promise<string[]> => {

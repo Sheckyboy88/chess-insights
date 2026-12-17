@@ -165,6 +165,36 @@ function behaves(kind: string, make: () => Promise<Store>, kept: boolean): void 
       expect(await s.account(ME)).toBeUndefined();
     });
 
+    it('keeps a part of a month only over less of it, and never over the month finished', async () => {
+      const s = await make();
+      const [two, three, five, six] = [
+        month(2, { done: false }),
+        month(3, { done: false }),
+        month(5),
+        month(6, { done: false }),
+      ];
+      const kept = async (): Promise<[MonthEntry | undefined, GameDetail[] | undefined]> => [
+        (await s.months(ME)).get('2024/03'),
+        (await s.details(ME, ['2024/03'])).get('2024/03'),
+      ];
+      // A part over nothing, then over a smaller part.
+      await s.put(ME, '2024/03', two.m, two.d, true);
+      await s.put(ME, '2024/03', three.m, three.d, true);
+      expect(await kept()).toEqual([three.m, three.d]);
+      // A part with fewer games, or as many, leaves the larger part as it is, as when two tabs read the month.
+      const same = month(3, { done: false });
+      await s.put(ME, '2024/03', two.m, two.d, true);
+      await s.put(ME, '2024/03', same.m, same.d, true);
+      expect(await kept()).toEqual([three.m, three.d]);
+      // The month finished replaces the part, and no part replaces it, whatever it holds.
+      await s.put(ME, '2024/03', five.m, five.d);
+      await s.put(ME, '2024/03', six.m, six.d, true);
+      expect(await kept()).toEqual([five.m, five.d]);
+      // A month put whole replaces what is kept, as before.
+      await s.put(ME, '2024/03', two.m, two.d);
+      expect(await kept()).toEqual([two.m, two.d]);
+    });
+
     it('replaces a month that is put again, with its details', async () => {
       const s = await make();
       const first = month(1, { done: false });
@@ -667,7 +697,7 @@ describe('the database', () => {
     expect(log).toEqual(['readwrite complete', 'put resolved', 'readwrite complete', 'set resolved']);
   });
 
-  it('rejects a put whose transaction fails after it began, and keeps nothing of it', async () => {
+  it('rejects a put whose transaction fails after it began, keeps nothing of it, and says from then on that it keeps nothing', async () => {
     const idb = new IDBFactory();
     const failing = {
       open: (name: string, version?: number) => {
@@ -687,9 +717,12 @@ describe('the database', () => {
     } as unknown as IDBFactory;
     const s = await openStore({ indexedDB: failing, IDBKeyRange });
     const { m, d } = month(1);
+    expect(s.kept).toBe(true);
     await expect(s.put(ME, '2024/03', m, d)).rejects.toMatchObject({ name: 'AbortError' });
     expect((await s.months(ME)).size).toBe(0);
-    expect(s.kept).toBe(true);
+    // A month the browser would not keep, as a full disk refuses one: its games live in memory only,
+    // and the report says that this browser is not keeping them.
+    expect(s.kept).toBe(false);
   });
 
   it('shows a month to another tab once put has resolved', async () => {
@@ -1034,6 +1067,10 @@ describe('the store a worker hands out before its database has opened', () => {
     expect(await inner.get('breaker|chess.com')).toEqual({ until: 9, why: 'server' });
     expect(await keys(lazy, ME)).toEqual(['2024/03']);
     expect((await lazy.details(ME, ['2024/03'])).get('2024/03')).toEqual(d);
+    // A part of a month is passed on as a part: it is not kept over the month finished.
+    const part = month(2, { done: false });
+    await lazy.put(ME, '2024/03', part.m, part.d, true);
+    expect((await inner.months(ME)).get('2024/03')).toEqual(m);
   });
 
   it('says that it keeps things until the store comes, and then what that store says', async () => {
