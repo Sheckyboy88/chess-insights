@@ -156,6 +156,36 @@ test('two tabs loading at once ask chess.com one request at a time between them'
   expect(net.most[HOSTS.chessCom]).toBe(1);
 });
 
+test('a page that goes for good names its worker as gone, and a page the browser keeps to come back to does not', async ({
+  visitor,
+}) => {
+  // Playwright starts Chromium with its back-forward cache switched off, so no page here is ever
+  // kept. The page is sent the event the browser sends when it keeps a page, and when it does not:
+  // `pagehide`, with `persisted` saying which (src/main.ts). Other tabs free the turn of a worker
+  // named under "ci-gone" at once, so a page that is only kept, and may come back to a turn it
+  // still holds, must not be named there (src/ui/app.ts, and the decision of 17 December).
+  const { page } = await visitor();
+  await page.goto(NEW);
+  const hide = (persisted: boolean): Promise<string | null> =>
+    page.evaluate((p) => {
+      window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: p }));
+      return localStorage.getItem('ci-gone');
+    }, persisted);
+  // The page knows its worker once the worker has said it is ready, so it is asked until it can
+  // name one: a page that goes for good names its own worker, and only that one.
+  await expect
+    .poll(async () => (JSON.parse((await hide(false)) ?? '[]') as { t: string }[]).map((g) => g.t), {
+      timeout: 15_000,
+    })
+    .toHaveLength(1);
+  await page.evaluate(() => localStorage.removeItem('ci-gone'));
+  // The same page, with the same worker, kept to come back to: nothing is written.
+  expect(await hide(true)).toBeNull();
+  expect(await hide(true)).toBeNull();
+  // And it can still go for good afterwards.
+  expect(JSON.parse((await hide(false)) ?? '[]')).toHaveLength(1);
+});
+
 test('months that answer 429 once are asked again after the wait chess.com is given, one at a time', async ({
   visitor,
 }, info) => {

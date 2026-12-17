@@ -279,4 +279,4 @@ Lichess
 Browsers
 
 - That browsers other than Chromium send no referrer to Lichess: only Chromium runs that test.
-- Whether a browser keeps in its back-forward cache a page whose loader worker has a request on its way, and whether it holds that worker still meanwhile. A kept page writes nothing under `ci-gone` either way. The end-to-end tests cannot show it: Playwright starts Chromium with that cache turned off (`--disable-back-forward-cache`), so every page there goes for good.
+- Whether a browser keeps in its back-forward cache a page whose loader worker has a request on its way, and whether it holds that worker still meanwhile. A kept page writes nothing under `ci-gone` either way. The end-to-end tests cannot show what the browser does: Playwright starts Chromium with that cache turned off (`--disable-back-forward-cache`), so every page there goes for good. One of them sends the page the event a kept page is sent, `pagehide` with `persisted`, and checks that the page then writes nothing (`tests/e2e/loading.spec.ts`).
