@@ -1261,6 +1261,24 @@ describe('adding an account to the report', () => {
     expect(p.focused()).toBe('add-open');
   });
 
+  it('gives the keyboard back to its button when the account typed into it is added', () => {
+    const p = showing();
+    p.click('#add-open');
+    expect(p.focused()).toBe('add-user');
+    // Enter in the box submits the form with the keyboard still in the box.
+    add(p, 'ben');
+    expect(p.el('#add').hidden).toBe(true);
+    expect(p.focused()).toBe('add-open');
+  });
+
+  it('leaves the keyboard on a name that was not accepted, with the form open', () => {
+    const p = showing();
+    p.click('#add-open');
+    add(p, 'anna');
+    expect(p.el('#add').hidden).toBe(false);
+    expect(p.focused()).toBe('add-user');
+  });
+
   it('adds the account and opens the bigger report over the one showing, which stays until it comes', () => {
     const p = showing();
     p.click('#add-open');
