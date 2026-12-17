@@ -3,12 +3,13 @@
 
 import { describe, expect, it } from 'vitest';
 import { moves } from '../../../src/core/pgn.ts';
-import { PgnReader, readPgn, type PgnGame } from '../../../src/core/pgn-file.ts';
+import { MAX_PLIES, PgnReader, readPgn, type PgnGame } from '../../../src/core/pgn-file.ts';
 import type { ArchiveGame } from '../../../src/core/types.ts';
 import { awkwardGames } from '../../../src/fixtures/awkward.ts';
 import { makeRng, type Rng } from '../../../src/fixtures/prng.ts';
 import { archiveMonths, renderMonth } from '../../../src/fixtures/render.ts';
 import { FIXTURES, careerOf } from '../../../src/fixtures/standard.ts';
+import { heldBy, MB } from '../../support/memory.ts';
 
 /** The byte-order mark some programs put at the start of a file. */
 const BOM = String.fromCharCode(0xfeff);
@@ -122,6 +123,27 @@ describe('a game in a file', () => {
   it('is read with everything that can be awkward about a file around it', () => {
     expect(readPgn(AWKWARD)).toEqual(AWKWARD_GAMES);
   });
+
+  it('has tags that share no memory with the text they were read from, so that a value kept from them does not keep the file', () => {
+    // Sixteen pieces of a megabyte, as a file is read: in each, a game, then lines the format hides.
+    // Read that way, V8 can keep a value as a view of the piece it was found in, and the tags
+    // would keep all 16 MB.
+    const held = heldBy(() => {
+      const reader = new PgnReader();
+      const tags: Record<string, string>[] = [];
+      for (let i = 0; i < 16; i++) {
+        const hidden = Array.from({ length: 1023 }, (_, j) => `%${i} ${j}`.padEnd(1023, 'x') + '\n');
+        const piece =
+          `[Event "Rated Blitz game"]\n[Site "https://lichess.org/AbCd${String(i).padStart(4, '0')}"]\n` +
+          `[White "A player with a long name"]\n\n1. e4 e5 1-0\n${hidden.join('')}`;
+        for (const g of reader.push(piece)) tags.push(g.tags);
+      }
+      for (const g of reader.end()) tags.push(g.tags);
+      expect(tags).toHaveLength(16);
+      return tags;
+    });
+    expect(held).toBeLessThan(MB);
+  });
 });
 
 describe('the text of a file', () => {
@@ -173,6 +195,28 @@ describe('the text of a file', () => {
       games[1],
       game({ tags: { Event: 'C' }, san: ['c4', 'c5'], result: '0-1' }),
     ]);
+  });
+
+  it('may be one line of many megabytes, whose games are given back as it arrives and not held to its end', () => {
+    // Twelve pieces of a megabyte, and not one line end among them.
+    const reader = new PgnReader();
+    const given: PgnGame[] = [];
+    let n = 0;
+    for (let piece = 0; piece < 12; piece++) {
+      const parts: string[] = [];
+      for (let length = 0; length < MB; n++) {
+        parts.push(`[Event "${n}"] 1. e4 e5 1-0 `);
+        length += parts[parts.length - 1].length;
+      }
+      for (const g of reader.push(parts.join(''))) given.push(g);
+    }
+    // Games come back long before the line ends, and the reader holds a few megabytes at most.
+    expect(given.length).toBeGreaterThan(n / 2);
+    expect(heldBy(() => reader)).toBeLessThan(6 * MB);
+    for (const g of reader.end()) given.push(g);
+    // A line is cut where it has a space, so that no game is cut through here.
+    expect(given.map((g) => g.tags.Event)).toEqual(Array.from({ length: n }, (_, i) => String(i)));
+    expect(given.every((g) => g.bad === undefined && g.result === '1-0')).toBe(true);
   });
 });
 
@@ -527,6 +571,28 @@ describe('comments', () => {
     expect(readPgn(text)).toEqual([game({ tags: { Event: 'A' }, san: ['e4', 'e5'], bad: '{' })]);
   });
 
+  it('are held no further than their first 64 KB, however much of the file one that never closes takes', () => {
+    // 16 MB of lines, a kilobyte each, after a brace that never closes.
+    const held = heldBy(() => {
+      const reader = new PgnReader();
+      reader.push('[Event "A"]\n\n1. e4 {');
+      for (let i = 0; i < 16 * 1024; i++) reader.push(`${i} `.padEnd(1023, 'x') + '\n');
+      return reader;
+    });
+    expect(held).toBeLessThan(MB);
+  });
+
+  it('give a clock from their first 64 KB, and none from further on', () => {
+    const words = (n: number): string => 'a word '.repeat(Math.ceil(n / 7)).slice(0, n);
+    expect(only(`1. e4 {${words(65000)} [%clk 0:03:00]} *`).clk).toEqual([18000]);
+    expect(only(`1. e4 {${words(66000)} [%clk 0:03:00]} *`).clk).toEqual([]);
+    // The same over many lines that arrive one at a time, which the reader holds until the comment closes.
+    const lines = (n: number): string[] =>
+      `1. e4 {${words(n).replace(/ /g, '\n')} [%clk 0:03:00]} *`.split(/(?<=\n)/);
+    expect(fed(lines(65000)).map((g) => g.clk)).toEqual([[18000]]);
+    expect(fed(lines(66000)).map((g) => g.clk)).toEqual([[]]);
+  });
+
   it('are not games, alone or between games', () => {
     expect(readPgn('{nothing here}\n; nor here\n% nor here\n$1 12. ...')).toEqual([]);
     expect(readPgn('{a file of games}\n[Event "A"]\n\n1. e4 1-0 {White won}\n; the end\n')).toEqual([
@@ -714,6 +780,29 @@ describe('a game that is bad', () => {
       game({ san: ['e4'], result: '1-0', bad: '--' }),
       game({ san: ['d4', 'd5'], clk: [6000], result: '0-1' }),
     ]);
+  });
+
+  it('is one that goes on past 12,000 plies: it has the first 12,000, and the move after them is what was found', () => {
+    // Knights out and back, with a clock after each move.
+    const knights = ['Nf3', 'Nf6', 'Ng1', 'Ng8'];
+    const plies = (n: number): string =>
+      Array.from(
+        { length: n },
+        (_, i) => `${i % 2 ? '' : `${i / 2 + 1}. `}${knights[i % 4]} {[%clk 0:01:00]}`,
+      ).join(' ');
+    expect(MAX_PLIES).toBe(12000);
+    const long = only(`[Event "A"]\n\n${plies(MAX_PLIES)} 1/2-1/2`);
+    expect(long.bad).toBeUndefined();
+    expect([long.san.length, long.clk.length]).toEqual([MAX_PLIES, MAX_PLIES]);
+    const longer = readPgn(`[Event "A"]\n\n${plies(MAX_PLIES + 50)} 1/2-1/2\n[Event "B"]\n\n1. d4 0-1\n`);
+    expect(longer).toHaveLength(2);
+    expect(longer[0].bad).toBe('Nf3');
+    expect([longer[0].san.length, longer[0].clk.length, longer[0].result]).toEqual([
+      MAX_PLIES,
+      MAX_PLIES,
+      '1/2-1/2',
+    ]);
+    expect(longer[1]).toEqual(game({ tags: { Event: 'B' }, san: ['d4'], result: '0-1' }));
   });
 });
 

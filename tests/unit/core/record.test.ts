@@ -8,13 +8,14 @@ import { replaySan, replayTcn, START_FEN, type Replay } from '../../../src/core/
 import type { LichessGame, LichessGamePlayer } from '../../../src/core/lichess-types.ts';
 import { family } from '../../../src/core/openings.ts';
 import { parseGame } from '../../../src/core/parse.ts';
-import { readPgn, type PgnGame } from '../../../src/core/pgn-file.ts';
+import { MAX_PLIES, readPgn, type PgnGame } from '../../../src/core/pgn-file.ts';
 import { moves } from '../../../src/core/pgn.ts';
 import {
   fromChessCom,
   fromLichess,
   fromPgn,
   openingSlug,
+  pgnEnd,
   type Kept,
   type Skip,
 } from '../../../src/core/record.ts';
@@ -38,6 +39,7 @@ import {
   type RenderOptions,
 } from '../../../src/fixtures/render.ts';
 import { FIXTURES, careerOf } from '../../../src/fixtures/standard.ts';
+import { heldBy } from '../../support/memory.ts';
 
 const API = 'https://api.chess.com/pub';
 /** Every switch of Lichess's export that adds something to a game. */
@@ -997,6 +999,25 @@ describe('the fixtures as PGN files', () => {
   });
 });
 
+describe('what a kept game holds in memory', () => {
+  it('is its moves and its final position as strings of their own, from any source, and not chains of the pieces they were made from', () => {
+    // A thousand games of the 3,000-game fixture, about 80 plies each: 160 letters of move code
+    // and a position of about 60. Built a move at a time, the two would take about 4 KB a game.
+    const { me } = fixture(3000);
+    const some = pairs(3000).slice(0, 1000);
+    const files = some.map(({ a }) => readPgn(a.pgn!)[0]);
+    const sources: [string, () => (Kept | Skip)[]][] = [
+      ['chess.com', () => some.map(({ a }) => fromChessCom(a, me))],
+      ['Lichess', () => some.map(({ l }) => fromLichess(l, me))],
+      ['a PGN file', () => files.map((g) => fromPgn(g, me))],
+    ];
+    for (const [from, read] of sources) {
+      const held = heldBy(() => read().flatMap((k) => (typeof k === 'string' ? [] : [k.det.mv, k.det.f])));
+      expect(held, from).toBeLessThan(1000 * 600);
+    }
+  });
+});
+
 /** The one game of a text. */
 function only(text: string): PgnGame {
   const games = readPgn(text);
@@ -1277,6 +1298,31 @@ describe('a PGN file written by hand', () => {
       op: 1490,
     });
     expect(pick(rec(), ['me', 'op'])).toEqual({ me: 0, op: 0 });
+  });
+
+  it('dates the end of a game as its record does, whoever played it, and gives no date to a game that has none', () => {
+    const dated: Record<string, string>[] = [
+      {},
+      { UTCDate: '2024.03.05', UTCTime: '23:58:00', EndDate: '2024.03.06', EndTime: '00:05:00' },
+      { Date: '2024.03.05', Time: '10:00:00' },
+    ];
+    for (const over of dated) {
+      // The same for the player's game and for a game the file holds that is someone else's.
+      expect(read(over, PLAIN, 'somebody else')).toBe('other');
+      expect(pgnEnd(only(text(over)))).toBe(rec(over).t);
+    }
+    expect(rec(dated[1]).t).toBe(Date.UTC(2024, 2, 6, 0, 5) / 1000);
+    expect(pgnEnd(only(text({ Date: null })))).toBeNull();
+    expect(pgnEnd(only(text({ Date: '2024.??.??' })))).toBeNull();
+    for (const x of ODD) expect(pgnEnd(x as PgnGame)).toBeNull();
+  });
+
+  it('is not kept when it goes on past 12,000 plies: it cannot be read', () => {
+    const knights = ['Nf3', 'Nf6', 'Ng1', 'Ng8'];
+    const plies = (n: number): string =>
+      Array.from({ length: n }, (_, i) => `${i % 2 ? '' : `${i / 2 + 1}. `}${knights[i % 4]}`).join(' ');
+    expect(rec({ Result: '1/2-1/2' }, plies(MAX_PLIES)).n).toBe(MAX_PLIES);
+    expect(read({ Result: '1/2-1/2' }, plies(MAX_PLIES + 1))).toBe('unreadable');
   });
 
   it.each([

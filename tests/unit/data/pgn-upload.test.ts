@@ -1,10 +1,19 @@
 // A PGN file as a source of games: whose games it holds, the name it is kept under, the months it
-// fills, what it counts and what it refuses, and that it is read in this browser and sent nowhere.
-// The files are written by hand, and read as the worker reads them, a megabyte at a time.
+// fills, what it counts and what it refuses, what it holds in memory while it reads, and that it
+// is read in this browser and sent nowhere. The files are written by hand or from the fixtures,
+// and read as the worker reads them, a megabyte at a time.
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { readPgn } from '../../../src/core/pgn-file.ts';
+import { fromPgn } from '../../../src/core/record.ts';
+import type { GameDetail, GameRecord } from '../../../src/core/types.ts';
+import { monthOf } from '../../../src/data/months.ts';
 import { MAX_FILE, readFile, type FileEnv, type FileRead } from '../../../src/data/pgn-upload.ts';
+import { inOrder } from '../../../src/data/source.ts';
 import { memoryStore, type Store } from '../../../src/data/store.ts';
+import { renderGame, type RenderOptions } from '../../../src/fixtures/render.ts';
+import { FIXTURES, careerOf } from '../../../src/fixtures/standard.ts';
+import { MB, heapNow } from '../../support/memory.ts';
 import { watchedStore } from '../../support/stand-ins.ts';
 
 const PIECE = 1024 * 1024;
@@ -222,6 +231,23 @@ describe('the games a file gives', () => {
     expect(((await env.store.account(keyOf(r)))?.plan as { other: number }).other).toBe(2);
   });
 
+  it('count a game of more than 12,000 plies with the games that cannot be read, and keep none of it', async () => {
+    const knights = ['Nf3', 'Nf6', 'Ng1', 'Ng8'];
+    const plies = (n: number): string =>
+      Array.from({ length: n }, (_, i) => `${i % 2 ? '' : `${i / 2 + 1}. `}${knights[i % 4]}`).join(' ');
+    const env = fileEnv();
+    const file = new Blob([
+      pgn({ white: 'Someone', black: 'Ann', date: '2026.10.02', result: '1/2-1/2', moves: plies(12000) }),
+      pgn({ white: 'Someone', black: 'Bob', date: '2026.11.20', result: '1/2-1/2', moves: plies(12001) }),
+    ]);
+    const r = ok(await read(file, env));
+    expect(r.games).toBe(1);
+    const months = await env.store.months(keyOf(r));
+    expect([...months.keys()]).toEqual(['2026/10']);
+    expect(months.get('2026/10')).toMatchObject({ v: 0, x: 1 });
+    expect(months.get('2026/10')!.g[0].n).toBe(12000);
+  });
+
   it('are kept with the file’s name, its size and the player, so that a reload can show them before reading anything', async () => {
     const env = fileEnv();
     const text = pgn({ white: 'Someone', black: 'Ann' });
@@ -310,6 +336,286 @@ describe('reading a megabyte at a time', () => {
     const reading = readFile(file, 'small.pgn', env, stop.signal, () => undefined);
     await expect(reading).rejects.toMatchObject({ name: 'AbortError' });
     expect(store.puts).toEqual([]);
+  });
+
+  it('stops between two megabytes of one game that goes on for several', async () => {
+    const env = fileEnv();
+    const stop = new AbortController();
+    // The second reading's first pause: the first reading paused after each of its three megabytes.
+    env.breathe = () => {
+      if (++env.breaths === 4) stop.abort();
+      return Promise.resolve();
+    };
+    const reading = readFile(
+      new Blob([knightsFor(2.5 * PIECE)]),
+      'long.pgn',
+      env,
+      stop.signal,
+      () => undefined,
+    );
+    await expect(reading).rejects.toMatchObject({ name: 'AbortError' });
+    expect(env.reads.slice(3)).toEqual([[0, PIECE]]);
+  });
+
+  it('reads one game that goes on for megabytes to its end, and counts it with the games that cannot be read', async () => {
+    // About 300,000 plies. Played through, it would hold the reading up for a second or more.
+    const env = fileEnv();
+    expect(await read(new Blob([knightsFor(1.2 * PIECE)]), env)).toEqual({
+      message: "None of the games in that file could be read as Someone's finished games of standard chess.",
+    });
+    expect(env.reads).toHaveLength(4);
+  });
+});
+
+/** One of the player's games, a draw of knights going back and forth, written over at least `bytes` bytes. */
+function knightsFor(bytes: number): string {
+  const moves: string[] = [];
+  let written = 0;
+  for (let i = 0; written < bytes; i++) {
+    const line = `${2 * i + 1}. Nf3 Nf6 ${2 * i + 2}. Ng1 Ng8\n`;
+    moves.push(line);
+    written += line.length;
+  }
+  return pgn({ white: 'Someone', black: 'Ann', result: '1/2-1/2', moves: moves.join('') });
+}
+
+/** The fixtures' games as chess.com writes them in a PGN file. */
+const AS_CHESS_COM: Omit<RenderOptions, 'user' | 'username'> = {
+  api: 'https://api.chess.com/pub',
+  shift: 0,
+  naming: 'fixture',
+};
+
+type Order = 'oldest first' | 'newest first' | 'in no order' | 'before another player’s';
+
+/**
+ * A fixture's career as one PGN file, its games in an order. "before another player’s": as it is,
+ * then the first two thirds of the same career under another name, so that the other player's games
+ * come after the player's in every month. With `pad`, a run of hidden lines that many bytes long
+ * after every 25 games, so that a small career spans several megabytes.
+ */
+function careerFile(size: 300 | 3000, order: Order, pad = 0): string {
+  const f = FIXTURES[size];
+  const games = careerOf(f.spec).games;
+  const written = (user: string, username: string, n = games.length): string[] =>
+    games.slice(0, n).map((g) => renderGame(g, { ...AS_CHESS_COM, user, username }).pgn + '\n\n');
+  let parts = written(f.user, f.username);
+  if (order === 'newest first') parts.reverse();
+  if (order === 'in no order') {
+    let seed = 12345;
+    for (let i = parts.length - 1; i > 0; i--) {
+      seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
+      const j = Math.floor((seed / 2 ** 32) * (i + 1));
+      [parts[i], parts[j]] = [parts[j], parts[i]];
+    }
+  }
+  if (order === 'before another player’s')
+    parts = parts.concat(written('someone-else', 'Someone-Else', Math.floor((games.length * 2) / 3)));
+  return parts.map((p, i) => (pad && i % 25 === 24 ? p + hidden(pad) : p)).join('');
+}
+
+interface KeptMonth {
+  g: GameRecord[];
+  d: GameDetail[];
+  v: number;
+  x: number;
+}
+
+/**
+ * What a file should keep, worked out apart from the reading: the whole text read at once, the
+ * player's games put in the month they ended in and in the order they ended, and the variants and
+ * the games that cannot be read counted in the newest month.
+ */
+function wholeFile(text: string, me: string): Map<string, KeptMonth> {
+  const months = new Map<string, { g: GameRecord[]; d: GameDetail[] }>();
+  let v = 0;
+  let x = 0;
+  for (const game of readPgn(text)) {
+    const k = fromPgn(game, me);
+    if (k === 'variant') v++;
+    else if (k === 'unreadable' || k === 'undated') x++;
+    else if (typeof k !== 'string') {
+      const ym = monthOf(k.rec.t);
+      const m = months.get(ym) ?? { g: [], d: [] };
+      months.set(ym, m);
+      m.g.push(k.rec);
+      m.d.push(k.det);
+    }
+  }
+  const yms = [...months.keys()].sort();
+  const newest = yms[yms.length - 1];
+  return new Map(
+    yms.map((ym) => {
+      const { g, d } = inOrder(months.get(ym)!.g, months.get(ym)!.d);
+      return [ym, { g, d, v: ym === newest ? v : 0, x: ym === newest ? x : 0 }];
+    }),
+  );
+}
+
+/** What the store holds of a file: every month with its details and counts, and whether each is finished. */
+async function keptOf(
+  store: Store,
+  key: string,
+): Promise<{ months: Map<string, KeptMonth>; done: boolean[] }> {
+  const months = await store.months(key);
+  const details = await store.details(key, [...months.keys()]);
+  return {
+    months: new Map([...months].map(([ym, m]) => [ym, { g: m.g, d: details.get(ym)!, v: m.v, x: m.x }])),
+    done: [...months.values()].map((m) => m.done),
+  };
+}
+
+/** Three of Someone's games, one in each of these months, each followed by a megabyte the format hides. */
+const threeMonths = (days: string[]): Blob =>
+  new Blob(days.flatMap((date) => [pgn({ white: 'Someone', black: 'Ann', date }), hidden(PIECE)]));
+
+describe('what a reading holds, and when it keeps a month', () => {
+  it('keeps the same months as the whole file read at once would, whatever order its games come in', async () => {
+    for (const order of ['oldest first', 'newest first', 'in no order', 'before another player’s'] as const) {
+      const text = careerFile(300, order, PIECE / 4);
+      const env = fileEnv();
+      const r = ok(await read(new Blob([text]), env));
+      expect(r.player, order).toBe(FIXTURES[300].username);
+      const { months, done } = await keptOf(env.store, keyOf(r));
+      const whole = wholeFile(text, FIXTURES[300].user);
+      expect(months.size, order).toBeGreaterThan(8);
+      expect(months, order).toEqual(whole);
+      expect(done.every(Boolean), order).toBe(true);
+      expect(r.games, order).toBe([...whole.values()].reduce((n, m) => n + m.g.length, 0));
+    }
+  });
+
+  it('keeps each month in the pause after its last game, while the rest of the file is still to be read, and the newest month last', async () => {
+    for (const [days, second] of [
+      [
+        ['2026.09.05', '2026.10.05', '2026.11.05'],
+        ['read 0', 'read 1', 'put 2026/09', 'read 2', 'put 2026/10', 'read 3', 'put 2026/11', 'account'],
+      ],
+      [
+        ['2026.11.05', '2026.10.05', '2026.09.05'],
+        ['read 0', 'read 1', 'put 2026/10', 'read 2', 'put 2026/09', 'read 3', 'put 2026/11', 'account'],
+      ],
+    ]) {
+      const store = watchedStore();
+      const env = fileEnv(store);
+      const events: string[] = [];
+      env.read = (file, start, end) => {
+        events.push(`read ${start / PIECE}`);
+        return file.slice(start, end).arrayBuffer();
+      };
+      const put = store.put.bind(store);
+      store.put = (a, ym, m, d) => {
+        events.push(`put ${ym}`);
+        return put(a, ym, m, d);
+      };
+      const putAccount = store.putAccount.bind(store);
+      store.putAccount = (a, entry) => {
+        events.push('account');
+        return putAccount(a, entry);
+      };
+      ok(await read(threeMonths(days), env));
+      expect(events).toEqual(['read 0', 'read 1', 'read 2', 'read 3', ...second]);
+    }
+  });
+
+  it('holds a month or two of games whenever it keeps one, and not every game: the 3,000-game fixture in order of date, either way, holds under 3.5 MB', async () => {
+    // Before, every game was held until the end of the second reading: 44 MB for this file of
+    // 7.6 MB, and 6 to 7 MB even once the games were made of strings of their own. Now 1.5 MB.
+    for (const order of ['newest first', 'before another player’s'] as const) {
+      const file = new Blob([careerFile(3000, order)]);
+      let most = 0;
+      let puts = 0;
+      const base = heapNow();
+      // A store that keeps nothing in this heap, as IndexedDB keeps nothing in the worker's.
+      const store = {
+        put: () => {
+          puts++;
+          most = Math.max(most, heapNow() - base);
+          return Promise.resolve();
+        },
+        putAccount: () => Promise.resolve(),
+        account: () => Promise.resolve(undefined),
+        drop: () => Promise.resolve(),
+      };
+      const r = ok(
+        await readFile(
+          file,
+          'games.pgn',
+          { ...fileEnv(), store },
+          new AbortController().signal,
+          () => undefined,
+        ),
+      );
+      expect(r.games, order).toBeGreaterThan(2500);
+      expect(puts, order).toBeGreaterThan(40);
+      expect(most, order).toBeLessThan(3.5 * MB);
+    }
+  }, 60_000);
+
+  it('keeps nothing of a file it is stopped in, though it had begun to keep its months', async () => {
+    const file = threeMonths(['2026.09.05', '2026.10.05', '2026.11.05']);
+    const key = keyOf(await read(file));
+    const store = watchedStore();
+    const stop = new AbortController();
+    const put = store.put.bind(store);
+    store.put = async (a, ym, m, d) => {
+      await put(a, ym, m, d);
+      stop.abort();
+    };
+    const reading = readFile(file, 'three.pgn', fileEnv(store), stop.signal, () => undefined);
+    await expect(reading).rejects.toMatchObject({ name: 'AbortError' });
+    expect(store.puts).toEqual([`${key}|2026/09`]);
+    expect((await store.months(key)).size).toBe(0);
+    expect(await store.account(key)).toBeUndefined();
+  });
+
+  it('leaves a file it has kept as it was when it is read again and stopped part of the way', async () => {
+    const file = threeMonths(['2026.09.05', '2026.10.05', '2026.11.05']);
+    const store = watchedStore();
+    const key = keyOf(await read(file, fileEnv(store)));
+    const before = [await keptOf(store, key), await store.account(key)];
+    const stop = new AbortController();
+    const put = store.put.bind(store);
+    store.put = async (a, ym, m, d) => {
+      await put(a, ym, m, d);
+      stop.abort();
+    };
+    const reading = readFile(file, 'three.pgn', fileEnv(store), stop.signal, () => undefined);
+    await expect(reading).rejects.toMatchObject({ name: 'AbortError' });
+    expect(store.puts).toEqual([`${key}|2026/09`, `${key}|2026/10`, `${key}|2026/11`, key, `${key}|2026/09`]);
+    expect([await keptOf(store, key), await store.account(key)]).toEqual(before);
+  });
+
+  it('does not take away what a newer reading of the same file keeps, when it is stopped after that reading has begun', async () => {
+    const file = threeMonths(['2026.09.05', '2026.10.05', '2026.11.05']);
+    const store = memoryStore();
+    // The first reading is held at its third megabyte, after it has kept September.
+    let release = (): void => undefined;
+    const held = new Promise<void>((go) => (release = go));
+    let atThird = (): void => undefined;
+    const third = new Promise<void>((there) => (atThird = there));
+    const first = fileEnv(store);
+    let reads = 0;
+    first.read = async (f, start, end) => {
+      if (++reads === 7) {
+        atThird();
+        await held;
+      }
+      return f.slice(start, end).arrayBuffer();
+    };
+    const stop = new AbortController();
+    const stopped = readFile(file, 'three.pgn', first, stop.signal, () => undefined);
+    await third;
+    // The visitor stops it and chooses the same file again. The second reading ends before the
+    // first has heard that it was stopped.
+    stop.abort();
+    const key = keyOf(await read(file, fileEnv(store)));
+    const second = await keptOf(store, key);
+    release();
+    await expect(stopped).rejects.toMatchObject({ name: 'AbortError' });
+    expect(await keptOf(store, key)).toEqual(second);
+    expect([...second.months.keys()]).toEqual(['2026/09', '2026/10', '2026/11']);
+    expect(await store.account(key)).toBeDefined();
   });
 });
 
