@@ -130,6 +130,27 @@ const ndjson = (games: readonly (LichessGame | string)[], end = '\n'): string =>
 /** A player who opened an account in the middle of September 2026: four months, September to December. */
 const SOMEONE = { id: 'someone', username: 'Someone', createdAt: Date.UTC(2026, 8, 15, 9) };
 
+/** The earliest `since` and `until` Lichess's reference allows: 70 ms after the start of 2013 (UTC). */
+const EARLIEST = 1356998400070;
+
+/** "Someone", with an account opened in the middle of May 2011, before that earliest time. */
+const OPENED_2011 = { ...SOMEONE, createdAt: Date.UTC(2011, 4, 15, 9) };
+
+/**
+ * Every month of an account opened in May 2011 kept and finished, to November 2026, but `missing`.
+ * December 2026 is the month of the visit, which is never finished.
+ */
+function allBut(missing: readonly string[]): Map<string, MonthEntry> {
+  const have = new Map<string, MonthEntry>();
+  for (let y = 2011; y <= 2026; y++)
+    for (let m = 1; m <= 12; m++) {
+      const ym = `${y}/${String(m).padStart(2, '0')}`;
+      if (ym >= '2011/05' && ym < '2026/12' && !missing.includes(ym))
+        have.set(ym, { g: [], v: 0, x: 0, done: true, at: 0 });
+    }
+  return have;
+}
+
 /**
  * Lichess as a test writes it: this profile, and for the n-th request for games (from 1) the body
  * `games` gives, whatever the request asked for.
@@ -166,6 +187,19 @@ function game(id: string, createdAt: number, over: Partial<LichessGame> = {}): L
   };
 }
 const on = (month: number, day: number, hour = 12): number => Date.UTC(2026, month, day, hour);
+
+/**
+ * `games`, as a Lichess sends them that keeps to its reference: it refuses a `since` or an `until`
+ * before EARLIEST, as it may (the reference does not say how), and counts both bounds in.
+ */
+function strictly(games: readonly LichessGame[], url: URL): string | LichessReply {
+  const q = url.searchParams;
+  if (['since', 'until'].some((k) => q.has(k) && Number(q.get(k)) < EARLIEST))
+    return reply(400, JSON.stringify({ error: 'Invalid since or until' }));
+  const since = q.has('since') ? Number(q.get('since')) : -Infinity;
+  const until = q.has('until') ? Number(q.get('until')) : Infinity;
+  return ndjson(games.filter((g) => g.createdAt >= since && g.createdAt <= until));
+}
 /** The addresses of a month's games, in the order they were kept. */
 const ids = (m: MonthEntry | undefined): string[] => (m ? m.g.map((g) => g.u.slice(LICHESS.length + 1)) : []);
 
@@ -520,6 +554,63 @@ describe('which months are asked for', () => {
       ['oct00001'],
       ['sep00001'],
     ]);
+  });
+
+  it('never sends a `since` or an `until` before the earliest time Lichess takes, 70 ms into 2013, and still gets every game of an account opened before then', async () => {
+    // January 2013 and June 2012 are missing from an account opened in May 2011. Asked for as the
+    // other runs are, both would go below the minimum, and this Lichess refuses that, as it may.
+    const games = [
+      game('dec26001', on(11, 5)),
+      game('feb13001', Date.UTC(2013, 1, 10)),
+      // Begun 10 ms into 2013: before the earliest `since` Lichess takes, and in January all the same.
+      game('jan13001', Date.UTC(2013, 0, 1) + 10),
+      game('dec12001', Date.UTC(2012, 11, 20)),
+      game('jun12001', Date.UTC(2012, 5, 20)),
+      game('may11001', Date.UTC(2011, 4, 20)),
+    ];
+    const s = site({ answer: written(OPENED_2011, (_, url) => strictly(games, url)) });
+    const { end, feed } = await sync(s, 'someone', { have: allBut(['2013/01', '2012/06']) });
+    expect(end.value).toEqual({ end: 'done' });
+    const asked = exports(s, 'someone').map((r) => bounds(r.url));
+    for (const b of asked) for (const t of Object.values(b)) expect(t).toBeGreaterThanOrEqual(EARLIEST);
+    expect(asked).toEqual([
+      { since: first(2026, 11) - 1 },
+      // No `since` before 2013, which brings older games too: they are left out.
+      { until: first(2013, 1) },
+      // The earliest `until`, which brings games from the first 70 ms of 2013 too: they are left out.
+      { until: EARLIEST },
+    ]);
+    expect(feed.order).toEqual(['2026/12', '2013/01', '2012/06']);
+    expect(['2026/12', '2013/01', '2012/06'].map((ym) => ids(feed.months.get(ym)))).toEqual([
+      ['dec26001'],
+      ['jan13001'],
+      ['jun12001'],
+    ]);
+  });
+
+  it('lets an answer go at the first game from before the months it asked for, so that a run with no `since` costs Lichess one game more', async () => {
+    const games = [
+      game('jan13002', Date.UTC(2013, 0, 20)),
+      game('jan13001', Date.UTC(2013, 0, 5)),
+      // Forty games from before 2013, a week apart, which January 2013 does not need.
+      ...Array.from({ length: 40 }, (_, i) =>
+        game(`old${String(i).padStart(5, '0')}`, Date.UTC(2012, 11, 20) - i * 7 * 86_400_000),
+      ),
+    ];
+    const s = site({
+      piece: 'line',
+      every: 40,
+      answer: written(OPENED_2011, (_, url) => strictly(games, url)),
+    });
+    const { end, feed } = await sync(s, 'someone', { have: allBut(['2013/01']) });
+    expect(end.value).toEqual({ end: 'done' });
+    const [, january] = exports(s, 'someone');
+    expect(bounds(january.url)).toEqual({ until: first(2013, 1) });
+    // A line every 40 ms after the first 100: January's two games, then the first from 2012, and
+    // the answer is let go.
+    expect(january.done! - january.at).toBe(100 + 3 * 40);
+    expect(ids(feed.months.get('2013/01'))).toEqual(['jan13001', 'jan13002']);
+    expect(s.most).toBe(1);
   });
 
   it('keeps a month with no games as a finished month with nothing in it', async () => {

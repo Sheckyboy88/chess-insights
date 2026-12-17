@@ -26,6 +26,14 @@ import { inOrder, keep, type Feed, type Outcome, type SourceEnv } from './source
 /** Lichess, or a stand-in for it: where its API and its sign-in live. */
 export const LICHESS = 'https://lichess.org';
 
+/**
+ * The earliest time Lichess's export takes for `since` and `until`, in ms: 70 ms after the start
+ * of 2013 (UTC), as its reference gives it. Lichess began in 2010, so an account can have games
+ * from before it: a run that begins before it is asked for with no `since`, and one that ends
+ * before it with this `until`, and the games from outside the run are left out.
+ */
+export const EARLIEST = 1356998400070;
+
 /** How often a stream cut off in the middle is asked for again, from where it stopped. */
 const CUT_RETRIES = [1000, 2000, 4000];
 
@@ -142,8 +150,11 @@ export async function syncLichess(
       // A millisecond before the month, and the first millisecond of the next: whether Lichess counts
       // its bounds in or out, every game of the run's months is sent. One from a month either side
       // can come too, and is left out below. An account's first month needs no `since`, its newest no `until`.
-      if (oldest > first) q.set('since', String(monthStart(oldest) - 1));
-      if (top < last) q.set('until', String(monthStart(top + 1)));
+      // Neither is ever earlier than Lichess takes: before 2013 there is no `since`, and the
+      // `until` is the earliest there is.
+      const since = monthStart(oldest) - 1;
+      if (oldest > first && since >= EARLIEST) q.set('since', String(since));
+      if (top < last) q.set('until', String(Math.max(EARLIEST, monthStart(top + 1))));
       let reading: {
         answer: { body: ReadableStream<Uint8Array> | null; text(): Promise<string> };
         done(): void;
@@ -208,6 +219,9 @@ export async function syncLichess(
             break;
           }
           const created = typeof game?.createdAt === 'number' ? monthIndex(game.createdAt) : NaN;
+          // The games come newest first: one from before the run, and the run is complete. Lichess
+          // is not kept sending the rest, which a run with no `since` would be.
+          if (created < oldest) break;
           if (!(created <= at && created >= oldest)) continue;
           while (at > created) await finish();
           if (typeof game.id === 'string') {
