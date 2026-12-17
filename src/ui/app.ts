@@ -389,7 +389,7 @@ export function startApp(env: AppEnv): void {
     $('#add-open')?.setAttribute('aria-expanded', String($('#add')?.hidden === false));
     write('#filters', m.filters);
     state.f.tc = m.tc;
-    const engineOpen = !!$('#eng')?.querySelector('.prog,.err,ol,table');
+    const engineOpen = !!$('#eng')?.querySelector('.prog,.err,.facts');
     // A running or finished engine check stays as it is while the report around it is redrawn.
     if (!(engineOpen && !m.final && written.get('#body') !== undefined)) write('#body', m.body);
     state.rating = m.rating;
