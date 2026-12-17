@@ -248,7 +248,7 @@ export function tiles(c: Career, tz: Tz): Map<string, Tile> {
     put({
       key: 'hours',
       value: h >= 10 ? N(Math.round(h)) : h.toFixed(1),
-      unit: 'hours at the board',
+      unit: 'hours',
       when: `Over ${count(r.hours.n, 'live game')} whose start time is known.`,
       show: false,
     });
