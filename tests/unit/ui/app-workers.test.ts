@@ -400,14 +400,28 @@ describe('starting', () => {
     expect(s.loader.sent).toEqual([]);
   });
 
-  it('sends no Lichess sign-in with a lookup when this tab has none, and never with the sample', () => {
-    const p = started('?l=ben', { session: { [TOKEN_KEY]: 'a-token' } });
-    expect(p.loader.sent).toEqual([opening(1, [lichess('ben')], { token: 'a-token' })]);
-    const c = started('?u=anna', { session: { [TOKEN_KEY]: 'a-token' } });
-    // A career with no Lichess account is not given the token.
-    expect((c.loader.sent[0] as ToWorker & { type: 'open' }).token).toBeUndefined();
-    const s = started('?sample', { session: { [TOKEN_KEY]: 'a-token' } });
-    expect((s.sample.sent[0] as ToWorker & { type: 'open' }).token).toBeUndefined();
+  it('sends the Lichess sign-in this tab holds only with a career that has the account it was signed in for, and never with the sample', () => {
+    const kept = { [TOKEN_KEY]: JSON.stringify({ token: 'a-token', name: 'ben' }) };
+    const p = started('?u=anna&l=ben', { session: kept });
+    expect(p.loader.sent).toEqual([
+      opening(1, [chess('anna'), lichess('ben')], { signedIn: { token: 'a-token', name: 'ben' } }),
+    ]);
+    // Lichess reads a username without regard to case.
+    const q = started('?l=ben', {
+      session: { [TOKEN_KEY]: JSON.stringify({ token: 'a-token', name: 'Ben' }) },
+    });
+    expect(opens(q.loader)[0].signedIn).toEqual({ token: 'a-token', name: 'Ben' });
+    // Another player's career is not given it: on Lichess, or on chess.com under the same name.
+    for (const search of ['?l=carol', '?u=ben', '?u=anna']) {
+      const c = started(search, { session: kept });
+      expect(opens(c.loader)).toHaveLength(1);
+      expect(opens(c.loader)[0].signedIn).toBeUndefined();
+    }
+    const s = started('?sample', { session: kept });
+    expect(opens(s.sample)[0].signedIn).toBeUndefined();
+    // Nor is anything this tab holds there that is not a sign-in it wrote.
+    for (const odd of ['a-token', '{"token":"a-token"}', '{"token":"","name":"ben"}', '[]', 'null'])
+      expect(opens(started('?l=ben', { session: { [TOKEN_KEY]: odd } }).loader)[0].signedIn).toBeUndefined();
   });
 });
 
@@ -944,6 +958,39 @@ describe('the keyboard', () => {
     p.el('#strip-cancel').focus();
     p.loader.say(strip(1, { phase: 'trouble' }));
     expect(p.focused()).toBe('strip-try');
+  });
+
+  it('moves from "Sign in with Lichess" to the line’s own button when the offer goes, and never stays on it hidden', () => {
+    const p = started('?l=ben&u=anna');
+    p.loader.say(strip(1, { signIn: 'ben' }));
+    p.el('#sign-in').focus();
+    // The Lichess account is in, and the other account of the career is still loading.
+    p.loader.say(strip(1, { signIn: '' }));
+    expect(p.strip().sign).toBeNull();
+    expect(p.focused()).toBe('strip-cancel');
+    // Stopped while the offer was there.
+    p.loader.say(strip(1, { signIn: 'ben' }));
+    p.el('#sign-in').focus();
+    p.loader.say(strip(1, { phase: 'stopped', signIn: '' }));
+    expect(p.focused()).toBe('strip-resume');
+  });
+
+  it('moves from "Sign in with Lichess" to the top of the report when the line goes away with the offer', () => {
+    const p = started('?l=ben');
+    p.loader.say(report(1, [lichess('ben')], { final: false }));
+    p.loader.say(strip(1, { signIn: 'ben' }));
+    p.el('#sign-in').focus();
+    p.loader.say(report(1, [lichess('ben')]));
+    p.loader.say(strip(1, { phase: 'done', signIn: '' }));
+    expect(p.focused()).toBe('headline');
+  });
+
+  it('stays on "Sign in with Lichess" while the offer stays', () => {
+    const p = started('?l=ben');
+    p.loader.say(strip(1, { signIn: 'ben' }));
+    p.el('#sign-in').focus();
+    p.loader.say(strip(1, { signIn: 'ben', done: 3, total: 12 }));
+    expect(p.focused()).toBe('sign-in');
   });
 
   it('is left where it is when it is not on those buttons', () => {
@@ -1605,10 +1652,37 @@ describe('signing in with Lichess', () => {
     q: 'u=anna&l=ben',
     redirect: SITE,
     client: 'example.test',
+    name: 'ben',
     ...over,
   });
   const back = (search: string, p: Pending | null = pending()): Opened =>
     started(search, { session: p ? { [PKCE_KEY]: JSON.stringify(p) } : {} });
+  /** Back from Lichess with the lines in the page run, and what the visitor did before the app arrived. */
+  const early = (search: string, did: (doc: Document) => void): Opened =>
+    started(search, {
+      session: { [PKCE_KEY]: JSON.stringify(pending()) },
+      before: (doc, window) => {
+        boot(
+          doc,
+          { addEventListener: () => undefined, location: window.location } as Pick<
+            Window,
+            'addEventListener' | 'location'
+          >,
+          () => window.localStorage,
+        );
+        did(doc);
+      },
+    });
+  /** What this tab keeps of a sign-in: the token, and the account it was signed in for. */
+  const saved = (token: string, name = 'ben'): Record<string, string> => ({
+    [TOKEN_KEY]: JSON.stringify({ token, name }),
+  });
+  const held = (p: Opened): unknown => JSON.parse(p.window.sessionStorage.getItem(TOKEN_KEY) ?? 'null');
+  const REFUSED = "Lichess didn't accept the sign-in. The games still load without it, more slowly.";
+  const SAID_NO = 'Not signed in with Lichess. The games load without it, more slowly.';
+  const UNFINISHED = "The Lichess sign-in wasn't finished. The games load without it, more slowly.";
+  const LOST =
+    "The Lichess sign-in couldn't be finished in this tab. Enter the username again: the games load without a sign-in, more slowly.";
 
   it('sends the visitor to Lichess with a challenge made from a secret kept in this tab, and stops the lookup first', async () => {
     const p = started('?u=anna&l=ben&x=1');
@@ -1630,13 +1704,15 @@ describe('signing in with Lichess', () => {
       state: kept.state,
       username: 'ben',
     });
-    // The report to open afterwards is the career, without the rest of the address.
+    // The report to open afterwards is the career, without the rest of the address, and the
+    // account is the one the token will be for.
     expect(kept).toEqual({
       verifier: kept.verifier,
       state: kept.state,
       q: 'u=anna&l=ben',
       redirect: SITE,
       client: 'example.test',
+      name: 'ben',
     });
     // 64 characters of secret and 24 of state, from the 64 that are safe in an address.
     expect(kept.verifier).toMatch(/^[A-Za-z0-9_-]{64}$/);
@@ -1660,29 +1736,46 @@ describe('signing in with Lichess', () => {
       },
     ]);
     p.loader.say({ type: 'signed-in', req: 1, token: 'the-token', message: '' });
-    expect(p.window.sessionStorage.getItem(TOKEN_KEY)).toBe('the-token');
-    expect(p.loader.sent[1]).toEqual(opening(1, [chess('anna'), lichess('ben')], { token: 'the-token' }));
+    // Kept with the account it is for, and sent for that account alone.
+    expect(held(p)).toEqual({ token: 'the-token', name: 'ben' });
+    expect(p.loader.sent[1]).toEqual(
+      opening(1, [chess('anna'), lichess('ben')], { signedIn: { token: 'the-token', name: 'ben' } }),
+    );
     expect(p.status()).toBe('Looking up anna + ben…\u00a0Cancel');
   });
 
-  it('opens the report without a token when Lichess did not accept the code, and says so', () => {
+  it('opens the report without a token when Lichess did not accept the code, and says so where it can be read and heard', () => {
     const p = back('?code=the-code&state=the-state');
-    p.loader.say({
-      type: 'signed-in',
-      req: 1,
-      token: '',
-      message: "Lichess didn't accept the sign-in. The games still load without it, more slowly.",
-    });
+    p.loader.say({ type: 'signed-in', req: 1, token: '', message: REFUSED });
     expect(p.window.sessionStorage.getItem(TOKEN_KEY)).toBeNull();
     expect(p.loader.sent[1]).toEqual(opening(1, [chess('anna'), lichess('ben')]));
-    expect(p.said()).toBe("Lichess didn't accept the sign-in. The games still load without it, more slowly.");
+    expect(p.said()).toBe(REFUSED);
+    // Under the line above the report, beside what the worker says there, while the games load.
+    p.loader.say(strip(1, { signIn: 'ben', note: '3 months were already in this browser.' }));
+    expect(p.strip()).toMatchObject({
+      shown: true,
+      note: `3 months were already in this browser. ${REFUSED}`,
+      sign: 'ben',
+    });
+    p.loader.say(strip(1, { signIn: 'ben' }));
+    expect(p.strip().note).toBe(REFUSED);
+    // Once loading has ended, it has been said.
+    p.loader.say(strip(1, { phase: 'stopped' }));
+    expect(p.strip().note).toBeNull();
   });
 
-  it('opens the report without a token when the visitor said no at Lichess, and says so', () => {
+  it('opens the report without a token when the visitor said no at Lichess, and says so where it can be read and heard', () => {
     const p = back('?error=access_denied&error_description=No&state=the-state');
     expect(p.window.location.search).toBe('?u=anna&l=ben');
     expect(p.loader.sent).toEqual([opening(1, [chess('anna'), lichess('ben')])]);
-    expect(p.said()).toBe('Not signed in with Lichess. The games load without it, more slowly.');
+    expect(p.said()).toBe(SAID_NO);
+    p.loader.say(strip(1, { signIn: 'ben' }));
+    expect(p.strip().note).toBe(SAID_NO);
+    // Said about that lookup only: the next one, "Resume" included, is a lookup of its own.
+    p.loader.say(strip(1, { phase: 'stopped' }));
+    p.click('#strip-resume');
+    p.loader.say(strip(2, { signIn: 'ben' }));
+    expect(p.strip().note).toBeNull();
   });
 
   it('exchanges nothing when the state that came back is not the one this tab sent', () => {
@@ -1691,6 +1784,53 @@ describe('signing in with Lichess', () => {
     expect(p.window.sessionStorage.getItem(PKCE_KEY)).toBeNull();
     const none = back('?code=the-code&state=the-state', null);
     expect(none.loader.sent).toEqual([]);
+  });
+
+  it('exchanges nothing, and says the sign-in cannot be finished, when what this tab kept for it is not what it wrote', () => {
+    const odd = [
+      'not json',
+      '[]',
+      JSON.stringify({ ...pending(), q: '' }),
+      JSON.stringify({ ...pending(), q: 'u=a' }),
+      JSON.stringify({ ...pending(), name: undefined }),
+      JSON.stringify({ ...pending(), name: '' }),
+      JSON.stringify({ ...pending(), verifier: 64 }),
+      JSON.stringify({ ...pending(), redirect: null }),
+    ];
+    for (const value of odd)
+      for (const search of ['?code=the-code&state=the-state', '?error=access_denied&state=the-state']) {
+        const p = started(search, { session: { [PKCE_KEY]: value } });
+        expect(p.loader.sent).toEqual([]);
+        expect(p.status()).toBe(LOST);
+        expect(p.window.location.search).toBe('');
+        expect(p.window.sessionStorage.getItem(PKCE_KEY)).toBeNull();
+      }
+  });
+
+  it('says so when the worker fails before it has finished the sign-in, and "Try again" opens the report without it', () => {
+    const p = back('?code=the-code&state=the-state');
+    p.loader.fail();
+    expect(p.status()).toBe(MISSING);
+    expect(p.window.location.search).toBe('?u=anna&l=ben');
+    p.click('#retry');
+    expect(p.loader.sent.slice(1)).toEqual([opening(1, [chess('anna'), lichess('ben')])]);
+    expect(p.status()).toBe('Looking up anna + ben…\u00a0Cancel');
+    expect(p.said()).toBe(UNFINISHED);
+    p.loader.say(strip(1, { signIn: 'ben' }));
+    expect(p.strip().note).toBe(UNFINISHED);
+    // A token for the sign-in that was given up is given back, and the report stays.
+    p.loader.say({ type: 'signed-in', req: 1, token: 'the-token', message: '' });
+    expect(p.loader.sent.at(-1)).toEqual({ type: 'sign-out', token: 'the-token' });
+    expect(opens(p.loader)).toHaveLength(1);
+    expect(p.window.sessionStorage.getItem(TOKEN_KEY)).toBeNull();
+  });
+
+  it("says so in the browser's own words when the worker stops on an error of its own", () => {
+    const p = back('?code=the-code&state=the-state');
+    p.loader.fail('Uncaught RangeError: x');
+    expect(p.status()).toBe("Couldn't load games. Uncaught RangeError: xTry again");
+    p.click('#retry');
+    expect(opens(p.loader)).toEqual([opening(1, [chess('anna'), lichess('ben')])]);
   });
 
   it('keeps no token that nothing waits for, and gives it back to Lichess', () => {
@@ -1715,6 +1855,59 @@ describe('signing in with Lichess', () => {
     expect(p.status()).toBe('Stopped. Enter a username to start again.');
   });
 
+  it('is given up for a name looked up while it is being finished: that report stays, and the token is given back', () => {
+    const p = back('?code=the-code&state=the-state');
+    p.submit('carol');
+    expect(p.window.location.search).toBe('?u=carol');
+    p.loader.say({ type: 'signed-in', req: 1, token: 'the-token', message: '' });
+    expect(p.window.location.search).toBe('?u=carol');
+    expect(names(p.loader)).toEqual(['carol']);
+    expect(p.loader.sent.at(-1)).toEqual({ type: 'sign-out', token: 'the-token' });
+    expect(p.window.sessionStorage.getItem(TOKEN_KEY)).toBeNull();
+    // A refusal that comes late says nothing about a report it is not for.
+    const q = back('?code=the-code&state=the-state');
+    q.submit('carol');
+    q.loader.say({ type: 'signed-in', req: 1, token: '', message: REFUSED });
+    expect(q.said()).toBe('');
+    expect(names(q.loader)).toEqual(['carol']);
+  });
+
+  it('is given up for a file chosen while it is being finished', () => {
+    const p = back('?code=the-code&state=the-state');
+    const box = p.el<HTMLInputElement>('#pgn');
+    const blob = new Blob(['[White "Anna"]\n\n1. e4 1-0\n']);
+    Object.defineProperty(box, 'files', { configurable: true, value: [blob] });
+    box.dispatchEvent(new p.window.Event('change', { bubbles: true }));
+    p.loader.say({ type: 'signed-in', req: 1, token: 'the-token', message: '' });
+    expect(types(p.loader)).toEqual(['sign-in', 'file', 'sign-out']);
+    expect(p.status()).toBe('Looking up your file…\u00a0Cancel');
+    expect(p.window.sessionStorage.getItem(TOKEN_KEY)).toBeNull();
+  });
+
+  it.each([
+    ['?code=the-code&state=the-state'],
+    ['?error=access_denied&error_description=No&state=the-state'],
+  ])(
+    'is left unfinished when "Cancel" was pressed before the app arrived: the address no longer says the visitor is back, and the secret is forgotten (%s)',
+    (search) => {
+      const p = early(search, (doc) => doc.querySelector<HTMLElement>('#cancel')!.click());
+      expect(p.loader.sent).toEqual([]);
+      expect(p.status()).toBe(STOPPED);
+      expect(p.window.location.search).toBe('');
+      expect(p.window.sessionStorage.getItem(PKCE_KEY)).toBeNull();
+    },
+  );
+
+  it('is left unfinished when a name was looked up before the app arrived: that name is opened, and the secret is forgotten', () => {
+    const p = early('?code=the-code&state=the-state', (doc) => {
+      doc.querySelector<HTMLInputElement>('#user')!.value = 'carol';
+      doc.querySelector<HTMLElement>('#go button')!.click();
+    });
+    expect(p.loader.sent).toEqual([opening(1, [chess('carol')])]);
+    expect(p.window.location.search).toBe('?u=carol');
+    expect(p.window.sessionStorage.getItem(PKCE_KEY)).toBeNull();
+  });
+
   it('says so, and opens nothing, when it comes back from Lichess with a sign-in this tab cannot finish', () => {
     for (const p of [
       back('?code=the-code&state=another-state'),
@@ -1730,12 +1923,14 @@ describe('signing in with Lichess', () => {
   });
 
   it('gives the token back to Lichess once every game is in, and forgets it', () => {
-    const p = started('?l=ben', { session: { [TOKEN_KEY]: 'the-token' } });
+    const p = started('?l=ben', { session: saved('the-token') });
     p.loader.say(strip(1, { phase: 'stopped' }));
     // Stopped is not the end of the download: "Resume" still needs the token.
-    expect(p.window.sessionStorage.getItem(TOKEN_KEY)).toBe('the-token');
+    expect(held(p)).toEqual({ token: 'the-token', name: 'ben' });
     p.click('#strip-resume');
-    expect(p.loader.sent[1]).toEqual(opening(2, [lichess('ben')], { token: 'the-token' }));
+    expect(p.loader.sent[1]).toEqual(
+      opening(2, [lichess('ben')], { signedIn: { token: 'the-token', name: 'ben' } }),
+    );
     p.loader.say(report(2, [lichess('ben')]));
     p.loader.say(strip(2, { phase: 'done' }));
     expect(p.window.sessionStorage.getItem(TOKEN_KEY)).toBeNull();
@@ -1746,7 +1941,7 @@ describe('signing in with Lichess', () => {
   });
 
   it('forgets a token the worker says Lichess no longer takes, and gives nothing back for it', () => {
-    const p = started('?l=ben', { session: { [TOKEN_KEY]: 'the-token' } });
+    const p = started('?l=ben', { session: saved('the-token') });
     p.loader.say({ type: 'signed-out', token: 'the-token' });
     expect(p.window.sessionStorage.getItem(TOKEN_KEY)).toBeNull();
     p.loader.say(report(1, [lichess('ben')]));
@@ -1759,17 +1954,66 @@ describe('signing in with Lichess', () => {
   });
 
   it('keeps a token other than the one the worker says Lichess no longer takes: the visitor has signed in again since', () => {
-    const p = started('?l=ben', { session: { [TOKEN_KEY]: 'a-newer-token' } });
+    const p = started('?l=ben', { session: saved('a-newer-token') });
     p.loader.say({ type: 'signed-out', token: 'the-token' });
-    expect(p.window.sessionStorage.getItem(TOKEN_KEY)).toBe('a-newer-token');
+    expect(held(p)).toEqual({ token: 'a-newer-token', name: 'ben' });
     expect(types(p.loader)).toEqual(['open']);
   });
 
-  it('keeps the token while the career showing has no Lichess account', () => {
-    const p = started('?u=anna', { session: { [TOKEN_KEY]: 'the-token' } });
-    p.loader.say(strip(1, { phase: 'done' }));
-    expect(p.window.sessionStorage.getItem(TOKEN_KEY)).toBe('the-token');
-    expect(types(p.loader)).toEqual(['open']);
+  it('gives the token back as soon as the report showing has no account it was signed in for', () => {
+    const SIGN_OUT = { type: 'sign-out', token: 'the-token' };
+    // The account is taken out of the report.
+    const p = started('?u=anna&l=ben', { session: saved('the-token') });
+    p.loader.say(report(1, [chess('anna'), lichess('ben')], { final: false }));
+    p.click('button.drop[data-drop="lichess:ben"]');
+    expect(p.loader.sent.slice(1)).toEqual([SIGN_OUT, opening(2, [chess('anna')])]);
+    expect(p.window.sessionStorage.getItem(TOKEN_KEY)).toBeNull();
+    // Another report is looked up.
+    const q = started('?l=ben', { session: saved('the-token') });
+    q.submit('carol', 'lichess');
+    expect(q.loader.sent.slice(1)).toEqual([SIGN_OUT, opening(2, [lichess('carol')])]);
+    expect(q.window.sessionStorage.getItem(TOKEN_KEY)).toBeNull();
+    // The page opens on another report, or on the sample.
+    for (const [search, career] of [
+      ['?u=anna', [chess('anna')]],
+      ['?l=carol', [lichess('carol')]],
+    ] as const) {
+      const r = started(search, { session: saved('the-token') });
+      expect(r.loader.sent).toEqual([SIGN_OUT, opening(1, [...career])]);
+      expect(r.window.sessionStorage.getItem(TOKEN_KEY)).toBeNull();
+    }
+    const s = started('?sample', { session: saved('the-token') });
+    expect(s.loader.sent).toEqual([SIGN_OUT]);
+    expect(s.sample.sent).toEqual([opening(1, SAMPLE)]);
+    // Whatever else this tab holds there is forgotten with it, and nothing is sent for it.
+    const odd = started('?u=anna', { session: { [TOKEN_KEY]: 'not a sign-in' } });
+    expect(types(odd.loader)).toEqual(['open']);
+    expect(odd.window.sessionStorage.getItem(TOKEN_KEY)).toBeNull();
+  });
+
+  it('keeps the token while the report showing has the account it was signed in for, whatever is added to it', () => {
+    const p = started('?l=ben', { session: saved('the-token', 'Ben') });
+    p.loader.say(report(1, [lichess('ben')], { final: false }));
+    p.click('#add-open');
+    p.el<HTMLSelectElement>('#add-site').value = 'lichess';
+    p.el<HTMLInputElement>('#add-user').value = 'carol';
+    p.click('#add button[type="submit"]');
+    expect(p.loader.sent.slice(1)).toEqual([
+      opening(2, [lichess('ben'), lichess('carol')], { signedIn: { token: 'the-token', name: 'Ben' } }),
+    ]);
+    expect(held(p)).toEqual({ token: 'the-token', name: 'Ben' });
+  });
+
+  it('gives back a token the tab held already when a new sign-in comes, and keeps the new one', () => {
+    const p = started('?code=the-code&state=the-state', {
+      session: { [PKCE_KEY]: JSON.stringify(pending()), ...saved('an-older-token') },
+    });
+    p.loader.say({ type: 'signed-in', req: 1, token: 'the-token', message: '' });
+    expect(p.loader.sent.slice(1)).toEqual([
+      { type: 'sign-out', token: 'an-older-token' },
+      opening(1, [chess('anna'), lichess('ben')], { signedIn: { token: 'the-token', name: 'ben' } }),
+    ]);
+    expect(held(p)).toEqual({ token: 'the-token', name: 'ben' });
   });
 });
 
@@ -2068,14 +2312,19 @@ describe('what the page leaves a visitor with when what they started cannot go o
       q: 'u=anna&l=ben',
       redirect: SITE,
       client: 'example.test',
+      name: 'ben',
     };
     // A sign-in from another tab, and one whose secret this tab could not keep (storage blocked).
+    // Then addresses that only look like a way back from Lichess: an empty code, error or state.
     for (const p of [
       started('?code=the-code&state=another-state', {
         session: { [PKCE_KEY]: JSON.stringify(theirs) },
         before: painted,
       }),
       started('?code=the-code&state=the-state', { before: painted }),
+      ...['?code=&state=the-state', '?error=&state=the-state', '?code=the-code&state='].map((search) =>
+        started(search, { session: { [PKCE_KEY]: JSON.stringify(theirs) }, before: painted }),
+      ),
     ]) {
       expect(p.loader.sent).toEqual([]);
       expect(p.status()).not.toContain('Looking up your Lichess sign-in');

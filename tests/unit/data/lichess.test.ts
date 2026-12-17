@@ -13,7 +13,13 @@ import {
   LICHESS_POLICY,
   type Client,
 } from '../../../src/data/client.ts';
-import { LICHESS, runsOf, syncLichess } from '../../../src/data/lichess.ts';
+import {
+  LICHESS,
+  runsOf,
+  sameLichessName,
+  syncLichess,
+  type LichessSignIn,
+} from '../../../src/data/lichess.ts';
 import type { Outcome } from '../../../src/data/source.ts';
 import { memoryStore, openStore, type MonthEntry, type Store } from '../../../src/data/store.ts';
 import { lichessPlayers } from '../../../src/fixtures/dev-server.ts';
@@ -80,7 +86,8 @@ async function sync(
     store?: Store;
     feed?: Told;
     stop?: AbortController;
-    token?: string;
+    /** The visitor's sign-in: a token, and the account it was signed in for. */
+    signedIn?: LichessSignIn;
     /** A client of the test's own, in place of the stand-ins'. */
     client?: Client;
   } = {},
@@ -96,7 +103,7 @@ async function sync(
       env,
       (o.stop ?? new AbortController()).signal,
       feed,
-      o.token,
+      o.signedIn,
     ),
   );
   return { end, feed, store: env.store };
@@ -297,7 +304,7 @@ describe('Lichess, as a source of games', () => {
   it('sends a visitor’s token as "Authorization: Bearer" with every request, and is sent the player’s own games at 60 a second', async () => {
     const s = site();
     const token = tokenFor(s.mock, ME);
-    const { end, feed } = await sync(s, ME, { token });
+    const { end, feed } = await sync(s, ME, { signedIn: { token, name: ME } });
     expect(end.value).toEqual({ end: 'done' });
     expect(s.requests.map((r) => r.headers)).toEqual([
       { Authorization: `Bearer ${token}` },
@@ -305,6 +312,36 @@ describe('Lichess, as a source of games', () => {
     ]);
     expect(s.requests[1].pace).toBe(60);
     expect(count(feed.months.values(), 'g')).toBe(300);
+  });
+
+  it('sends the token for the account it was signed in for, however the case of its name is written', async () => {
+    const s = site();
+    const token = tokenFor(s.mock, ME);
+    await sync(s, ME, { signedIn: { token, name: PLAIN.username } });
+    expect(PLAIN.username).not.toBe(ME);
+    expect(s.requests.map((r) => r.headers.Authorization)).toEqual([`Bearer ${token}`, `Bearer ${token}`]);
+    expect(s.requests[1].pace).toBe(60);
+  });
+
+  it('reads two usernames as one account when they differ only in case, as Lichess does', () => {
+    expect(sameLichessName('DrNykterstein', 'drnykterstein')).toBe(true);
+    expect(sameLichessName('ben', 'ben')).toBe(true);
+    expect(sameLichessName('ben', 'ben2')).toBe(false);
+    expect(sameLichessName('ben', '')).toBe(false);
+  });
+
+  it('sends no token with another player’s requests: Lichess is not told whose sign-in looked them up', async () => {
+    const s = site();
+    const token = tokenFor(s.mock, ME);
+    const other = 'synthetic-lichess-800-games';
+    const { end } = await sync(s, other, { signedIn: { token, name: ME } });
+    expect(end.value).toEqual({ end: 'done' });
+    expect(s.requests.map((r) => [r.url.split('?')[0], r.headers])).toEqual([
+      [profileUrl(other), {}],
+      [exportPath(other), { Accept: 'application/x-ndjson' }],
+    ]);
+    // Anyone's games, at 25 a second.
+    expect(s.requests[1].pace).toBe(25);
   });
 
   it('reads the 300-game fixture as the stand-in serves it: 300 standard games and 9 variants, each in the month it was begun in', async () => {
@@ -1148,7 +1185,7 @@ describe('a sign-in Lichess no longer takes', () => {
     const s = site();
     const token = tokenFor(s.mock, ME);
     revoke(s.mock, token);
-    const { end, feed } = await sync(s, ME, { token });
+    const { end, feed } = await sync(s, ME, { signedIn: { token, name: ME } });
     expect(end.value).toEqual({ end: 'done' });
     expect(seen(s)).toEqual([
       [profileUrl(ME), `Bearer ${token}`, 401],
@@ -1175,7 +1212,7 @@ describe('a sign-in Lichess no longer takes', () => {
         return a;
       },
     });
-    const { end, feed } = await sync(s, ME, { token });
+    const { end, feed } = await sync(s, ME, { signedIn: { token, name: ME } });
     expect(end.value).toEqual({ end: 'done' });
     expect(seen(s)).toEqual([
       [profileUrl(ME), `Bearer ${token}`, 200],

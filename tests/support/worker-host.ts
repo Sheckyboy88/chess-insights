@@ -16,6 +16,7 @@ import {
   type Fetch,
   type FetchInit,
 } from '../../src/data/client.ts';
+import type { LichessSignIn } from '../../src/data/lichess.ts';
 import type { FromWorker, ReportParts, Strip, ToWorker } from '../../src/data/protocol.ts';
 import { memoryStore, type Store } from '../../src/data/store.ts';
 import { createMockApi, type MockApi, type MockPlayer } from '../../src/fixtures/mock-api.ts';
@@ -296,7 +297,7 @@ export const open = (
   id: number,
   career: Account[],
   now: number,
-  more: { f?: Filters; force?: boolean; token?: string } = {},
+  more: { f?: Filters; force?: boolean; signedIn?: LichessSignIn } = {},
 ): ToWorker => ({
   type: 'open',
   id,
@@ -304,7 +305,7 @@ export const open = (
   now,
   f: { ...(more.f ?? ALL) },
   ...(more.force ? { force: true } : {}),
-  ...(more.token ? { token: more.token } : {}),
+  ...(more.signedIn ? { signedIn: { ...more.signedIn } } : {}),
 });
 
 export type Report = Extract<FromWorker, { type: 'report' }> & ReportParts;

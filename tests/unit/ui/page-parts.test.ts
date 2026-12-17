@@ -6,6 +6,7 @@
 // on both sides of each worker.
 
 import { describe, expect, it } from 'vitest';
+import { PKCE_KEY } from '../../../src/ui/sign-in.ts';
 import { newProfile, type Profile } from '../../support/browser.ts';
 import {
   act,
@@ -79,6 +80,38 @@ describe('the worker that loads accounts does not arrive', () => {
     const page = await opened({ url: `${SITE}?sample`, workerMissing: { which: 'loader', times: 1 } });
     expect(text(page, '#who h2')).toBe('Sample Player');
     expect(status(page)).toBe('');
+  });
+
+  it('back from Lichess, says so in place of looking up the sign-in for ever, and "Try again" opens the report without it', async () => {
+    const page = openPage({
+      url: `${SITE}?code=the-code&state=the-state`,
+      script: 'late',
+      workerMissing: { which: 'loader', times: 1 },
+    });
+    page.window.sessionStorage.setItem(
+      PKCE_KEY,
+      JSON.stringify({
+        verifier: 'v'.repeat(64),
+        state: 'the-state',
+        q: `u=${U300}`,
+        redirect: SITE,
+        client: 'x',
+        name: 'someone',
+      }),
+    );
+    expect(status(page)).toBe('Looking up your Lichess sign-in…\u00a0Cancel');
+    page.arrive!();
+    await page.clock.runAll();
+    expect(status(page)).toBe(MISSING);
+    expect(page.requests).toEqual([]);
+    await act(page, (p) => ui.click(p, '#retry'));
+    expect(status(page)).toBe('');
+    expect(text(page, '#who h2')).toBe(U300);
+    expect(page.requests).toHaveLength(ALL_300);
+    expect(page.window.location.search).toBe(`?u=${U300}`);
+    // While the games loaded, the line above the report said why they loaded without the sign-in.
+    expect(page.seen.some((s) => s.includes("The Lichess sign-in wasn't finished."))).toBe(true);
+    expect(page.errors).toEqual([]);
   });
 });
 

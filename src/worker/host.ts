@@ -20,7 +20,7 @@ import { keyOf, sameCareer, type Account } from '../data/accounts.ts';
 import { pause, pauseOn, unpause, type Breaker } from '../data/breaker.ts';
 import { syncChessCom } from '../data/chesscom.ts';
 import { Failed, type Client, type Waiting } from '../data/client.ts';
-import { syncLichess } from '../data/lichess.ts';
+import { syncLichess, type LichessSignIn } from '../data/lichess.ts';
 import { readFile, type FilePlan } from '../data/pgn-upload.ts';
 import type { EngineGame, FromWorker, ToWorker } from '../data/protocol.ts';
 import { cleanProfile, type Feed, type Outcome, type SourceEnv } from '../data/source.ts';
@@ -107,7 +107,8 @@ interface Job {
   /** The visitor's clock when last asked, in ms: the filters' periods count back from it. */
   now: number;
   force: boolean;
-  token?: string;
+  /** The visitor's Lichess sign-in, for the account it was signed in for (`syncLichess` keeps to that). */
+  signedIn?: LichessSignIn;
   ac: AbortController;
   /** One controller per site, stopped when that site is paused, so its other accounts stop too. */
   sites: Map<Site, AbortController>;
@@ -247,7 +248,7 @@ export function createHost(
     j.stripAt = env!.now();
     const { games } = gamesOf(j);
     const signIn = j.running
-      ? (j.career.find((a) => a.site === 'lichess' && held.get(keyOf(a))?.state === 'loading' && !j.token)
+      ? (j.career.find((a) => a.site === 'lichess' && held.get(keyOf(a))?.state === 'loading' && !j.signedIn)
           ?.name ?? '')
       : '';
     post({
@@ -448,9 +449,9 @@ export function createHost(
       },
       signedOut: () => {
         // Said once a lookup, however many of its accounts find it out.
-        if (!j.token) return;
-        post({ type: 'signed-out', token: j.token });
-        j.token = undefined;
+        if (!j.signedIn) return;
+        post({ type: 'signed-out', token: j.signedIn.token });
+        j.signedIn = undefined;
         j.signedOut = true;
         j.say = SIGNED_OUT;
         sendStrip(j);
@@ -546,7 +547,7 @@ export function createHost(
               senv,
               site$.signal,
               feedFor(j, h),
-              j.token,
+              j.signedIn,
             );
     } catch (err) {
       if (h.by !== j) return;
@@ -616,7 +617,7 @@ export function createHost(
       cur.id = m.id;
       cur.f = { ...m.f };
       cur.now = m.now;
-      if (m.token) cur.token = m.token;
+      if (m.signedIn) cur.signedIn = m.signedIn;
       sendStrip(cur);
       if (cur.drawn) draw(cur);
       return;
@@ -633,7 +634,7 @@ export function createHost(
       f: { ...m.f },
       now: m.now,
       force: !!m.force,
-      token: m.token,
+      signedIn: m.signedIn,
       ac: new AbortController(),
       sites: new Map(),
       running: false,

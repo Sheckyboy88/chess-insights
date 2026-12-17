@@ -10,6 +10,7 @@
 import { askedFor, cleanName, isName, PARAM } from '../data/accounts.ts';
 import { labelOf, readRecent, recentHtml } from './recent.ts';
 import { sampleLookupHtml } from './sample-html.ts';
+import { returned } from './sign-in.ts';
 import { badUsernameHtml, lookingUpHtml, pageBrokenHtml, stoppedHtml } from './status-html.ts';
 
 type Store = Pick<Storage, 'getItem'>;
@@ -161,9 +162,9 @@ export function takePage(doc: Document): Held {
 /** Everything the inlined lines paint. `storage` is a function because touching localStorage can throw. */
 export function firstPaint(doc: Document, search: string, storage: () => Store): void {
   paintRecent(doc, { getItem: (k) => storage().getItem(k) });
-  const q = new URLSearchParams(search);
-  // Back from signing in with Lichess: the app finishes the sign-in, then opens the report.
-  if (q.has('state') && (q.has('code') || q.has('error'))) {
+  // Back from signing in with Lichess: the app finishes the sign-in, then opens the report. The
+  // address is read as the app reads it, so that this is never said of a sign-in it will not finish.
+  if (returned(search)) {
     paintLoading(doc, lookingUpHtml('your Lichess sign-in'));
     return;
   }

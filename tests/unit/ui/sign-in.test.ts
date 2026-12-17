@@ -5,7 +5,17 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { pkceChallenge } from '../../../src/fixtures/mock-lichess.ts';
-import { authorize, base64url, PKCE_KEY, randomText, returned, TOKEN_KEY } from '../../../src/ui/sign-in.ts';
+import {
+  authorize,
+  base64url,
+  PKCE_KEY,
+  randomText,
+  readPending,
+  readSignIn,
+  returned,
+  signInText,
+  TOKEN_KEY,
+} from '../../../src/ui/sign-in.ts';
 
 const ABC = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
 
@@ -85,12 +95,14 @@ describe('the address that sends a visitor to Lichess', () => {
     ]);
     // 64 letters of secret, then 24 of state.
     expect(r.asked).toEqual([64, 24]);
+    // What is kept for the way back: with the account signed in for, which its token is used for alone.
     expect(pending).toEqual({
       verifier,
       state,
       q: 'u=anna&l=ben',
       redirect: 'https://example.test:8443/chess-insights/',
       client: 'example.test:8443',
+      name: 'ben',
     });
   });
 
@@ -131,5 +143,66 @@ describe('the address a visitor comes back from Lichess to', () => {
     ['', null],
   ])('"%s" is %o', (search, back) => {
     expect(returned(search)).toEqual(back);
+  });
+});
+
+describe('what this tab keeps while the visitor is at Lichess', () => {
+  const kept = {
+    verifier: 'v'.repeat(64),
+    state: 'S'.repeat(24),
+    q: 'u=anna&l=ben',
+    redirect: 'https://example.test/',
+    client: 'example.test',
+    name: 'ben',
+  };
+
+  it('is read back as it was written', async () => {
+    const { pending } = await authorize(
+      crypto(bytes(1, 2, 3)),
+      'https://example.test/?l=ben',
+      'https://lichess.org',
+      'ben',
+      'l=ben',
+    );
+    expect(readPending(JSON.stringify(pending))).toEqual(pending);
+    expect(readPending(JSON.stringify({ ...kept, other: 1 }))).toEqual(kept);
+  });
+
+  it.each([
+    ['nothing', null],
+    ['empty', ''],
+    ['not JSON', '{"verifier"'],
+    ['a list', JSON.stringify([kept])],
+    ['without a name', JSON.stringify({ ...kept, name: undefined })],
+    ['with an empty name', JSON.stringify({ ...kept, name: '' })],
+    ['with a secret that is not text', JSON.stringify({ ...kept, verifier: 7 })],
+    ['without a state', JSON.stringify({ ...kept, state: '' })],
+    ['without the report to open', JSON.stringify({ ...kept, q: null })],
+    ['without the address to come back to', JSON.stringify({ ...kept, redirect: undefined })],
+    ['without the client', JSON.stringify({ ...kept, client: 3 })],
+  ])('is nothing this page wrote when it is %s', (_what, text) => {
+    expect(readPending(text)).toBeNull();
+  });
+});
+
+describe('what this tab keeps of a sign-in', () => {
+  it('is the token and the account it was signed in for, read back as they were written', () => {
+    const text = signInText({ token: 'lio_abc', name: 'ben' });
+    expect(JSON.parse(text)).toEqual({ token: 'lio_abc', name: 'ben' });
+    expect(readSignIn(text)).toEqual({ token: 'lio_abc', name: 'ben' });
+  });
+
+  it.each([
+    ['nothing', null],
+    ['empty', ''],
+    ['a token alone, not as this page writes one', 'lio_abc'],
+    ['a token without its account', '{"token":"lio_abc"}'],
+    ['an account without a token', '{"name":"ben"}'],
+    ['an empty token', '{"token":"","name":"ben"}'],
+    ['an empty account', '{"token":"lio_abc","name":""}'],
+    ['a token that is not text', '{"token":1,"name":"ben"}'],
+    ['a list', '[{"token":"lio_abc","name":"ben"}]'],
+  ])('is no sign-in when it is %s', (_what, text) => {
+    expect(readSignIn(text)).toBeNull();
   });
 });

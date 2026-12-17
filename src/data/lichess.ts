@@ -16,8 +16,10 @@
 //
 // Lichess asks for one request at a time and, after a 429, a minute's wait. The client keeps to
 // both. Its export sends a set number of games a second, more of a player's own games to a player
-// who has signed in (docs/DATA.md has Lichess's figures), so a token is used when there is one. A
-// token Lichess no longer takes (a 401) is dropped at once, and the request made again without it.
+// who has signed in (docs/DATA.md has Lichess's figures), so a token is used when there is one, for
+// the account it was signed in for and no other: a token sent with another player's requests would
+// tell Lichess whose account looked that player up. A token Lichess no longer takes (a 401) is
+// dropped at once, and the request made again without it.
 
 import type { LichessGame, LichessUser } from '../core/lichess-types.ts';
 import { fromLichess } from '../core/record.ts';
@@ -29,6 +31,16 @@ import { inOrder, keep, type Feed, type Outcome, type SourceEnv } from './source
 
 /** Lichess, or a stand-in for it: where its API and its sign-in live. */
 export const LICHESS = 'https://lichess.org';
+
+/** The visitor's sign-in with Lichess: a token, and the account it was signed in for. */
+export interface LichessSignIn {
+  token: string;
+  /** The username the visitor signed in for, as the page had it. */
+  name: string;
+}
+
+/** Whether two usernames are one Lichess account. Lichess reads a username without regard to case. */
+export const sameLichessName = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 
 /**
  * The earliest time Lichess's export takes for `since` and `until`, in ms: 70 ms after the start
@@ -87,8 +99,9 @@ async function* lines(body: ReadableStream<Uint8Array>): AsyncGenerator<string> 
 
 /**
  * Bring an account up to date. `name` is the username in lower case; `site` is Lichess's address
- * or a stand-in's. `have` holds the months this browser has. `token` is the visitor's sign-in, if
- * any. Rejects with an AbortError when the signal stops it.
+ * or a stand-in's. `have` holds the months this browser has. `signedIn` is the visitor's sign-in,
+ * if any: its token goes with the requests only when this is the account it was signed in for.
+ * Rejects with an AbortError when the signal stops it.
  */
 export async function syncLichess(
   name: string,
@@ -97,10 +110,13 @@ export async function syncLichess(
   env: SourceEnv,
   signal: AbortSignal,
   feed: Feed,
-  token?: string,
+  signedIn?: LichessSignIn,
 ): Promise<Outcome> {
   const account = `lichess:${name}`;
-  let auth: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+  let auth: Record<string, string> =
+    signedIn?.token && sameLichessName(signedIn.name, name)
+      ? { Authorization: `Bearer ${signedIn.token}` }
+      : {};
   /**
    * Make a request, and when Lichess answers 401 to one that carried the token, forget the token
    * and make it again at once without it. A 401 to a request without a token is an error, as before.

@@ -9,15 +9,26 @@
 
 import type { ArchivePlayer, Filters, GameRecord, RatingStats } from '../core/types.ts';
 import type { Account } from './accounts.ts';
+import type { LichessSignIn } from './lichess.ts';
 
 export type ToWorker =
   /**
    * Show a career: what this browser has kept of it at once, then what the sites add, newest
    * first. Asking again for the career that is showing carries on where it stopped. `force`
-   * asks a site that said to wait (the visitor pressed "Try now"). `token` is the visitor's
-   * Lichess sign-in, used for this lookup only and never kept by the worker.
+   * asks a site that said to wait (the visitor pressed "Try now"). `signedIn` is the visitor's
+   * Lichess sign-in, sent only with a career that has the account it was signed in for. Its token
+   * goes with that account's requests and no other's, for this lookup only, and the worker never
+   * keeps it.
    */
-  | { type: 'open'; id: number; career: Account[]; now: number; f: Filters; force?: boolean; token?: string }
+  | {
+      type: 'open';
+      id: number;
+      career: Account[];
+      now: number;
+      f: Filters;
+      force?: boolean;
+      signedIn?: LichessSignIn;
+    }
   /** Stop asking the sites. What has loaded stays, and the report is drawn from it. */
   | { type: 'stop'; id: number }
   /** Draw the report again, for these filters. */

@@ -316,6 +316,14 @@ describe('before the first paint', () => {
     expect(state()).toEqual(HOME);
   });
 
+  it.each([['?code=&state=xyz'], ['?error=&state=xyz'], ['?code=abc&state='], ['?code=&error=&state=xyz']])(
+    'reads an address with an empty code, error or state as no sign-in, as the app does: %s',
+    (search) => {
+      firstPaint(doc, search, holding());
+      expect(state()).toEqual(HOME);
+    },
+  );
+
   it('says so when a link carries something that is not a username, and leaves the home page up', () => {
     firstPaint(doc, '?u=not%20a%20name', holding());
     expect(state()).toEqual({ ...HOME, status: "That doesn't look like a chess.com username." });

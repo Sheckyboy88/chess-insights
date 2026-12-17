@@ -287,6 +287,13 @@ test.describe('signing in with Lichess', () => {
     await expect(page.locator('#say')).toHaveText(
       'Not signed in with Lichess. The games load without it, more slowly.',
     );
+    // And shown, where a visitor who does not use a screen reader reads it: under the line above
+    // the report, beside the offer to sign in again, while the games load.
+    await expect(page.locator('#strip-note')).toBeVisible();
+    await expect(page.locator('#strip-note')).toContainText(
+      'Not signed in with Lichess. The games load without it, more slowly.',
+    );
+    await expect(page.locator('#strip-sign')).toBeVisible();
     release();
     await reportDone(page, 60_000);
     await expect(page).toHaveURL(`${NEW}?l=${name}`);
