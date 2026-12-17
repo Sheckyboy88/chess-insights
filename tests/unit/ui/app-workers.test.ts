@@ -1084,6 +1084,16 @@ describe('the report as the worker writes it', () => {
     expect(p.doc.querySelector('#sample-note')).toBeNull();
   });
 
+  it('counts in the note above a sample report the games the report has now', () => {
+    const p = started('?sample');
+    p.sample.say(sampleReport(1, { final: false, games: GAMES.slice(0, 1) }));
+    expect(p.el('#sample-note').textContent).toContain('Its 1 games are synthetic');
+    p.sample.say(sampleReport(1));
+    expect(p.doc.querySelectorAll('#sample-note')).toHaveLength(1);
+    expect(p.el('#sample-note').textContent).toContain('Its 3 games are synthetic');
+    expect(p.el('#report').firstElementChild!.id).toBe('sample-note');
+  });
+
   it('is never remembered when it is the sample', () => {
     const p = started('?sample');
     p.sample.say(sampleReport(1));
@@ -1227,6 +1237,28 @@ describe('adding an account to the report', () => {
     p.click('#add-close');
     expect(p.el('#add').hidden).toBe(true);
     expect(p.el('#add-open').getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('still says that it is open when the top of the report is drawn again around its button', () => {
+    const p = started('?u=anna');
+    p.loader.say(report(1, 'Anna', { final: false, games: GAMES.slice(0, 1) }));
+    p.click('#add-open');
+    // More games have come in: the line at the top of the report is new, and so is the button.
+    p.loader.say(report(1, 'Anna', { final: false }));
+    expect(p.el('#add').hidden).toBe(false);
+    expect(p.el('#add-open').getAttribute('aria-expanded')).toBe('true');
+    p.click('#add-close');
+    p.loader.say(report(1, 'Anna'));
+    expect(p.el('#add-open').getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('gives the keyboard back to its button when it is closed from inside', () => {
+    const p = showing();
+    p.click('#add-open');
+    expect(p.focused()).toBe('add-user');
+    p.el('#add-close').focus();
+    p.click('#add-close');
+    expect(p.focused()).toBe('add-open');
   });
 
   it('adds the account and opens the bigger report over the one showing, which stays until it comes', () => {
@@ -1450,6 +1482,28 @@ describe('the engine check', () => {
     p.loader.say({ type: 'moves-error', req: 8, message: 'x' });
     await settle();
     expect(p.all()).toBe(before);
+  });
+
+  it('keeps a finished check while the report around it is drawn again from part of the games', async () => {
+    const p = started('?u=anna');
+    p.loader.say(report(1, 'Anna'));
+    p.click('#eng-go');
+    await settle();
+    p.loader.say({ type: 'moves', req: 1, games: [loss()] });
+    await settle();
+    expect(p.doc.querySelectorAll('#eng .eg')).toHaveLength(1);
+    // An account is added: the bigger report comes in parts.
+    p.click('#add-open');
+    p.el<HTMLInputElement>('#add-user').value = 'ben';
+    p.el('#add button[type="submit"]').click();
+    const more = sessions([...GAMES, record({ r: 0, n: 40, t: Date.UTC(2026, 10, 6, 12) / 1000 })]).games;
+    const career = [chess('anna'), chess('ben')];
+    p.loader.say(report(2, career, { final: false, games: more.slice(0, 3) }));
+    expect(p.doc.querySelectorAll('#eng .eg')).toHaveLength(1);
+    // Once every game is in, the report is drawn whole, with an engine check of its own games.
+    p.loader.say(report(2, career, { games: more }));
+    expect(p.doc.querySelector('#eng .eg')).toBeNull();
+    expect(p.doc.querySelector('#eng-go')).not.toBeNull();
   });
 });
 
