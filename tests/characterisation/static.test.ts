@@ -238,7 +238,7 @@ describe('the addresses the site knows', () => {
     /\.(ts|css|html)$/.test(p),
   );
 
-  it('are chess.com, and two links a visitor may follow', () => {
+  it('are chess.com, Lichess, and two links a visitor may follow', () => {
     const hosts = new Set<string>();
     for (const path of shipped)
       for (const m of read(path).matchAll(/https?:\\?\/\\?\/([A-Za-z0-9.\\-]+)/g))
@@ -248,6 +248,8 @@ describe('the addresses the site knows', () => {
       'api.chess.com',
       // A link in the footer, to the engine's source.
       'github.com',
+      // The address of a game read from Lichess, kept as its key. Nothing is fetched from it yet.
+      'lichess.org',
       // Links to a player's profile and to a game, and the pattern that allows no other.
       'www.chess.com',
       // The name of the SVG format, inside the icon. Nothing is fetched from it.
