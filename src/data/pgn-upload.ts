@@ -73,6 +73,9 @@ async function eachGame(
     for (const g of reader.push(decoder.decode(bytes, { stream: true }))) onGame(g);
     await env.breathe();
   }
+  // A "stop" heard in the pause after the last piece counts too: for a file of under a megabyte,
+  // that pause is the only one in the second reading.
+  if (signal.aborted) throw new DOMException('The reading was stopped.', 'AbortError');
   for (const g of reader.push(decoder.decode())) onGame(g);
   for (const g of reader.end()) onGame(g);
 }
