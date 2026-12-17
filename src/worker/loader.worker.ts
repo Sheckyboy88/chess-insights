@@ -26,15 +26,28 @@ const CHESS_COM_API = 'https://api.chess.com/pub';
 // requests to chess.com or Lichess, and this makes that the default. A build has no stand-ins.
 const mockChessCom = import.meta.env.VITE_API_BASE;
 const mockLichess = import.meta.env.VITE_LICHESS_BASE;
-const ask: Fetch = (url, init) => fetch(url, init);
+/** The browser's fetch: the one place this worker asks the network for anything. */
+const net = (url: string, init: RequestInit): Promise<Response> => fetch(url, init);
+const ask: Fetch = net;
 const request = mockChessCom ? sameOriginOnly(ask, self.location.href) : ask;
 
-/** Which site an address is on. The two stand-ins share the development server, and are told apart by their paths. */
+/** Where each site is asked: the site itself, or in development its stand-in. */
+const chessCom = mockChessCom || CHESS_COM_API;
+const lichess = mockLichess || LICHESS;
+
+/**
+ * Which site an address is on, by where that site is asked. In development both stand-ins are
+ * on the development server, so the server's own name would put them in one line.
+ */
 const hostOf = (url: string): string => {
-  const u = new URL(url, self.location.href);
-  if (u.pathname.startsWith('/mock-lichess')) return 'lichess.org';
-  if (u.pathname.startsWith('/mock-api')) return 'api.chess.com';
-  return u.host;
+  const href = new URL(url, self.location.href).href;
+  const under = (base: string): boolean => {
+    const b = new URL(base, self.location.href).href;
+    return href === b || href.startsWith(b.endsWith('/') ? b : `${b}/`);
+  };
+  if (under(lichess)) return 'lichess.org';
+  if (under(chessCom)) return 'api.chess.com';
+  return new URL(href).host;
 };
 
 const store = lazyStore(openStore(self as unknown as IdbEnv));
@@ -51,7 +64,7 @@ const env: HostEnv = {
     policy: (host) => (host === 'lichess.org' ? LICHESS_POLICY : CHESS_COM_POLICY),
     // Did the site's own server answer? Then the browser is online, and the trouble is the other site's.
     probe: () =>
-      fetch(self.location.href, { method: 'HEAD', cache: 'no-store' }).then(
+      net(self.location.href, { method: 'HEAD', cache: 'no-store' }).then(
         () => true,
         () => false,
       ),
@@ -61,8 +74,8 @@ const env: HostEnv = {
   sleep,
   setTimeout: (fn, ms) => setTimeout(fn, ms),
   clearTimeout: (id) => clearTimeout(id as ReturnType<typeof setTimeout>),
-  chessCom: mockChessCom || CHESS_COM_API,
-  lichess: mockLichess || LICHESS,
+  chessCom,
+  lichess,
   read: (file, start, end) => Promise.resolve(new FileReaderSync().readAsArrayBuffer(file.slice(start, end))),
 };
 
