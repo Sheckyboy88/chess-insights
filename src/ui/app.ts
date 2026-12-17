@@ -86,7 +86,7 @@ interface Look {
   /** When it was asked for, for the console line. */
   asked: number;
   /** A file being read, to start a report of its own (`add` false) or to join the one showing. */
-  file?: { add: boolean };
+  file?: { add: boolean; blob: Blob };
   /** The last line the worker sent above the report. */
   strip: Strip | null;
   /** The worker has said its last word on it. */
@@ -282,11 +282,12 @@ export function startApp(env: AppEnv): void {
       sample: false,
       send: sendLoader,
       asked: env.now(),
-      file: { add },
+      file: { add, blob: file },
       strip: null,
       ended: false,
     };
     if (!add) paintLoading(doc, lookingUpHtml('your file'));
+    else $('#status')!.hidden = true;
     sendLoader({ type: 'file', id: look.id, file, now: env.now() });
   }
 
@@ -653,7 +654,9 @@ export function startApp(env: AppEnv): void {
     } else if (t.id === 'strip-resume' && look) start(look.career, look.sample, { keep: true });
     else if (t.id === 'strip-try' && look) start(look.career, look.sample, { keep: true, force: true });
     else if (t.id === 'retry') {
-      if (look?.sample) start(SAMPLE_CAREER, true, { force: true });
+      // A file whose worker failed is read again: the page still has it.
+      if (look?.file) readFile(look.file.blob, look.file.add);
+      else if (look?.sample) start(SAMPLE_CAREER, true, { force: true });
       else if (look && look.career.length) start(look.career, false, { force: true });
       else {
         const site = formSite(doc);
