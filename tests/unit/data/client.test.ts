@@ -178,8 +178,13 @@ const isStop = (e: unknown): boolean => e instanceof DOMException && e.name === 
 
 describe('the waits', () => {
   it('are the ones each site asks for', () => {
-    expect(CHESS_COM_POLICY).toEqual({ retry: [1000, 2000, 4000], slowDown: [2000, 4000, 8000, 16000] });
-    expect(LICHESS_POLICY).toEqual({ retry: [1000, 2000, 4000], slowDown: [60000] });
+    expect(CHESS_COM_POLICY).toEqual({
+      retry: [1000, 2000, 4000],
+      slowDown: [2000, 4000, 8000, 16000],
+      least: 0,
+    });
+    // Lichess's minute is the least it waits after a 429, whatever Retry-After says.
+    expect(LICHESS_POLICY).toEqual({ retry: [1000, 2000, 4000], slowDown: [60000], least: 60000 });
   });
 
   it('are chosen by the host of each address', async () => {
@@ -347,6 +352,21 @@ describe('a site that is busy or silent', () => {
     expect(n.waits).toEqual([60000]);
     expect(n.fetched).toHaveLength(2);
   });
+
+  it.each([
+    ['7', 60_000],
+    ['0', 60_000],
+    ['59', 60_000],
+    ['90', 90_000],
+  ])(
+    'never waits less than the minute Lichess asks for after a 429: a Retry-After of "%s" seconds is a wait of %d ms',
+    async (value, ms) => {
+      const n = net((_url, nth) => (nth === 1 ? answer(429, '', { 'Retry-After': value }) : ok({})));
+      await end(n, createClient(n.deps).json(EXPORT, { signal: live() }));
+      expect(n.waits).toEqual([ms]);
+      expect(n.fetched.map(([at]) => at)).toEqual([0, ms]);
+    },
+  );
 
   it('waits as long as Retry-After says, for that attempt, and goes on down its list after', async () => {
     const n = net((_url, nth) => (nth === 1 ? answer(429, '', { 'Retry-After': '7' }) : answer(429)));

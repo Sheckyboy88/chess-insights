@@ -96,10 +96,20 @@ export interface Policy {
   retry: readonly number[];
   /** Waits after a 429, in ms. chess.com: [2000, 4000, 8000, 16000]. Lichess asks for a full minute: [60000]. */
   slowDown: readonly number[];
+  /**
+   * The shortest wait after a 429, in ms, whatever Retry-After says. Lichess asks for a full
+   * minute: 60000, so a shorter Retry-After never cuts it. chess.com gives no figure: 0, and a
+   * Retry-After takes the place of the wait it comes with.
+   */
+  least: number;
 }
 
-export const CHESS_COM_POLICY: Policy = { retry: [1000, 2000, 4000], slowDown: [2000, 4000, 8000, 16000] };
-export const LICHESS_POLICY: Policy = { retry: [1000, 2000, 4000], slowDown: [60000] };
+export const CHESS_COM_POLICY: Policy = {
+  retry: [1000, 2000, 4000],
+  slowDown: [2000, 4000, 8000, 16000],
+  least: 0,
+};
+export const LICHESS_POLICY: Policy = { retry: [1000, 2000, 4000], slowDown: [60000], least: 60000 };
 
 export interface ClientDeps {
   fetch: Fetch;
@@ -184,7 +194,7 @@ function hostOf(url: string): string {
   }
 }
 
-/** Retry-After as a wait in ms, when it is a whole number of seconds and no more than five minutes. */
+/** Retry-After as a wait in ms, when it is a whole number of seconds and no more than five minutes. A policy can make a wait longer (`least`). */
 function retryAfter(a: Answer): number | undefined {
   const s = a.headers.get('Retry-After');
   return s != null && /^\s*\d+\s*$/.test(s) && +s <= 300 ? +s * 1000 : undefined;
@@ -330,6 +340,7 @@ export function createClient(deps: ClientDeps): Client {
           throw new Failed(trouble, status, url, connection);
         }
         if (wait === undefined) wait = waits[i];
+        if (slow) wait = Math.max(wait, policy.least);
         if (ask.onWait) ask.onWait({ trouble, ms: wait, attempt });
         await race(deps.sleep(wait, signal), signal);
       }
