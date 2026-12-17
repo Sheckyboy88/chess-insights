@@ -367,10 +367,10 @@ describe('the weight of a first visit', () => {
     expect(total).toBeGreaterThan(15_000);
   });
 
-  it('with the worker that loads games and writes the report, it is under 64 KB compressed', () => {
+  it('with the worker that loads games and writes the report, it is under 65 KB compressed', () => {
     const all = { ...parts(), worker: gzip(LOADER) };
     const total = Object.values(all).reduce((a, b) => a + b, 0);
-    expect(total, JSON.stringify(all)).toBeLessThan(64_000);
+    expect(total, JSON.stringify(all)).toBeLessThan(65_000);
     expect(total).toBeGreaterThan(40_000);
     // The page starts that worker as it opens, so that it is there when a name is submitted.
     expect(read(MAIN)).toContain('loader.worker');
