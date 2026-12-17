@@ -385,6 +385,8 @@ export function startApp(env: AppEnv): void {
     else if (!note) $('#who')!.insertAdjacentHTML('beforebegin', sampleBannerHtml(m.games));
     else if (note.outerHTML !== sampleBannerHtml(m.games)) note.outerHTML = sampleBannerHtml(m.games);
     write('#who', m.who);
+    // The worker writes the button that opens the form as closed: say whether it is open.
+    $('#add-open')?.setAttribute('aria-expanded', String($('#add')?.hidden === false));
     write('#filters', m.filters);
     state.f.tc = m.tc;
     const engineOpen = !!$('#eng')?.querySelector('.prog,.err,ol,table');
