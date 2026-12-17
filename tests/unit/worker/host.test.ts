@@ -691,12 +691,11 @@ describe('a site that asks this browser to slow down', () => {
     const end = strips(h.posted).at(-1)!;
     await w.clock.advance(PAUSE_MS['slow-down'] - 1000);
     for (const again of [h, w.host()]) {
+      const at = w.clock.time;
       await lookUp(w, again, 2, [BUSY]);
-      expect(strips(again.posted, 2).at(-1)).toMatchObject({
-        phase: 'trouble',
-        title: end.title,
-        note: end.note,
-      });
+      expect(strips(again.posted, 2).at(-1)).toMatchObject({ phase: 'trouble', title: end.title, at });
+      // It says why again. The wait it names is the whole pause, whatever is left of it, and is not held here.
+      expect(strips(again.posted, 2).at(-1)!.note).toMatch(/^It went on answering 429, too many requests/);
     }
     expect(w.requests).toHaveLength(asked);
   });
