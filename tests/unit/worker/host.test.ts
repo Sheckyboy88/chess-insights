@@ -867,6 +867,30 @@ describe('months that fail', () => {
     expect(await pauseOn(w.store, 'chess.com', w.clock.time)).toBeNull();
   });
 
+  it("because nothing answers part-way through, not even the page's own server, say this browser seems to be offline, pause no site, and blame no month on chess.com", async () => {
+    const w = world({
+      chessCom: [
+        like300('offline-player', (what, m) => (what === 'month' && m! <= '2026/10' ? 'network' : null)),
+      ],
+      probe: () => Promise.resolve(false),
+    });
+    const h = w.host();
+    await lookUp(w, h, 1, [onChessCom('offline-player')]);
+    // December and November came. October got no answer, and nothing more was asked.
+    expect(paths(w.requests).slice(4)).toEqual(Array<string>(4).fill('/player/offline-player/games/2026/10'));
+    expect(strips(h.posted).at(-1)).toMatchObject({
+      phase: 'trouble',
+      title: 'This browser seems to be offline',
+      note: 'Try again once it is back online.',
+    });
+    expect(await pauseOn(w.store, 'chess.com', w.clock.time)).toBeNull();
+    const last = reports(h.posted).at(-1)!;
+    expect(warning(last)).not.toContain("Couldn't load");
+    expect(warning(last)).toContain(
+      "10 months of offline-player on chess.com haven't loaded, so their games are missing.",
+    );
+  });
+
   it("because chess.com alone does not answer, while the page's own server does, pause chess.com for a few minutes", async () => {
     const w = world({
       chessCom: [like300('silent-player', () => 'network')],

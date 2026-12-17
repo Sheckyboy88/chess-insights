@@ -389,6 +389,37 @@ describe('a month that cannot be loaded', () => {
     expect(feed.order).toHaveLength(9);
   });
 
+  it('ends the download at once when it gets no answer and neither does the site’s own server: the browser is offline, so the month is not counted as failed', async () => {
+    const s = site(
+      [account('offline', { fault: (what, m) => (what === 'month' && m === '2026/10' ? 'network' : null) })],
+      { probe: () => Promise.resolve(false) },
+    );
+    const { end, feed } = await sync(s, 'synthetic-offline');
+    expect(end.value).toMatchObject({ end: 'trouble', why: 'no-answer' });
+    const failed = (end.value as Outcome & { failed: Failed }).failed;
+    expect([failed.trouble, failed.connection]).toEqual(['no-answer', false]);
+    expect(feed.failures).toEqual([]);
+    expect(feed.order).toEqual(['2026/12', '2026/11']);
+    // Asked for four times, after the waits for a site that does not answer, and nothing older is asked for.
+    expect(asked(s, monthUrl('2026/10', 'synthetic-offline'))).toBe(4);
+    expect(urls(s).at(-1)).toBe(monthUrl('2026/10', 'synthetic-offline'));
+  });
+
+  it('is counted as failed when it gets no answer while the site’s own server does answer, and the download goes on', async () => {
+    const s = site(
+      [
+        account('silent-month', {
+          fault: (what, m) => (what === 'month' && m === '2026/10' ? 'network' : null),
+        }),
+      ],
+      { probe: () => Promise.resolve(true) },
+    );
+    const { end, feed } = await sync(s, 'synthetic-silent-month');
+    expect(end.value).toEqual({ end: 'done' });
+    expect(feed.failures).toEqual(['2026/10']);
+    expect(feed.order).toHaveLength(11);
+  });
+
   it('is asked again after a dropped connection, and the download goes on', async () => {
     const s = site();
     const { end, feed } = await sync(s, 'synthetic-connection-drops');

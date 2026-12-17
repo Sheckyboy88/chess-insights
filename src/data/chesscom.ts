@@ -108,6 +108,10 @@ export async function syncChessCom(
       // and not the month: stop at once.
       if (e.trouble === 'refused' || e.trouble === 'blocked' || e.trouble === 'slow-down')
         return { end: 'trouble', why: e.trouble, failed: e };
+      // No answer, and none from the page's own server either: the browser is offline. That is no
+      // fault of chess.com's or of the month's, and every month after it would go the same way.
+      if (e.trouble === 'no-answer' && e.connection === false)
+        return { end: 'trouble', why: 'no-answer', failed: e };
       // 410 Gone: chess.com no longer has the month. That is an answer, not a failure, and a
       // lasting one: the month is kept with no games, marked, and a finished month is never asked
       // for again. A 404 says less, and is still a failure: the month is asked for next time.

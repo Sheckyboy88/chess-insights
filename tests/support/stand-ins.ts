@@ -61,6 +61,8 @@ export interface StandInOptions {
   every?: number;
   /** Answers with no stream, as a browser without one gives them: only `text()`. */
   noStream?: boolean;
+  /** What the client's probe of the page's own server says, after a request that had no answer. No probe unless given. */
+  probe?: ClientDeps['probe'];
 }
 
 export interface StandIns {
@@ -235,6 +237,7 @@ export function standIns(o: StandInOptions = {}): StandIns {
     fetch,
     sleep,
     policy: (host) => (host === 'lichess.org' ? LICHESS_POLICY : CHESS_COM_POLICY),
+    probe: o.probe,
   });
   const s: StandIns = {
     clock,
