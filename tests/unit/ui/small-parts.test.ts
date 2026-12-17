@@ -135,12 +135,16 @@ describe('whose report it is', () => {
     expect(who({ username: 'SomeOne' }, 'someone', many)).toContain('1,200 games from May 2022 to May 2022');
   });
 
-  it('shows the picture only from an https address, and sends no referrer with it', () => {
+  it("shows the picture only from chess.com's image host, and sends no referrer with it", () => {
     expect(who({ username: 'A', avatar: 'https://images.chesscomfiles.com/a.png' })).toContain(
       '<img src="https://images.chesscomfiles.com/a.png" alt="" referrerpolicy="no-referrer">',
     );
     for (const avatar of [
       'http://images.example/a.png',
+      'https://images.example/a.png',
+      'https://images.chesscomfiles.com.example/a.png',
+      'https://example.com/?https://images.chesscomfiles.com/a.png',
+      'http://images.chesscomfiles.com/a.png',
       'javascript:alert(1)',
       'data:image/png;base64,AAAA',
       '',
@@ -179,14 +183,14 @@ describe('whose report it is', () => {
       username: '<u>',
       name: '<i>x</i>',
       title: '"GM"',
-      avatar: 'https://x.example/"><script>',
+      avatar: 'https://images.chesscomfiles.com/"><script>',
       url: 'https://www.chess.com/member/"><script>',
     });
     expect(h).not.toContain('<script>');
     expect(h).not.toContain('<u>');
     expect(h).not.toContain('<i>x</i>');
     expect(h).toContain('<h2><span class="tt">&quot;GM&quot;</span>&lt;u&gt;</h2>');
-    expect(h).toContain('src="https://x.example/&quot;&gt;&lt;script&gt;"');
+    expect(h).toContain('src="https://images.chesscomfiles.com/&quot;&gt;&lt;script&gt;"');
     expect(h).toContain('href="https://www.chess.com/member/&quot;&gt;&lt;script&gt;"');
   });
 });
@@ -236,9 +240,9 @@ describe('whose report it is, when it is a career', () => {
         ),
       ].map((m) => m.slice(1)),
     ).toEqual([
-      ['Cara in cara.pgn', 'file:0123456789abcdef', 'Take Cara in cara.pgn out of this report'],
-      ['Anna on chess.com', 'chess.com:anna', 'Take Anna on chess.com out of this report'],
-      ['Ben on Lichess', 'lichess:ben', 'Take Ben on Lichess out of this report'],
+      ['Cara in cara.pgn', 'file:0123456789abcdef', 'Remove Cara in cara.pgn from this report'],
+      ['Anna on chess.com', 'chess.com:anna', 'Remove Anna on chess.com from this report'],
+      ['Ben on Lichess', 'lichess:ben', 'Remove Ben on Lichess from this report'],
     ]);
     expect(h).toContain('id="copy"');
     expect(h).toContain(ADD_BUTTON);
@@ -248,6 +252,30 @@ describe('whose report it is, when it is a career', () => {
     const four = [anna, ben, pgn, account('lichess', 'dan')];
     expect(careerWhoHtml(four, games, true)).not.toContain('add-open');
     expect(careerWhoHtml(four.slice(0, 3), games, true)).toContain('add-open');
+  });
+
+  it('gives each "Remove" a name that holds the word it shows, so that speech input can press it (WCAG 2.5.3, label in name)', () => {
+    const h = careerWhoHtml([account('chess.com', 'anna'), account('lichess', 'ben')], games, true);
+    const buttons = [...h.matchAll(/<button type="button" class="drop"[^>]* aria-label="([^"]+)">([^<]+)</g)];
+    expect(buttons).toHaveLength(2);
+    for (const [, name, shown] of buttons) expect(name.startsWith(shown)).toBe(true);
+  });
+
+  it('lists an account that has nothing in the report, with its "Remove", and counts it, but is not named after it', () => {
+    const nobody = account('chess.com', 'nobody-here', { noGames: true });
+    const h = careerWhoHtml([nobody, ben], games, true);
+    expect(h).toContain('<h2>Ben</h2>');
+    expect(h).toContain('<p>3 games from May 2022 to Dec 2026, from 2 accounts</p>');
+    expect(h).toContain(
+      '<li>nobody-here on chess.com <button type="button" class="drop" data-drop="chess.com:nobody-here" aria-label="Remove nobody-here on chess.com from this report">Remove</button></li>',
+    );
+    // A file with games comes before an account on a site that has none.
+    expect(careerWhoHtml([nobody, pgn], games, true)).toContain('<h2>Cara</h2>');
+    // With nothing but accounts that have none, the first is named, as before.
+    expect(careerWhoHtml([nobody, { ...ben, noGames: true }], games, true)).toContain('<h2>nobody-here</h2>');
+    // Four accounts are four, whatever became of them: no fifth is offered.
+    const four = [nobody, ben, pgn, account('lichess', 'dan', { noGames: true })];
+    expect(careerWhoHtml(four, games, true)).not.toContain('add-open');
   });
 
   it('falls back to the name asked for when an account has no profile', () => {

@@ -60,9 +60,9 @@
   <section id="report" hidden>
     <div class="who" id="who"></div>
     <form class="add" id="add" hidden autocomplete="off">
-      <label class="sr" for="add-site">Site</label>
+      <label class="sr" for="add-site">Site of the account to add</label>
       <select id="add-site"><option value="chess.com">chess.com</option><option value="lichess">Lichess</option></select>
-      <label class="sr" for="add-user">Username</label>
+      <label class="sr" for="add-user">Username to add</label>
       <input id="add-user" placeholder="username" spellcheck="false" autocapitalize="off" autocorrect="off">
       <button class="btn pri" type="submit">Add</button>
       <input type="file" id="add-pgn" class="sr" accept=".pgn,.txt,application/x-chess-pgn,application/vnd.chess-pgn,text/plain"><label class="btn" for="add-pgn">Or a PGN file</label>
@@ -75,7 +75,7 @@
 </main>
 <footer>
   <div class="wrap">
-    <p>Game data comes from <a href="https://www.chess.com/news/view/published-data-api" rel="noopener">chess.com's public API</a> and <a href="https://lichess.org/api" rel="noopener">Lichess's API</a>, and is fetched directly by your browser. Every game is kept in your browser, so repeat visits load fast and a finished month is never downloaded twice. A PGN file you read never leaves your browser. Engine analysis uses <a href="https://github.com/nmrugg/stockfish.js" rel="noopener">Stockfish.js</a> (GPLv3). %SITE_NAME% is not affiliated with or endorsed by Chess.com or Lichess.</p>
+    <p>Game data comes from <a href="https://www.chess.com/news/view/published-data-api" rel="noopener">chess.com's public API</a> and <a href="https://lichess.org/api" rel="noopener">Lichess's API</a>, and is fetched directly by your browser. The games you look up are kept in your browser, so repeat visits load fast. A PGN file you read never leaves your browser. Engine analysis uses <a href="https://github.com/nmrugg/stockfish.js" rel="noopener">Stockfish.js</a> (GPLv3). %SITE_NAME% is not affiliated with or endorsed by Chess.com or Lichess.</p>
     <details>
       <summary>How the numbers are worked out</summary>
       <ul>

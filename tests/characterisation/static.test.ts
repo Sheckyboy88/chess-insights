@@ -20,6 +20,18 @@ const under = (dir: string): string[] =>
     .sort();
 
 const page = (): string => fillPage(read('index.html'), '');
+/** The contrast of two colours written #rgb or #rrggbb, worked out as WCAG 2.2 does. */
+const contrast = (one: string, two: string): number => {
+  const light = (hex: string): number => {
+    const six = hex.length === 4 ? hex.replace(/[0-9a-f]/gi, '$&$&') : hex;
+    const [r, g, b] = [1, 3, 5]
+      .map((i) => parseInt(six.slice(i, i + 2), 16) / 255)
+      .map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const [hi, lo] = [light(one), light(two)].sort((a, b) => b - a);
+  return (hi + 0.05) / (lo + 0.05);
+};
 const SAMPLE_MARK =
   "/* Added in step 2 for the sample report. Everything above this line is the old page's stylesheet, word for word. */\n";
 const STEP_3_MARK =
@@ -150,6 +162,24 @@ describe('the stylesheet', () => {
       '.go select{flex:0 0 auto;font-size:17px;padding:0 12px;min-height:52px;border-radius:12px;border:2px solid transparent;background:#fff;color:#0f1220}',
     );
   });
+
+  it('draws the edge of each box of the form that adds an account at 3:1 or more against the page, light and dark (WCAG 1.4.11)', () => {
+    const colours = (block: string): Record<string, string> =>
+      Object.fromEntries(
+        [...block.matchAll(/--([\w-]+):(#[0-9a-f]{3}(?:[0-9a-f]{3})?)\b/gi)].map((m) => [m[1], m[2]]),
+      );
+    const light = colours(/:root\{([^{}]*)\}/.exec(styles)![1]);
+    const dark = {
+      ...light,
+      ...colours(/\(prefers-color-scheme:dark\)\{:root\{([^{}]*)\}/.exec(styles)![1]),
+    };
+    const rule = /\n\.add input:not\(\[type=file\]\),\.add select\{([^{}]*)\}/.exec(styles)![1];
+    const edge = /(?:^|;)border:1px solid var\(--([\w-]+)\)/.exec(rule)![1];
+    expect([contrast(light[edge], light.bg), contrast(dark[edge], dark.bg)].map((c) => c >= 3)).toEqual([
+      true,
+      true,
+    ]);
+  });
 });
 
 describe('the fonts', () => {
@@ -274,6 +304,21 @@ describe('what the page says about itself', () => {
     );
   });
 
+  it('gives each box a name of its own, so that a list of the fields tells the form that adds an account from the one at the top', () => {
+    const names = [...doc.querySelectorAll('input, select, textarea')].map(
+      (box) =>
+        box.getAttribute('aria-label') ?? doc.querySelector(`label[for="${box.id}"]`)?.textContent ?? '',
+    );
+    expect(names).toEqual([
+      'Site',
+      'Username',
+      'Or read a PGN file',
+      'Site of the account to add',
+      'Username to add',
+      'Or a PGN file',
+    ]);
+  });
+
   it('puts the sample report one click from the home page, and says its games are synthetic', () => {
     const link = doc.querySelector<HTMLAnchorElement>('.hero a[href="?sample"]')!;
     expect(link.textContent).toBe('See a sample report');
@@ -297,6 +342,8 @@ describe('the addresses the site knows', () => {
       'api.chess.com',
       // A link in the footer, to the engine's source.
       'github.com',
+      // chess.com's image host, the one place a player's picture is shown from (step 3, from its review).
+      'images.chesscomfiles.com',
       // Lichess: its API, the page where a visitor signs in, and the address of a game read from it.
       'lichess.org',
       // Links to a player's profile and to a game, and the pattern that allows no other.

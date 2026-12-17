@@ -87,7 +87,7 @@ export const SIGN_IN_LOST =
 export const SAMPLE_USER = 'sample player';
 const SAMPLE_CAREER: Account[] = [{ site: 'chess.com', name: SAMPLE_USER }];
 
-/** A lookup: a career being loaded or shown, or a file being read. */
+/** A lookup: a career being loaded or shown, or a file being read for a report of its own. */
 interface Look {
   id: number;
   career: Account[];
@@ -95,8 +95,11 @@ interface Look {
   send: (m: ToWorker) => void;
   /** When it was asked for, for the console line. */
   asked: number;
-  /** A file being read, to start a report of its own (`add` false) or to join the one showing. */
-  file?: { add: boolean; blob: Blob };
+  /**
+   * A file being read for a report of its own, which "Try again" reads again if its worker
+   * fails. A file added to the report showing is not a lookup: see `adding`.
+   */
+  file?: Blob;
   /** The last line the worker sent above the report. */
   strip: Strip | null;
   /** The worker has said its last word on it. */
@@ -140,6 +143,13 @@ export function startApp(env: AppEnv): void {
   const written = new Map<string, string>();
 
   let look: Look | null = null;
+  /**
+   * A PGN file being read to add to the report showing. It has an id of its own and is kept off
+   * `look`, which stays the report's lookup: the report goes on loading, its filters work, and it
+   * is as it was whatever becomes of the file. The form that adds an account shows the reading and
+   * says what went wrong, and it stays open until the file is in.
+   */
+  let adding: { id: number } | null = null;
   let seq = 0;
   let req = 0;
   const waiting = new Map<
@@ -175,9 +185,15 @@ export function startApp(env: AppEnv): void {
         if (!sample && m.tab) mine.push(m.tab);
         return;
       }
+      // A file being read to add to the report says only what became of it, next to the form.
+      if (!sample && adding && m.id === adding.id) {
+        if (m.type === 'file') fileAdded(m.account, m.message);
+        return;
+      }
       // Anything about a lookup that a newer one has replaced, or from the other worker, is dropped.
       if (!look || look.sample !== sample || m.id !== look.id) return;
       if (m.type === 'strip') drawStrip(m.strip);
+      else if (m.type === 'no-report') noReport();
       else if (m.type === 'report') {
         try {
           showReport(m);
@@ -211,6 +227,8 @@ export function startApp(env: AppEnv): void {
         hideStrip();
         showStatus(doc, loadErrorHtml(message));
       }
+      // A file being read to add to the report is said not to have been read, next to the form.
+      if (!sample && adding) fileAdded(null, message);
     };
   const sendLoader = env.loader(onMessage(false), onFailure(false));
   let sendSample: ((m: ToWorker) => void) | null = null;
@@ -268,6 +286,10 @@ export function startApp(env: AppEnv): void {
    */
   function start(career: Account[], sample: boolean, opts: { keep?: boolean; force?: boolean } = {}): void {
     if (look && !look.ended && look.sample !== sample) look.send({ type: 'stop', id: look.id });
+    // A new lookup stops a file that is being read to add to the report.
+    stopAdding();
+    // What was said of the last lookup is said again when this one has the same to say.
+    $('#say')!.textContent = '';
     const send = sample ? (sendSample ??= env.sampleLoader(onMessage(true), onFailure(true))) : sendLoader;
     const same = !!look && look.sample === sample && queryOf(look.career) === queryOf(career);
     look = { id: ++seq, career, sample, send, asked: env.now(), strip: null, ended: false };
@@ -293,35 +315,89 @@ export function startApp(env: AppEnv): void {
     });
   }
 
-  /** Read a PGN file: for a report of its own, or to add to the one showing. */
-  function readFile(file: Blob, add: boolean): void {
-    if (look && !look.ended && look.sample) look.send({ type: 'stop', id: look.id });
+  /** Read a PGN file for a report of its own, which takes the place of the lookup showing. */
+  function readFile(file: Blob): void {
+    stopAdding();
+    if (look && !look.ended) look.send({ type: 'stop', id: look.id });
+    $('#say')!.textContent = '';
     look = {
       id: ++seq,
-      career: add ? state.career : [],
+      career: [],
       sample: false,
       send: sendLoader,
       asked: env.now(),
-      file: { add, blob: file },
+      file,
       strip: null,
       ended: false,
     };
-    if (!add) paintLoading(doc, lookingUpHtml('your file'));
-    else $('#status')!.hidden = true;
+    paintLoading(doc, lookingUpHtml('your file'));
     sendLoader({ type: 'file', id: look.id, file, now: env.now() });
   }
 
   function fileRead(account: Account | null, message: string): void {
-    const add = !!look?.file?.add;
     look!.ended = true;
     if (!account) {
       hideStrip();
-      if (!add) $('#report')!.hidden = true;
-      showStatus(doc, `<div class="err"><p><b>Couldn't read that file.</b> ${esc(message)}</p></div>`);
+      $('#report')!.hidden = true;
+      showStatus(doc, fileErrorHtml(message));
       return;
     }
-    const career = add ? [...state.career.filter((a) => keyOf(a) !== keyOf(account)), account] : [account];
-    open(career.slice(-MAX_ACCOUNTS), add);
+    open([account]);
+  }
+
+  /**
+   * Read a PGN file to add to the report showing. The report goes on as it is meanwhile, and the
+   * form stays open, saying that the file is being read. A fifth account is refused as a name is.
+   */
+  function addFile(file: Blob): void {
+    const out = $('#add-out')!;
+    stopAdding();
+    if (state.career.length >= MAX_ACCOUNTS) {
+      out.textContent = FULL;
+      return;
+    }
+    adding = { id: ++seq };
+    out.textContent = `Reading ${(file as Partial<File>).name || 'the file'}…`;
+    sendLoader({ type: 'file', id: adding.id, file, now: env.now() });
+  }
+
+  /** A file to add has been read: the bigger report opens over the one showing, or the form says why not. */
+  function fileAdded(account: Account | null, message: string): void {
+    adding = null;
+    const out = $('#add-out')!;
+    if (!account) {
+      out.innerHTML = fileErrorHtml(message);
+      return;
+    }
+    const career = [...state.career.filter((a) => keyOf(a) !== keyOf(account)), account];
+    if (career.length > MAX_ACCOUNTS) {
+      out.textContent = FULL;
+      return;
+    }
+    out.textContent = '';
+    showAdd(false);
+    open(career, true);
+  }
+
+  /** Stop a file being read to add to the report, and say nothing more of it. */
+  function stopAdding(): void {
+    if (!adding) return;
+    sendLoader({ type: 'stop', id: adding.id });
+    adding = null;
+    $('#add-out')!.textContent = '';
+  }
+
+  /**
+   * The lookup has no games to draw yet. A report still on the page is another career's (an
+   * account has just been taken out of it), so it goes, and the keyboard goes to the line above,
+   * which says what is being loaded.
+   */
+  function noReport(): void {
+    const box = $('#report')!;
+    const inside = !!doc.activeElement && box.contains(doc.activeElement);
+    box.hidden = true;
+    $('#add')!.hidden = true;
+    if (inside && !$('#strip')!.hidden) focusOn($('#strip-title')!);
   }
 
   // ---------- the line above the report ----------
@@ -644,8 +720,9 @@ export function startApp(env: AppEnv): void {
     return link;
   }
 
-  /** The form that adds an account to the report showing. */
+  /** The form that adds an account to the report showing. Closed, it stops a file it was reading. */
   function showAdd(show: boolean): void {
+    if (!show) stopAdding();
     const form = $('#add')!;
     // A form hidden with the keyboard in it would leave the keyboard nowhere: give it back to its button.
     const inside = !show && !!doc.activeElement && form.contains(doc.activeElement);
@@ -669,7 +746,7 @@ export function startApp(env: AppEnv): void {
       return;
     }
     if (state.career.length >= MAX_ACCOUNTS) {
-      out.textContent = `A report takes up to ${MAX_ACCOUNTS} accounts.`;
+      out.textContent = FULL;
       return;
     }
     out.textContent = '';
@@ -710,7 +787,7 @@ export function startApp(env: AppEnv): void {
     else if (t.id === 'strip-try' && look) start(look.career, look.sample, { keep: true, force: true });
     else if (t.id === 'retry') {
       // A file whose worker failed is read again: the page still has it.
-      if (look?.file) readFile(look.file.blob, look.file.add);
+      if (look?.file) readFile(look.file);
       else if (look?.sample) start(SAMPLE_CAREER, true, { force: true });
       else if (look && look.career.length) start(look.career, false, { force: true });
       else {
@@ -735,11 +812,18 @@ export function startApp(env: AppEnv): void {
     } else if (t.id === 'eng-go') void runEngine();
     else if (t.id === 'copy') {
       const link = reportLink();
+      // A file's games never leave this browser, so a link that names a file opens them only here.
+      const file = state.career.some((a) => a.site === 'file');
+      const copied = file ? "Link copied. The file's games open only in this browser." : 'Link copied';
       const done = (ok: boolean): void => {
-        t.textContent = ok ? 'Link copied' : link;
-        env.setTimeout(() => {
-          t.textContent = 'Copy link to this report';
-        }, 2500);
+        t.textContent = ok ? copied : link;
+        if (ok) $('#say')!.textContent = copied;
+        env.setTimeout(
+          () => {
+            t.textContent = 'Copy link to this report';
+          },
+          file ? 5000 : 2500,
+        );
       };
       try {
         env
@@ -762,8 +846,11 @@ export function startApp(env: AppEnv): void {
     else if ((t.id === 'pgn' || t.id === 'add-pgn') && t.files?.length) {
       const file = t.files[0];
       t.value = '';
-      showAdd(false);
-      readFile(file, t.id === 'add-pgn');
+      if (t.id === 'add-pgn') addFile(file);
+      else {
+        showAdd(false);
+        readFile(file);
+      }
       return;
     } else return;
     redraw();
@@ -801,5 +888,12 @@ export function startApp(env: AppEnv): void {
 
 const esc = (s: string): string =>
   s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+
+/** What the form that adds an account says to a fifth, whether it is a name or a file. */
+const FULL = `A report takes up to ${MAX_ACCOUNTS} accounts.`;
+
+/** Why a file could not be read: in the status area for a file of its own, beside the form for one to add. */
+const fileErrorHtml = (message: string): string =>
+  `<div class="err"><p><b>Couldn't read that file.</b> ${esc(message)}</p></div>`;
 
 export type { Filters };

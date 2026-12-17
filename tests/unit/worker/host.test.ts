@@ -461,6 +461,30 @@ describe('stopping', () => {
   });
 });
 
+describe('a lookup with no games to draw once what this browser kept is read', () => {
+  it('says so, so that the page puts away the report of the career before, unless it carries that career on', async () => {
+    const w = world({ chessCom: mockPlayers(API) });
+    const h = w.host();
+    const refused = onChessCom('synthetic-archives-refused');
+    const said = (id: number): string[] => h.posted.filter(({ m }) => idOf(m) === id).map(({ m }) => m.type);
+    await lookUp(w, h, 1, [C300, refused]);
+    // A first lookup has nothing kept either: it says so, before its first month.
+    expect(said(1).slice(0, 2)).toEqual(['strip', 'no-report']);
+    expect(said(1)).toContain('report');
+    // The account with the games is taken out: what is left has none.
+    await lookUp(w, h, 2, [refused]);
+    expect(said(2).slice(0, 2)).toEqual(['strip', 'no-report']);
+    expect(said(2)).not.toContain('report');
+    // "Try now" carries the same career on: there is no other report to put away.
+    await lookUp(w, h, 3, [refused], { force: true });
+    expect(said(3)).not.toContain('no-report');
+    // The games of an account this worker holds are drawn at once, and nothing else is said.
+    await lookUp(w, h, 4, [C300]);
+    expect(said(4)).toContain('report');
+    expect(said(4)).not.toContain('no-report');
+  });
+});
+
 describe('resuming', () => {
   it('carries on where it stopped: the months already in are not asked for again, the line above the report counts them, and the report covers them at once', async () => {
     const w = world({ chessCom: mockPlayers(API), latency: 500 });
@@ -1024,6 +1048,39 @@ describe('a career of two accounts', () => {
     expect(strips(h.posted).at(-1)).toMatchObject({ phase: 'trouble' });
   });
 
+  it('lists every account at the top of the report, whatever became of it, each with a button that takes it out', async () => {
+    const w = world({ chessCom: mockPlayers(API), lichess: lichessPlayers() });
+    const h = w.host();
+    await lookUp(w, h, 1, [onLichess('nobody-here'), C300, onLichess('synthetic-lichess-closed')]);
+    const who = reports(h.posted).at(-1)!.who;
+    expect([...who.matchAll(/data-drop="([^"]+)"/g)].map((m) => m[1])).toEqual([
+      'lichess:nobody-here',
+      KEY,
+      'lichess:synthetic-lichess-closed',
+    ]);
+    expect(plain(who)).toContain('300 games from Jan 2026 to Dec 2026, from 3 accounts');
+    // The report is named after the account whose games it holds, from its first drawing, while
+    // the others are still being asked for.
+    const named = reports(h.posted).map((r) => /<h2>(.*?)<\/h2>/.exec(r.who)![1]);
+    expect(named.length).toBeGreaterThan(1);
+    expect(new Set(named)).toEqual(new Set([P300]));
+    // Four accounts are four: the report offers no fifth.
+    await lookUp(w, h, 2, [...[1, 2, 3].map((n) => onChessCom(`nobody-${n}`)), C300]);
+    expect(reports(h.posted, 2).at(-1)!.who).not.toContain('add-open');
+  });
+
+  it('is named after the first account that has games, and not after one whose games are still on their way', async () => {
+    const w = world({ chessCom: mockPlayers(API), lichess: lichessPlayers() });
+    const h = w.host();
+    // Lichess says to slow down at the first request for games, and is asked again a minute later.
+    await lookUp(w, h, 1, [onLichess('synthetic-lichess-limited-once'), C300]);
+    const named = reports(h.posted).map((r) => /<h2>(.*?)<\/h2>/.exec(r.who)![1]);
+    // chess.com's months are drawn meanwhile: the report is the chess.com account's.
+    expect(named[0]).toBe(P300);
+    // Once Lichess's games are in, the report is named after the account the career begins with.
+    expect(named.at(-1)).toBe('Synthetic-Lichess-Limited-Once');
+  });
+
   it('names an account that does not exist beside the report of the other', async () => {
     const w = world({ chessCom: mockPlayers(API), lichess: lichessPlayers() });
     const h = w.host();
@@ -1465,6 +1522,40 @@ describe('a PGN file', () => {
     await w.clock.runAll();
     expect(h.posted.at(-1)!.m).toEqual({ type: 'file', id: 1, account: null, message: 'Stopped.' });
     expect(strips(h.posted).at(-1)!.line).not.toBe('100% read');
+  });
+
+  /** A file of over two megabytes, read a megabyte at a time. */
+  const big = (): string => {
+    let text = '';
+    for (let i = 0; text.length < 2.5 * 2 ** 20; i++)
+      text += pgnGame(i, 'Someone', `Other${i}`, '1-0', '2026.11.05');
+    return text;
+  };
+  const filesSaid = (h: Hosted): unknown[] => h.posted.flatMap(({ m }) => (m.type === 'file' ? [m] : []));
+
+  it('read to add to a report is not stopped by a stop of that report’s lookup', async () => {
+    const w = world({ chessCom: mockPlayers(API) });
+    const h = w.host();
+    h.send(open(1, [C300], NOW));
+    h.send({ type: 'file', id: 2, file: w.file(big(), 'big.pgn'), now: NOW });
+    await w.clock.step();
+    h.send({ type: 'stop', id: 1 });
+    await w.clock.runAll();
+    expect(filesSaid(h)).toEqual([
+      { type: 'file', id: 2, account: { site: 'file', name: expect.any(String) as unknown }, message: '' },
+    ]);
+    expect(strips(h.posted, 1).at(-1)).toMatchObject({ phase: 'stopped' });
+  });
+
+  it('is stopped by a lookup that starts while it is read', async () => {
+    const w = world({ chessCom: mockPlayers(API) });
+    const h = w.host();
+    h.send({ type: 'file', id: 1, file: w.file(big(), 'big.pgn'), now: NOW });
+    await w.clock.step();
+    h.send(open(2, [C300], NOW));
+    await w.clock.runAll();
+    expect(filesSaid(h)).toEqual([{ type: 'file', id: 1, account: null, message: 'Stopped.' }]);
+    expect(reports(h.posted, 2).at(-1)).toMatchObject({ final: true, games: 300 });
   });
 
   it('beside a chess.com account is one career, and only chess.com is asked', async () => {

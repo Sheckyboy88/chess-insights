@@ -197,13 +197,16 @@ describe('what the scripts can reach', () => {
     expect(read(MAIN)).toContain(String.raw`https:\/\/www\.chess\.com\/`);
     expect(read(MAIN)).toContain('https://lichess.org`');
     // The worker asks the two sites' APIs. "www" and "lichess" begin the two patterns it holds a
-    // profile's address to before it links it.
-    expect(hosts(LOADER)).toEqual(['api.chess.com', 'lichess', 'lichess.org', 'www']);
+    // profile's address to before it links it, and "images" the one it holds a player's picture to
+    // before it shows it: chess.com's image host.
+    expect(hosts(LOADER)).toEqual(['api.chess.com', 'images', 'lichess', 'lichess.org', 'www']);
     expect(read(LOADER)).toContain(String.raw`/^https:\/\/lichess\.org\//`);
+    expect(read(LOADER)).toContain(String.raw`/^https:\/\/images\.chesscomfiles\.com\//`);
     // The sample has the same code, and writes addresses into its made-up archive. It has no way
     // to ask for them.
     expect(hosts(SAMPLE)).toEqual([
       'api.chess.com',
+      'images',
       'images.chesscomfiles.com',
       'lichess',
       'lichess.org',

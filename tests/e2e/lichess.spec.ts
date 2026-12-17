@@ -196,6 +196,25 @@ test('an account added to a report is loaded, and the one already there is not a
   expect(asked(net)).toEqual([`GET /api/user/${name}`, `GET /api/games/user/${name}`]);
 });
 
+test('on a phone, the choice of site sits beside the username, and the button goes under them, as it went under the username before', async ({
+  visitor,
+}) => {
+  const { page } = await visitor({ look: 'phone' });
+  await page.goto(NEW);
+  const [site, user, go] = await Promise.all(
+    ['#site', '#user', '#go button'].map((s) =>
+      page
+        .locator(s)
+        .boundingBox()
+        .then((box) => box!),
+    ),
+  );
+  expect(user.y).toBe(site.y);
+  expect(user.x).toBeGreaterThan(site.x + site.width);
+  expect(go.y).toBeGreaterThan(user.y + user.height);
+  expect(go.x).toBe(site.x);
+});
+
 test.describe('signing in with Lichess', () => {
   /** Hold the export of games, so that the line above the report offers to sign in while it waits. */
   const holdExport = (net: Net): (() => void) => {

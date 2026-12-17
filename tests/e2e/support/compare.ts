@@ -68,7 +68,7 @@ export const CHANGED_WORDS: readonly (readonly [now: string, before: string])[] 
     "Free and private: no sign-up, and nothing is sent to any server except chess.com's public API. Not affiliated with Chess.com.",
   ],
   [
-    ' and <a href="https://lichess.org/api" rel="noopener">Lichess\'s API</a>, and is fetched directly by your browser. Every game is kept in your browser, so repeat visits load fast and a finished month is never downloaded twice. A PGN file you read never leaves your browser.',
+    ' and <a href="https://lichess.org/api" rel="noopener">Lichess\'s API</a>, and is fetched directly by your browser. The games you look up are kept in your browser, so repeat visits load fast. A PGN file you read never leaves your browser.',
     ' and is fetched directly by your browser. Finished months are cached in your browser so repeat visits load fast.',
   ],
   [

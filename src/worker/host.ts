@@ -122,6 +122,11 @@ interface Job {
   say: string;
   /** Lichess stopped taking the visitor's sign-in during this lookup. */
   signedOut: boolean;
+  /**
+   * It carries on the career of the lookup before it in this worker ("Resume", "Try now"), so
+   * any report on the page is this career's.
+   */
+  same: boolean;
 }
 
 const isAbort = (e: unknown): boolean => (e as { name?: string } | null)?.name === 'AbortError';
@@ -142,8 +147,8 @@ export function createHost(
   /** Bumped whenever a month comes in, so the career's games are put together again. */
   let version = 0;
   let together: Together | null = null;
-  /** The file being read, which "stop" also stops. */
-  let reading: AbortController | null = null;
+  /** The file being read, with the id the page gave it: a "stop" with that id stops it, and so does a lookup. */
+  let reading: { id: number; ac: AbortController } | null = null;
 
   const useEnv = (now: number): HostEnv => {
     const e = envOf(now);
@@ -340,18 +345,23 @@ export function createHost(
     return said.join(' ');
   }
 
+  /**
+   * Whose report it is: every account of the career, whatever became of it, so that each can be
+   * taken out and the count of accounts is the career's.
+   */
   function whoOf(j: Job, games: readonly GameRecord[]): string {
-    const list: WhoAccount[] = j.career
-      .map((a) => held.get(keyOf(a))!)
-      .filter((h) => h.months.size || h.state === 'loading')
-      .map((h) => ({
+    const list: WhoAccount[] = j.career.map((a) => {
+      const h = held.get(keyOf(a))!;
+      return {
         key: h.key,
         site: h.account.site,
         name: h.account.name,
         profile: h.profile,
         file: h.file?.file,
-      }));
-    return careerWhoHtml(list.length ? list : [], games, !env!.sample);
+        noGames: ![...h.months.values()].some((m) => m.g.length),
+      };
+    });
+    return careerWhoHtml(list, games, !env!.sample);
   }
 
   /** Draw the report, partial while the job runs. With no games, and loading over, say why. */
@@ -585,6 +595,9 @@ export function createHost(
     await Promise.all(j.career.map((a) => readStored(heldFor(a))));
     if (j !== job) return;
     if (gamesOf(j).games.length) draw(j);
+    // Nothing to draw yet. The page may still show the report of another career (an account
+    // taken out of it), which has games this one has not: the page is told to put it away.
+    else if (!j.same) post({ type: 'no-report', id: j.id });
     await Promise.all(j.career.map((a) => sync(j, heldFor(a))));
     if (j !== job) return;
     j.running = false;
@@ -609,6 +622,8 @@ export function createHost(
   }
 
   function open(m: ToWorker & { type: 'open' }): void {
+    // A lookup stops a file still being read: the page has moved on from it.
+    reading?.ac.abort();
     const cur = job;
     if (cur && env && sameCareer(cur.career, m.career) && cur.running && !cur.ac.signal.aborted && !m.force) {
       // The same lookup, asked for again (a reload of the page's state, a second "Resume"): carry on.
@@ -646,6 +661,7 @@ export function createHost(
       stripAt: 0,
       say: '',
       signedOut: false,
+      same: !!cur && sameCareer(cur.career, m.career),
     };
     const j = job;
     run(j).catch((e: unknown) => {
@@ -703,9 +719,10 @@ export function createHost(
 
   async function file(m: ToWorker & { type: 'file' }): Promise<void> {
     const e = env ?? useEnv(m.now);
-    reading?.abort();
+    reading?.ac.abort();
     const ac = new AbortController();
-    reading = ac;
+    const mine = { id: m.id, ac };
+    reading = mine;
     const name = (m.file as Partial<File>).name || 'a PGN file';
     let last = -1;
     const progress = (share: number): void => {
@@ -759,7 +776,7 @@ export function createHost(
           : `That file couldn't be read: ${(err as Error)?.message || String(err)}`,
       });
     } finally {
-      if (reading === ac) reading = null;
+      if (reading === mine) reading = null;
     }
   }
 
@@ -794,7 +811,8 @@ export function createHost(
   return (m) => {
     if (m.type === 'open') open(m);
     else if (m.type === 'stop') {
-      reading?.abort();
+      // A stop is for one thing: the lookup, or the file being read, that has its id.
+      if (reading?.id === m.id) reading.ac.abort();
       if (job?.id === m.id) job.ac.abort();
     } else if (m.type === 'view') {
       if (job?.id !== m.id) return;
