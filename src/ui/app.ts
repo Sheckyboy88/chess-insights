@@ -379,9 +379,11 @@ export function startApp(env: AppEnv): void {
   function showReport(m: ReportParts & { id: number }): void {
     $('#status')!.hidden = true;
     $('#report')!.hidden = false;
-    if (state.sample && !$('#sample-note'))
-      $('#who')!.insertAdjacentHTML('beforebegin', sampleBannerHtml(m.games));
-    if (!state.sample) $('#sample-note')?.remove();
+    // The note above a sample counts its games, which grow while it is being built.
+    const note = $('#sample-note');
+    if (!state.sample) note?.remove();
+    else if (!note) $('#who')!.insertAdjacentHTML('beforebegin', sampleBannerHtml(m.games));
+    else if (note.outerHTML !== sampleBannerHtml(m.games)) note.outerHTML = sampleBannerHtml(m.games);
     write('#who', m.who);
     write('#filters', m.filters);
     state.f.tc = m.tc;
