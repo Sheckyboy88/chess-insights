@@ -45,13 +45,16 @@ async function save(page: Page, name: string): Promise<void> {
 }
 const reportShown = (page: Page): Promise<void> =>
   expect(page.locator('#report')).toBeVisible({ timeout: 120_000 });
+/** The career picture fills in over 0.65 s once the report is there. A picture waits for its last square. */
+const careerDrawn = (page: Page): Promise<void> =>
+  expect(page.locator('#cr-c')).toHaveAttribute('data-drawn', '1', { timeout: 30_000 });
 
 /**
  * The career section alone, cut from a picture of the whole page taken from the top, where the
  * row of filters, which stays in view as the page scrolls, is in its own place above it.
  */
 async function section(page: Page, name: string): Promise<void> {
-  await expect(page.locator('#cr-c')).toHaveAttribute('data-drawn', '1', { timeout: 30_000 });
+  await careerDrawn(page);
   // No focus ring on whatever was pressed last.
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await capture(page, async () => {
@@ -86,6 +89,7 @@ for (const look of Object.keys(NAMES) as Look[]) {
         const { page } = await visitor({ look, scale: scale(look) });
         await page.goto(`${SITES[when]}?u=${USERS[size]}`);
         await reportShown(page);
+        if (when === 'after') await careerDrawn(page);
         await save(page, `report-${size}-${NAMES[look]}-${when}`);
         await runEngine(page, 5);
         await capture(page, async () => {
@@ -105,6 +109,7 @@ for (const look of Object.keys(NAMES) as Look[]) {
     await page.goto(NEW);
     await page.locator('.note.sample a').click();
     await reportShown(page);
+    await careerDrawn(page);
     await save(page, `sample-${NAMES[look]}-after`);
   });
 
