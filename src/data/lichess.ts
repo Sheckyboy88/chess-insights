@@ -8,7 +8,11 @@
 // stream that is cut off, stopped or reloaded loses only the month it was in. Another tab may be
 // loading the same account: before a run is asked for, this tab takes its turn at Lichess and looks
 // in the store again, uses the months the other tab has finished since, and asks only for the rest.
-// Every month of a run is kept before the turn is given back.
+// Every month of a run is kept before the turn is given back, and so is a pause when Lichess is in
+// trouble. A stream is one request, which can be long: when another tab is waiting for Lichess,
+// the stream is let go between two months and the turn given back, and the rest of the run is
+// asked for at this tab's next turn. A turn refused because another tab has paused Lichess ends
+// the lookup at once (Paused).
 //
 // A month is finished, and never asked for again, once it is over and no game created in it is
 // still being played: a correspondence game can last for months, so the export is asked for
@@ -22,10 +26,10 @@
 import type { LichessGame, LichessUser } from '../core/lichess-types.ts';
 import { fromLichess } from '../core/record.ts';
 import type { GameDetail, GameRecord, Profile } from '../core/types.ts';
-import { Failed } from './client.ts';
+import { Failed, type Hold, type Waiting } from './client.ts';
 import { firstOpen, monthIndex, monthStart, ymOf } from './months.ts';
 import type { MonthEntry } from './store.ts';
-import { inOrder, keep, type Feed, type Outcome, type SourceEnv } from './source.ts';
+import { inOrder, keep, trouble, type Feed, type Outcome, type SourceEnv } from './source.ts';
 
 /** Lichess, or a stand-in for it: where its API and its sign-in live. */
 export const LICHESS = 'https://lichess.org';
@@ -41,12 +45,24 @@ export const EARLIEST = 1356998400070;
 /** How often a stream cut off in the middle is asked for again, from where it stopped. */
 const CUT_RETRIES = [1000, 2000, 4000];
 
-/** The profile's fields the report shows. */
-function profileOf(u: LichessUser): Profile {
-  const p: Profile = { username: typeof u.username === 'string' ? u.username : u.id };
-  if (typeof u.title === 'string' && u.title) p.title = u.title;
-  if (typeof u.url === 'string' && u.url.startsWith('https://lichess.org/')) p.url = u.url;
-  if (typeof u.createdAt === 'number') p.joined = Math.floor(u.createdAt / 1000);
+/** When Lichess began: no account is older, whatever a profile says. */
+const FIRST_YEAR = Date.UTC(2010, 0);
+
+/** When the account was opened, in ms, when the profile says so with a number that can be a date. */
+const createdOf = (u: LichessUser): number | undefined =>
+  typeof u.createdAt === 'number' && isFinite(u.createdAt) ? u.createdAt : undefined;
+
+/**
+ * The profile's fields the report shows, each only with the type it should have. `name` is the
+ * name the visitor asked for, the username when the profile gives none that can be shown.
+ */
+function profileOf(u: LichessUser, name: string): Profile {
+  const s = (x: unknown): string => (typeof x === 'string' ? x : '');
+  const p: Profile = { username: s(u.username) || s(u.id) || name };
+  if (s(u.title)) p.title = u.title;
+  if (s(u.url).startsWith('https://lichess.org/')) p.url = u.url;
+  const created = createdOf(u);
+  if (created !== undefined) p.joined = Math.floor(created / 1000);
   return p;
 }
 
@@ -115,199 +131,229 @@ export async function syncLichess(
       return request();
     }
   };
-  let user: LichessUser;
-  try {
-    user = (await asking(() =>
-      env.client.json(`${site}/api/user/${encodeURIComponent(name)}`, {
-        signal,
-        fresh: true,
-        headers: auth,
-        onWait: (w) => feed.waiting(w),
-      }),
-    )) as LichessUser;
-  } catch (e) {
-    if (!(e instanceof Failed)) throw e;
-    if (e.trouble === 'not-found') return { end: 'missing' };
-    return { end: 'trouble', why: e.trouble, failed: e };
-  } finally {
-    feed.waiting(null);
-  }
-  if (typeof user !== 'object' || user === null) return { end: 'missing' };
-  if (user.disabled) return { end: 'closed' };
-  const profile = profileOf(user);
-  feed.profile(profile);
-
-  const now = env.now();
-  const last = monthIndex(now);
-  // An account's games are no older than the account. Without a date, Lichess's first year.
-  const first = Math.min(
-    last,
-    monthIndex(typeof user.createdAt === 'number' ? user.createdAt : Date.UTC(2010, 0)),
-  );
-  const open = firstOpen(now);
-  const all: number[] = [];
-  for (let i = last; i >= first; i--) all.push(i);
-  const plan = all.map(ymOf);
-  feed.plan(plan);
-  // The month list is kept too, so that a reload can say "12 of 39 months" before Lichess answers.
-  await env.store.putAccount(account, { profile, at: now, plan }).catch(() => undefined);
-  // The months this visit need not ask for: finished in this browser, or brought in by this visit.
-  const settled = new Set(all.filter((i) => have.get(ymOf(i))?.done));
-  const games = `${site}/api/games/user/${encodeURIComponent(name)}`;
-  // One run of months at a time, newest first, each in this tab's turn at Lichess.
-  for (;;) {
-    if (all.every((i) => settled.has(i))) break;
-    const held = await env.client.hold(games, signal);
+  const onWait = (w: Waiting): void => feed.waiting(w);
+  /** This tab's turn at Lichess. Rejects with Paused when a tab has paused it. */
+  const turn = async (url: string): Promise<Hold> => {
+    let waited = false;
     try {
-      // This tab has its turn: months another tab has finished since this one began are used as
-      // they are, and only the rest are asked for.
-      const unsettled = all.filter((i) => !settled.has(i));
-      const kept = await env.store
-        .months(account, unsettled.map(ymOf))
-        .catch(() => new Map<string, MonthEntry>());
-      for (const i of unsettled) {
-        const m = kept.get(ymOf(i));
-        if (!m?.done) continue;
-        settled.add(i);
-        feed.month(ymOf(i), m);
-      }
-      const [run] = runsOf(all.filter((i) => !settled.has(i)));
-      if (!run) break;
-      const [newest, oldest] = run;
-      // The newest month in this run that is not complete yet: where a stream that was cut picks up.
-      let top = newest;
-      for (let cut = 0; top >= oldest; cut++) {
-        const q = new URLSearchParams({
-          moves: 'true',
-          clocks: 'true',
-          opening: 'true',
-          accuracy: 'true',
-          lastFen: 'true',
-          ongoing: 'true',
-          finished: 'true',
-          sort: 'dateDesc',
-        });
-        // A millisecond before the month, and the first millisecond of the next: whether Lichess counts
-        // its bounds in or out, every game of the run's months is sent. One from a month either side
-        // can come too, and is left out below. An account's first month needs no `since`, its newest no `until`.
-        // Neither is ever earlier than Lichess takes: before 2013 there is no `since`, and the
-        // `until` is the earliest there is.
-        const since = monthStart(oldest) - 1;
-        if (oldest > first && since >= EARLIEST) q.set('since', String(since));
-        if (top < last) q.set('until', String(Math.max(EARLIEST, monthStart(top + 1))));
-        let reading: {
-          answer: { body: ReadableStream<Uint8Array> | null; text(): Promise<string> };
-          done(): void;
-        };
-        try {
-          reading = await asking(() =>
-            env.client.open(`${games}?${q.toString()}`, {
-              signal,
-              fresh: true,
-              headers: { Accept: 'application/x-ndjson', ...auth },
-              onWait: (w) => feed.waiting(w),
-              within: held,
-            }),
-          );
-        } catch (e) {
-          if (!(e instanceof Failed)) throw e;
-          if (e.trouble === 'not-found') return { end: 'missing' };
-          return { end: 'trouble', why: e.trouble, failed: e };
-        } finally {
-          feed.waiting(null);
-        }
-
-        // The month being read, and what it has so far.
-        let at = top;
-        let g: GameRecord[] = [];
-        let d: GameDetail[] = [];
-        let v = 0;
-        let x = 0;
-        let playing = false;
-        const seen = new Set<string>();
-        /** The month being read is complete: keep it, and move to the one before. */
-        const finish = async (): Promise<void> => {
-          const sorted = inOrder(g, d);
-          const entry: MonthEntry = { g: sorted.g, v, x, done: at < open && !playing, at: env.now() };
-          await keep(env, account, ymOf(at), entry, sorted.d);
-          feed.month(ymOf(at), entry);
-          settled.add(at);
-          at--;
-          top = at;
-          g = [];
-          d = [];
-          v = 0;
-          x = 0;
-          playing = false;
-          seen.clear();
-        };
-        let broken = false;
-        try {
-          const body = reading.answer.body;
-          const source = body
-            ? lines(body)
-            : (async function* () {
-                yield* (await reading.answer.text()).split('\n');
-              })();
-          for await (const line of source) {
-            if (!line.trim()) continue;
-            let game: LichessGame;
-            try {
-              game = JSON.parse(line) as LichessGame;
-            } catch {
-              // A line cut off by a dropped connection is the end of what arrived.
-              broken = true;
-              break;
-            }
-            const created = typeof game?.createdAt === 'number' ? monthIndex(game.createdAt) : NaN;
-            // The games come newest first: one from before the run, and the run is complete. Lichess
-            // is not kept sending the rest, which a run with no `since` would be.
-            if (created < oldest) break;
-            if (!(created <= at && created >= oldest)) continue;
-            while (at > created) await finish();
-            if (typeof game.id === 'string') {
-              if (seen.has(game.id)) continue;
-              seen.add(game.id);
-            }
-            if (game.status === 'started' || game.status === 'created') {
-              playing = true;
-              continue;
-            }
-            const k = fromLichess(game, name);
-            if (k === 'variant') v++;
-            else if (k === 'unreadable' || k === 'undated') x++;
-            else if (typeof k !== 'string') {
-              g.push(k.rec);
-              d.push(k.det);
-            }
-          }
-        } catch {
-          if (signal.aborted) throw new DOMException('The request was stopped.', 'AbortError');
-          broken = true;
-        } finally {
-          reading.done();
-        }
-        if (!broken) {
-          while (at >= oldest) await finish();
-          break;
-        }
-        if (cut >= CUT_RETRIES.length)
-          return {
-            end: 'trouble',
-            why: 'no-answer',
-            failed: new Failed('no-answer', 200, `${site}/api/games/user/${name}`),
-          };
-        feed.waiting({ trouble: 'no-answer', ms: CUT_RETRIES[cut], attempt: cut + 1 });
-        try {
-          await env.sleep(CUT_RETRIES[cut], signal);
-        } finally {
-          feed.waiting(null);
-        }
-      }
+      return await env.client.hold(url, signal, (w) => {
+        waited = true;
+        onWait(w);
+      });
     } finally {
-      // Every month of the run is kept by now, so a tab that looks once it has the turn finds them.
-      held.done();
+      if (waited) feed.waiting(null);
     }
+  };
+  const who = `${site}/api/user/${encodeURIComponent(name)}`;
+  const games = `${site}/api/games/user/${encodeURIComponent(name)}`;
+  // The profile and the first run of months are asked for in one turn, so that a tab that has
+  // waited for Lichess has games to show at the end of its first turn.
+  const asked = await turn(who);
+  try {
+    let user: LichessUser;
+    try {
+      user = (await asking(() =>
+        env.client.json(who, { signal, fresh: true, headers: auth, onWait, within: asked }),
+      )) as LichessUser;
+    } catch (e) {
+      if (!(e instanceof Failed)) throw e;
+      if (e.trouble === 'not-found') return { end: 'missing' };
+      return await trouble(env, 'lichess', e.trouble, e);
+    } finally {
+      feed.waiting(null);
+    }
+    if (typeof user !== 'object' || user === null) return { end: 'missing' };
+    if (user.disabled) return { end: 'closed' };
+    const profile = profileOf(user, name);
+    feed.profile(profile);
+
+    const now = env.now();
+    const last = monthIndex(now);
+    // An account's games are no older than the account, and no account is older than Lichess or
+    // opened later than now. Without a date, Lichess's first year.
+    const first = monthIndex(Math.min(now, Math.max(createdOf(user) ?? FIRST_YEAR, FIRST_YEAR)));
+    const open = firstOpen(now);
+    const all: number[] = [];
+    for (let i = last; i >= first; i--) all.push(i);
+    const plan = all.map(ymOf);
+    feed.plan(plan);
+    // The month list is kept too, so that a reload can say "12 of 39 months" before Lichess answers.
+    await env.store.putAccount(account, { profile, at: now, plan }).catch(() => undefined);
+    // The months this visit need not ask for: finished in this browser, or brought in by this visit.
+    const settled = new Set(all.filter((i) => have.get(ymOf(i))?.done));
+    // One run of months at a time, newest first, each in a turn of this tab's at Lichess: the first
+    // in the profile's turn.
+    let pending: Hold | null = asked;
+    for (;;) {
+      if (all.every((i) => settled.has(i))) break;
+      const held = pending ?? (await turn(games));
+      pending = null;
+      try {
+        // This tab has its turn: months another tab has finished since this one began are used as
+        // they are, and only the rest are asked for.
+        const unsettled = all.filter((i) => !settled.has(i));
+        const kept = await env.store
+          .months(account, unsettled.map(ymOf))
+          .catch(() => new Map<string, MonthEntry>());
+        for (const i of unsettled) {
+          const m = kept.get(ymOf(i));
+          if (!m?.done) continue;
+          settled.add(i);
+          feed.month(ymOf(i), m);
+        }
+        const [run] = runsOf(all.filter((i) => !settled.has(i)));
+        if (!run) break;
+        const [newest, oldest] = run;
+        // The newest month in this run that is not complete yet: where a stream that was cut picks up.
+        let top = newest;
+        for (let cut = 0; top >= oldest; cut++) {
+          const q = new URLSearchParams({
+            moves: 'true',
+            clocks: 'true',
+            opening: 'true',
+            accuracy: 'true',
+            lastFen: 'true',
+            ongoing: 'true',
+            finished: 'true',
+            sort: 'dateDesc',
+          });
+          // A millisecond before the month, and the first millisecond of the next: whether Lichess counts
+          // its bounds in or out, every game of the run's months is sent. One from a month either side
+          // can come too, and is left out below. An account's first month needs no `since`, its newest no `until`.
+          // Neither is ever earlier than Lichess takes: before 2013 there is no `since`, and the
+          // `until` is the earliest there is.
+          const since = monthStart(oldest) - 1;
+          if (oldest > first && since >= EARLIEST) q.set('since', String(since));
+          if (top < last) q.set('until', String(Math.max(EARLIEST, monthStart(top + 1))));
+          let reading: {
+            answer: { body: ReadableStream<Uint8Array> | null; text(): Promise<string> };
+            done(): void;
+          };
+          try {
+            reading = await asking(() =>
+              env.client.open(`${games}?${q.toString()}`, {
+                signal,
+                fresh: true,
+                headers: { Accept: 'application/x-ndjson', ...auth },
+                onWait,
+                within: held,
+              }),
+            );
+          } catch (e) {
+            if (!(e instanceof Failed)) throw e;
+            if (e.trouble === 'not-found') return { end: 'missing' };
+            return await trouble(env, 'lichess', e.trouble, e);
+          } finally {
+            feed.waiting(null);
+          }
+
+          // The month being read, and what it has so far.
+          let at = top;
+          let g: GameRecord[] = [];
+          let d: GameDetail[] = [];
+          let v = 0;
+          let x = 0;
+          let playing = false;
+          const seen = new Set<string>();
+          /** Stopped: nothing more is read, kept or told, not even what has already arrived. */
+          const checkStop = (): void => {
+            if (signal.aborted) throw new DOMException('The request was stopped.', 'AbortError');
+          };
+          /** The month being read is complete: keep it, and move to the one before. */
+          const finish = async (): Promise<void> => {
+            checkStop();
+            const sorted = inOrder(g, d);
+            const entry: MonthEntry = { g: sorted.g, v, x, done: at < open && !playing, at: env.now() };
+            await keep(env, account, ymOf(at), entry, sorted.d);
+            feed.month(ymOf(at), entry);
+            settled.add(at);
+            at--;
+            top = at;
+            g = [];
+            d = [];
+            v = 0;
+            x = 0;
+            playing = false;
+            seen.clear();
+          };
+          let broken = false;
+          // Let go between two months for another tab: the rest of the run waits for the next turn.
+          let yielded = false;
+          try {
+            const body = reading.answer.body;
+            const source = body
+              ? lines(body)
+              : (async function* () {
+                  yield* (await reading.answer.text()).split('\n');
+                })();
+            for await (const line of source) {
+              checkStop();
+              if (!line.trim()) continue;
+              let game: LichessGame;
+              try {
+                game = JSON.parse(line) as LichessGame;
+              } catch {
+                // A line cut off by a dropped connection is the end of what arrived.
+                broken = true;
+                break;
+              }
+              const created = typeof game?.createdAt === 'number' ? monthIndex(game.createdAt) : NaN;
+              // The games come newest first: one from before the run, and the run is complete. Lichess
+              // is not kept sending the rest, which a run with no `since` would be.
+              if (created < oldest) break;
+              if (!(created <= at && created >= oldest)) continue;
+              if (at > created) {
+                await finish();
+                if (held.wanted()) {
+                  yielded = true;
+                  break;
+                }
+              }
+              while (at > created) await finish();
+              if (typeof game.id === 'string') {
+                if (seen.has(game.id)) continue;
+                seen.add(game.id);
+              }
+              if (game.status === 'started' || game.status === 'created') {
+                playing = true;
+                continue;
+              }
+              const k = fromLichess(game, name);
+              if (k === 'variant') v++;
+              else if (k === 'unreadable' || k === 'undated') x++;
+              else if (typeof k !== 'string') {
+                g.push(k.rec);
+                d.push(k.det);
+              }
+            }
+          } catch {
+            if (signal.aborted) throw new DOMException('The request was stopped.', 'AbortError');
+            broken = true;
+          } finally {
+            reading.done();
+          }
+          if (yielded) break;
+          if (!broken) {
+            while (at >= oldest) await finish();
+            break;
+          }
+          if (cut >= CUT_RETRIES.length)
+            return await trouble(env, 'lichess', 'no-answer', new Failed('no-answer', 200, games));
+          feed.waiting({ trouble: 'no-answer', ms: CUT_RETRIES[cut], attempt: cut + 1 });
+          try {
+            await env.sleep(CUT_RETRIES[cut], signal);
+          } finally {
+            feed.waiting(null);
+          }
+        }
+      } finally {
+        // Every month this turn finished is kept by now, so a tab that looks once it has the turn finds them.
+        held.done();
+      }
+    }
+    return { end: 'done' };
+  } finally {
+    // The profile's turn, when it ended before a run was asked for. A second time does nothing.
+    asked.done();
   }
-  return { end: 'done' };
 }

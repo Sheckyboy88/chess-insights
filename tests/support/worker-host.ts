@@ -9,6 +9,7 @@ import type { Account } from '../../src/data/accounts.ts';
 import {
   CHESS_COM_POLICY,
   createClient,
+  leaseTurn,
   LICHESS_POLICY,
   makeSleep,
   type Answer,
@@ -236,6 +237,10 @@ export function world(o: WorldOptions = {}): World {
       sleep,
       policy: (host) => (host === 'lichess.org' ? LICHESS_POLICY : CHESS_COM_POLICY),
       probe: o.probe,
+      // The turn among the browser's tabs, through the store, as the loader worker takes it: the
+      // gate that a pause and a site's quiet after a 429 hold for every lookup.
+      turn: leaseTurn(store, 'this-tab', clock.now, sleep),
+      now: clock.now,
     }),
   };
 

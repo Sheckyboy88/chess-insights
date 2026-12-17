@@ -17,9 +17,9 @@ import { sessions } from '../core/sessions.ts';
 import { filePool, type RatingPool } from '../core/stats.ts';
 import type { Filters, GameDetail, GameRecord, Profile, SessionGame, Site } from '../core/types.ts';
 import { keyOf, sameCareer, type Account } from '../data/accounts.ts';
-import { pause, pauseOn, unpause, type Breaker } from '../data/breaker.ts';
+import { PAUSE_MS, pauseOn, unpause, type Breaker } from '../data/breaker.ts';
 import { syncChessCom } from '../data/chesscom.ts';
-import { Failed, type Client, type Waiting } from '../data/client.ts';
+import { Paused, type Client, type Waiting } from '../data/client.ts';
 import { syncLichess } from '../data/lichess.ts';
 import { readFile, type FilePlan } from '../data/pgn-upload.ts';
 import type { EngineGame, FromWorker, ToWorker } from '../data/protocol.ts';
@@ -263,6 +263,7 @@ export function createHost(
         say: j.say,
         signIn,
         signedOut: j.signedOut,
+        now: env!.now(),
       }),
     });
     j.say = '';
@@ -334,7 +335,7 @@ export function createHost(
       else if (h.state === 'empty') said.push(`${name} hasn't finished any games on ${s} yet.`);
       else if (h.state === 'trouble') {
         const l = lines(j).find((x) => x.site === a.site && x.name === name)!;
-        said.push(`${troubleTitle(l)}. ${troubleNote(l)}`);
+        said.push(`${troubleTitle(l)}. ${troubleNote(l, env!.now())}`);
       } else said.push(`No standard chess games found for ${name}.`);
     }
     return said.join(' ');
@@ -551,6 +552,15 @@ export function createHost(
     } catch (err) {
       if (h.by !== j) return;
       h.wait = null;
+      if (err instanceof Paused) {
+        // A tab paused the site while this lookup ran: it is refused its next turn, and waits with
+        // the site, every account of it.
+        h.state = 'trouble';
+        h.pause = err.pause;
+        h.offline = false;
+        site$.abort();
+        return;
+      }
       if (isAbort(err) && !j.ac.signal.aborted) {
         // Its site was paused because of another account: it waits with the site.
         const p = await pauseOn(e.store, site, e.now());
@@ -559,7 +569,8 @@ export function createHost(
         return;
       }
       h.state = isAbort(err) ? 'stopped' : 'trouble';
-      if (!isAbort(err)) h.pause = { until: e.now(), why: 'server' };
+      // Said as a site's error would be. Nothing is kept: the next lookup asks again.
+      if (!isAbort(err)) h.pause = { until: e.now() + PAUSE_MS.server, why: 'server' };
       return;
     }
     if (h.by !== j) return;
@@ -569,12 +580,11 @@ export function createHost(
       h.synced = e.now();
     } else if (out.end === 'trouble') {
       h.state = 'trouble';
-      h.offline = out.why === 'no-answer' && out.failed instanceof Failed && out.failed.connection === false;
-      if (!h.offline) {
-        h.pause = await pause(e.store, site, out.why, e.now());
-        // Ask the site no more for any account.
-        site$.abort();
-      }
+      // The source has paused the site for every tab, unless the browser seems to be offline.
+      h.offline = out.pause === null;
+      h.pause = out.pause;
+      // Ask the site no more for any account.
+      if (out.pause) site$.abort();
     } else h.state = out.end;
   }
 
@@ -775,6 +785,8 @@ export function createHost(
       }).toString();
       const t = (await e.client.json(`${e.lichess}/api/token`, {
         signal: new AbortController().signal,
+        // The visitor's own sign-in, which a pause on the site's games is not about.
+        whilePaused: true,
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body,
@@ -814,6 +826,7 @@ export function createHost(
       e.client
         .open(`${e.lichess}/api/token`, {
           signal: new AbortController().signal,
+          whilePaused: true,
           method: 'DELETE',
           headers: { Authorization: `Bearer ${m.token}` },
         })

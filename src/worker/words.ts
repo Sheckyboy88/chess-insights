@@ -54,6 +54,8 @@ export interface StripInput {
   signIn: string;
   /** Lichess stopped taking the visitor's sign-in during this lookup. */
   signedOut?: boolean;
+  /** The clock, in ms: a pause is said by the time it has left. */
+  now: number;
 }
 
 const SITE: Readonly<Record<Site, string>> = {
@@ -84,11 +86,22 @@ export function duration(ms: number): string {
   return `${m} minute${m > 1 ? 's' : ''}`;
 }
 
+/** How long a pause has left, in words: "about an hour", "about 10 minutes", "a few minutes", "a minute". */
+export function timeLeft(ms: number): string {
+  const m = Math.ceil(ms / 60000);
+  if (m > 55) return 'about an hour';
+  if (m > 5) return `about ${m} minutes`;
+  if (m > 1) return 'a few minutes';
+  return 'a minute';
+}
+
 /** What a wait is for, and how long it is. */
 export function waitNote(site: Site, w: Waiting): string {
   const s = SITE[site];
+  // Another tab of this browser has the site: how long its turn lasts is not known.
+  if (w.trouble === 'tab') return `Another tab is asking ${s}, so this one waits its turn.`;
   const why =
-    w.trouble === 'slow-down'
+    w.trouble === 'slow-down' || w.trouble === 'quiet'
       ? `${s} asked this browser to slow down.`
       : w.trouble === 'server'
         ? `${s} answered with an error.`
@@ -108,27 +121,36 @@ export function troubleTitle(a: AccountLine): string {
     case 'refused':
       return `${s} refused this browser's requests`;
     case 'slow-down':
+    case 'later':
       return `${s} asked this browser to slow down`;
+    case 'error':
+      return `${s} answered with an error`;
     default:
       return `${s} stopped answering`;
   }
 }
 
-/** When to try again, after trouble. */
-export function troubleNote(a: AccountLine): string {
+/** When to try again, after trouble: when the pause ends, said at `now`. */
+export function troubleNote(a: AccountLine, now: number): string {
   const s = SITE[a.site];
   if (a.offline) return 'Try again once it is back online.';
-  switch (a.pause?.why) {
+  const p = a.pause;
+  const again = `Try again in ${p ? timeLeft(p.until - now) : 'a few minutes'}.`;
+  switch (p?.why) {
     case 'blocked':
-      return `${s} said the archive crawl was too heavy for its API, which is how it blocks a client for a while. Try again in about an hour.`;
+      return `${s} said the archive crawl was too heavy for its API, which is how it blocks a client for a while. ${again}`;
     case 'refused':
-      return `It answered 403, which means no. Try again in about an hour.`;
+      return `It answered 403, which means no. ${again}`;
     case 'slow-down':
-      return `It went on answering 429, too many requests, after every wait. Try again in about 10 minutes.`;
+      return `It went on answering 429, too many requests, after every wait. ${again}`;
+    case 'later':
+      return `It answered 429, too many requests, and asked for a wait of more than five minutes. ${again}`;
+    case 'error':
+      return p.status ? `It answered ${p.status}. ${again}` : again;
     case 'twice':
-      return 'Two months in a row failed to load. Try again in a few minutes.';
+      return `Two months in a row failed to load. ${again}`;
     default:
-      return 'Try again in a few minutes.';
+      return again;
   }
 }
 
@@ -167,6 +189,12 @@ export function stripOf(x: StripInput): Strip {
     if (absent && x.accounts.length > 1) notes.push(absent);
   }
   const count = total ? `${done} of ${total} month${total > 1 ? 's' : ''}` : '';
+  // The accounts a site is being asked for. While every one of them waits for its turn, another tab
+  // has the site, or the site asked for quiet: this tab is asking nothing.
+  const asking = online.filter((a) => a.state === 'loading');
+  const turnWait = (a: AccountLine): boolean => a.wait?.trouble === 'tab' || a.wait?.trouble === 'quiet';
+  const sitesOf = (list: readonly AccountLine[]): string =>
+    names([...new Set(list.map((a) => SITE[a.site]))]);
   /** "4 of 12 months are in", "1 of 12 months is in". */
   const countIn = `${count} ${done === 1 ? 'is' : 'are'} in`;
   const games = `${N(x.games)} game${x.games === 1 ? '' : 's'}`;
@@ -180,10 +208,15 @@ export function stripOf(x: StripInput): Strip {
       ? `${count}${span ? `: covers ${span} so far` : ''}${x.games ? ` · ${games}` : ''}`
       : x.sample
         ? 'Writing the games…'
-        : online.length
-          ? `Asking ${names([...new Set(online.map((a) => SITE[a.site]))])} for the games…`
-          : // A career of files alone: their games are read from this browser, and no site is asked.
-            'Reading the games…';
+        : !online.length
+          ? // A career of files alone: their games are read from this browser, and no site is asked.
+            'Reading the games…'
+          : !asking.length
+            ? // What this browser has kept is read first, before any site is asked, if one is.
+              'Looking in this browser first…'
+            : asking.every(turnWait)
+              ? `Waiting for a turn to ask ${sitesOf(asking)}…`
+              : `Asking ${sitesOf(asking.filter((a) => !turnWait(a)))} for the games…`;
     if (x.signedOut) notes.push(SIGNED_OUT);
     if (x.sample)
       notes.push(
@@ -209,7 +242,7 @@ export function stripOf(x: StripInput): Strip {
       : all || !count
         ? `${games} from ${span}.`
         : `${countIn}: the report covers ${span}.`;
-    if (troubled) notes.push(troubleNote(troubled));
+    if (troubled) notes.push(troubleNote(troubled, x.now));
   }
   return {
     phase,

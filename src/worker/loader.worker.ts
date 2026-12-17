@@ -69,6 +69,8 @@ const env: HostEnv = {
         () => false,
       ),
     turn: leaseTurn(store, tab, now, sleep),
+    // To read a Retry-After given as a date.
+    now,
   }),
   now,
   sleep,

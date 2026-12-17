@@ -13,7 +13,9 @@ import {
   MIGRATIONS,
   memoryStore,
   openStore,
+  QUIET_MS,
   type AccountEntry,
+  type Lease,
   type MonthEntry,
   type Store,
 } from '../../../src/data/store.ts';
@@ -42,6 +44,9 @@ function month(games = 2, fields: Partial<MonthEntry> = {}): { m: MonthEntry; d:
 
 const keys = async (s: Store, account: string): Promise<string[]> =>
   Array.from((await s.months(account)).keys());
+
+/** Whether the turn a lease call asked for is the tab's. */
+const mine = async (l: Promise<Lease>): Promise<boolean> => (await l).mine;
 
 const opened = (rq: IDBOpenDBRequest): Promise<IDBDatabase> =>
   new Promise((res, rej) => {
@@ -343,43 +348,140 @@ function behaves(kind: string, make: () => Promise<Store>, kept: boolean): void 
     describe('the lease', () => {
       it('is given to one tab at a time', async () => {
         const s = await make();
-        expect(await s.lease('api.chess.com', 'tab-a', 0, 30_000)).toBe(true);
-        expect(await s.lease('api.chess.com', 'tab-b', 1000, 31_000)).toBe(false);
-        expect(await s.lease('api.chess.com', 'tab-b', 29_999, 59_999)).toBe(false);
+        expect(await mine(s.lease('api.chess.com', 'tab-a', 0, 30_000))).toBe(true);
+        expect(await mine(s.lease('api.chess.com', 'tab-b', 1000, 31_000))).toBe(false);
+        expect(await mine(s.lease('api.chess.com', 'tab-b', 29_999, 59_999))).toBe(false);
       });
 
       it('is taken by another tab once it has run out', async () => {
         const s = await make();
         await s.lease('api.chess.com', 'tab-a', 0, 30_000);
-        expect(await s.lease('api.chess.com', 'tab-b', 30_000, 60_000)).toBe(true);
-        expect(await s.lease('api.chess.com', 'tab-a', 30_001, 60_001)).toBe(false);
+        expect(await mine(s.lease('api.chess.com', 'tab-b', 30_000, 60_000))).toBe(true);
+        expect(await mine(s.lease('api.chess.com', 'tab-a', 30_001, 60_001))).toBe(false);
       });
 
       it('is renewed by the tab that holds it', async () => {
         const s = await make();
         await s.lease('lichess.org', 'tab-a', 0, 30_000);
-        expect(await s.lease('lichess.org', 'tab-a', 10_000, 40_000)).toBe(true);
-        expect(await s.lease('lichess.org', 'tab-b', 35_000, 65_000)).toBe(false);
-        expect(await s.lease('lichess.org', 'tab-b', 40_000, 70_000)).toBe(true);
+        expect(await mine(s.lease('lichess.org', 'tab-a', 10_000, 40_000))).toBe(true);
+        expect(await mine(s.lease('lichess.org', 'tab-b', 35_000, 65_000))).toBe(false);
+        expect(await mine(s.lease('lichess.org', 'tab-b', 40_000, 70_000))).toBe(true);
       });
 
       it('is given back only by the tab that holds it', async () => {
         const s = await make();
         await s.lease('api.chess.com', 'tab-a', 0, 30_000);
         await s.release('api.chess.com', 'tab-b');
-        expect(await s.lease('api.chess.com', 'tab-b', 1000, 31_000)).toBe(false);
+        expect(await mine(s.lease('api.chess.com', 'tab-b', 1000, 31_000))).toBe(false);
         await s.release('api.chess.com', 'tab-a');
-        expect(await s.lease('api.chess.com', 'tab-b', 1000, 31_000)).toBe(true);
+        expect(await mine(s.lease('api.chess.com', 'tab-b', 1000, 31_000))).toBe(true);
         await s.release('nobody.example', 'tab-a');
       });
 
       it('is held for each site apart, and apart from the small values', async () => {
         const s = await make();
         await s.lease('api.chess.com', 'tab-a', 0, 30_000);
-        expect(await s.lease('lichess.org', 'tab-b', 0, 30_000)).toBe(true);
+        expect(await mine(s.lease('lichess.org', 'tab-b', 0, 30_000))).toBe(true);
         expect(await s.get('api.chess.com')).toBeUndefined();
         await s.set('api.chess.com', 'a breaker');
-        expect(await s.lease('api.chess.com', 'tab-b', 0, 30_000)).toBe(false);
+        expect(await mine(s.lease('api.chess.com', 'tab-b', 0, 30_000))).toBe(false);
+      });
+
+      it('goes to the tabs that wait for it in the order they came, and not to a tab that gives it back and asks again', async () => {
+        const s = await make();
+        await s.lease('api.chess.com', 'tab-a', 0, 30_000);
+        expect(await s.lease('api.chess.com', 'tab-b', 100, 30_100)).toEqual({
+          mine: false,
+          quiet: 0,
+          wanted: false,
+        });
+        await s.lease('api.chess.com', 'tab-c', 200, 30_200);
+        // Tab A is told, when it renews, that tabs are waiting.
+        expect(await s.lease('api.chess.com', 'tab-a', 300, 30_300)).toEqual({
+          mine: true,
+          quiet: 0,
+          wanted: true,
+        });
+        await s.release('api.chess.com', 'tab-a');
+        // Tab A asks again at once, and tab C looks before tab B: each waits for the one ahead of it.
+        expect(await mine(s.lease('api.chess.com', 'tab-a', 400, 30_400))).toBe(false);
+        expect(await mine(s.lease('api.chess.com', 'tab-c', 400, 30_400))).toBe(false);
+        expect(await s.lease('api.chess.com', 'tab-b', 400, 30_400)).toEqual({
+          mine: true,
+          quiet: 0,
+          wanted: true,
+        });
+        await s.release('api.chess.com', 'tab-b');
+        expect(await mine(s.lease('api.chess.com', 'tab-a', 500, 30_500))).toBe(false);
+        expect(await s.lease('api.chess.com', 'tab-c', 500, 30_500)).toEqual({
+          mine: true,
+          quiet: 0,
+          wanted: true,
+        });
+        await s.release('api.chess.com', 'tab-c');
+        expect(await s.lease('api.chess.com', 'tab-a', 600, 30_600)).toEqual({
+          mine: true,
+          quiet: 0,
+          wanted: false,
+        });
+      });
+
+      it('passes over a tab that stopped looking, once its place has run out, and a tab that left the line', async () => {
+        const s = await make();
+        await s.lease('api.chess.com', 'tab-a', 0, 30_000);
+        // Tab B joins the line and is never heard from again; tab C joins after it, and gives up.
+        await s.lease('api.chess.com', 'tab-b', 100, 30_100);
+        await s.lease('api.chess.com', 'tab-c', 200, 30_200);
+        await s.lease('api.chess.com', 'tab-d', 300, 30_300);
+        await s.release('api.chess.com', 'tab-c');
+        await s.release('api.chess.com', 'tab-a');
+        expect(await mine(s.lease('api.chess.com', 'tab-d', 30_099, 60_099))).toBe(false);
+        expect(await mine(s.lease('api.chess.com', 'tab-d', 30_100, 60_100))).toBe(true);
+      });
+
+      it('is taken by no tab while the site is quiet, the tab that asked for the quiet included, and by the first in line once it ends', async () => {
+        const s = await make();
+        await s.lease('lichess.org', 'tab-a', 0, 30_000);
+        await s.quiet('lichess.org', 0, 60_000);
+        // The tab that holds it keeps it, to wait the quiet out.
+        expect(await mine(s.lease('lichess.org', 'tab-a', 1000, 31_000))).toBe(true);
+        await s.release('lichess.org', 'tab-a');
+        expect(await s.lease('lichess.org', 'tab-b', 2000, 32_000)).toEqual({
+          mine: false,
+          quiet: 60_000,
+          wanted: false,
+        });
+        expect(await s.lease('lichess.org', 'tab-a', 3000, 33_000)).toEqual({
+          mine: false,
+          quiet: 60_000,
+          wanted: false,
+        });
+        expect(await mine(s.lease('api.chess.com', 'tab-a', 3000, 33_000))).toBe(true);
+        expect(await mine(s.lease('lichess.org', 'tab-b', 59_999, 89_999))).toBe(false);
+        expect(await mine(s.lease('lichess.org', 'tab-a', 60_000, 90_000))).toBe(false);
+        expect(await mine(s.lease('lichess.org', 'tab-b', 60_000, 90_000))).toBe(true);
+      });
+
+      it('keeps the later of two quiets, and believes none that ends more than five minutes from when it is read', async () => {
+        const s = await make();
+        await s.quiet('lichess.org', 0, 60_000);
+        await s.quiet('lichess.org', 10_000, 40_000);
+        expect((await s.lease('lichess.org', 'tab-a', 20_000, 50_000)).quiet).toBe(60_000);
+        await s.release('lichess.org', 'tab-a');
+        await s.quiet('api.chess.com', 0, QUIET_MS + 1);
+        expect(await mine(s.lease('api.chess.com', 'tab-a', 0, 30_000))).toBe(true);
+      });
+
+      it('is not believed when it was written with a clock far ahead, for longer than one this tab would write', async () => {
+        // A tab whose clock was a day fast took the lease and closed without giving it back, and
+        // another joined the line behind it (or another page of the same origin wrote them).
+        const s = await make();
+        const now = Date.UTC(2026, 11, 17, 12);
+        const ahead = now + 24 * 60 * 60 * 1000;
+        expect(await mine(s.lease('lichess.org', 'tab-a', ahead, ahead + 15_000))).toBe(true);
+        expect(await mine(s.lease('lichess.org', 'tab-c', ahead, ahead + 15_000))).toBe(false);
+        // "Try now" ends a pause, not a lease: believed, every other tab would wait a day.
+        expect(await mine(s.lease('lichess.org', 'tab-b', now + 30_000, now + 45_000))).toBe(true);
       });
     });
   });
@@ -561,16 +663,35 @@ describe('the database', () => {
     const b = await openStore({ indexedDB: idb, IDBKeyRange });
     // Both ask at the same moment: one gets it.
     const both = await Promise.all([
-      a.lease('api.chess.com', 'tab-a', 0, 30_000),
-      b.lease('api.chess.com', 'tab-b', 0, 30_000),
+      mine(a.lease('api.chess.com', 'tab-a', 0, 30_000)),
+      mine(b.lease('api.chess.com', 'tab-b', 0, 30_000)),
     ]);
     expect(both).toEqual([true, false]);
-    expect(await b.lease('api.chess.com', 'tab-b', 30_000, 60_000)).toBe(true);
-    expect(await a.lease('api.chess.com', 'tab-a', 40_000, 70_000)).toBe(false);
+    expect(await mine(b.lease('api.chess.com', 'tab-b', 30_000, 60_000))).toBe(true);
+    expect(await mine(a.lease('api.chess.com', 'tab-a', 40_000, 70_000))).toBe(false);
     await a.release('api.chess.com', 'tab-a');
-    expect(await a.lease('api.chess.com', 'tab-a', 40_000, 70_000)).toBe(false);
+    expect(await mine(a.lease('api.chess.com', 'tab-a', 40_000, 70_000))).toBe(false);
     await b.release('api.chess.com', 'tab-b');
-    expect(await a.lease('api.chess.com', 'tab-a', 40_000, 70_000)).toBe(true);
+    expect(await mine(a.lease('api.chess.com', 'tab-a', 40_000, 70_000))).toBe(true);
+  });
+
+  it('keeps the line of waiting tabs and the quiet after a 429 as small values, with format number 1', async () => {
+    const idb = new IDBFactory();
+    const s = await openStore({ indexedDB: idb, IDBKeyRange });
+    await s.lease('lichess.org', 'tab-a', 0, 15_000);
+    await s.lease('lichess.org', 'tab-b', 100, 15_100);
+    await s.quiet('lichess.org', 200, 60_200);
+    expect(await dump(idb, DB_NAME, 'state')).toEqual([
+      ['lease|lichess.org', { f: 1, tab: 'tab-a', until: 15_000 }],
+      ['line|lichess.org', { f: 1, v: [{ tab: 'tab-b', until: 15_100 }] }],
+      ['quiet|lichess.org', { f: 1, v: 60_200 }],
+    ]);
+    // An empty line is not kept.
+    await s.release('lichess.org', 'tab-b');
+    expect((await dump(idb, DB_NAME, 'state')).map(([k]) => k)).toEqual([
+      'lease|lichess.org',
+      'quiet|lichess.org',
+    ]);
   });
 
   it('leaves out, and never throws on, what another script wrote in another shape', async () => {
@@ -620,11 +741,19 @@ describe('the database', () => {
       ['c', 'three'],
       ['lease|api.chess.com', { f: 1, tab: 'tab-x', until: '99999' }],
       ['lease|lichess.org', { f: 2, tab: 'tab-x', until: 99_999 }],
+      ['line|api.chess.com', { f: 1, v: 'tab-y' }],
+      ['line|lichess.org', { f: 1, v: [{ tab: 'tab-y' }, null, 'tab-z', { tab: 7, until: 99_999 }] }],
+      ['quiet|api.chess.com', { f: 1, v: '99999' }],
+      ['quiet|lichess.org', { f: 2, v: 99_999 }],
     ]);
     for (const name of ['a', 'b', 'c']) expect(await s.get(name)).toBeUndefined();
-    // A lease that is not in the shape this code writes is no lease: it can be taken.
-    expect(await s.lease('api.chess.com', 'tab-a', 0, 30_000)).toBe(true);
-    expect(await s.lease('lichess.org', 'tab-a', 0, 30_000)).toBe(true);
+    // A lease, a place in line or a quiet that is not in the shape this code writes is none: the
+    // turn can be taken.
+    expect(await mine(s.lease('api.chess.com', 'tab-a', 0, 30_000))).toBe(true);
+    expect(await mine(s.lease('lichess.org', 'tab-a', 0, 30_000))).toBe(true);
+    await s.release('lichess.org', 'tab-a');
+    await s.quiet('lichess.org', 0, 1000);
+    expect(await mine(s.lease('lichess.org', 'tab-a', 1000, 30_000))).toBe(true);
   });
 
   it('reads no clock and draws no random numbers: times come in as arguments', () => {
@@ -687,7 +816,7 @@ describe('a newer release', () => {
     expect(await openOrBlocked(idb, DB_NAME, DB_VERSION + 1)).toBe('opened');
     expect(s.kept).toBe(false);
     expect((await s.months(ME)).size).toBe(0);
-    expect(await s.lease('api.chess.com', 'tab-b', 0, 30_000)).toBe(true);
+    expect(await mine(s.lease('api.chess.com', 'tab-b', 0, 30_000))).toBe(true);
     await s.put(ME, '2024/04', m, d);
     expect(await keys(s, ME)).toEqual(['2024/04']);
     expect((await dump(idb, DB_NAME, 'months')).map(([k]) => k)).toEqual([`${ME}|2024/03`]);

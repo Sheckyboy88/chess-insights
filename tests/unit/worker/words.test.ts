@@ -2,7 +2,7 @@
 // each sentence for one and for many.
 
 import { describe, expect, it } from 'vitest';
-import type { Breaker, Pause } from '../../../src/data/breaker.ts';
+import { PAUSE_MS, type Breaker, type Pause } from '../../../src/data/breaker.ts';
 import type { Waiting } from '../../../src/data/client.ts';
 import {
   absentNote,
@@ -40,13 +40,15 @@ const input = (over: Partial<StripInput> = {}): StripInput => ({
   games: 0,
   say: '',
   signIn: '',
+  now: 0,
   ...over,
 });
 
 /** A moment in a year, in seconds, as a game's end is kept. */
 const inYear = (y: number): number => Date.UTC(y, 5, 15) / 1000;
 const SPAN = { first: inYear(2025), last: inYear(2026) };
-const pausedFor = (why: Pause): Breaker => ({ until: 0, why });
+/** A pause as it is set, at 0, the clock of `input`: all of it is left. */
+const pausedFor = (why: Pause): Breaker => ({ until: PAUSE_MS[why], why });
 const wait = (trouble: Waiting['trouble'], ms: number): Waiting => ({ trouble, ms, attempt: 1 });
 
 describe('the line above the report while games load', () => {
@@ -400,8 +402,58 @@ describe('what a wait is for', () => {
       "Lichess sent something this page can't read. Asking again in 4 seconds.",
     ],
     ['chess.com', 'no-answer', 120000, "chess.com didn't answer. Asking again in 2 minutes."],
+    // Waits for the turn at a site, before a request is sent.
+    ['lichess', 'quiet', 45000, 'Lichess asked this browser to slow down. Asking again in 45 seconds.'],
+    ['chess.com', 'tab', 0, 'Another tab is asking chess.com, so this one waits its turn.'],
   ] as const)('%s, %s, %i ms', (site, trouble, ms, said) => {
     expect(waitNote(site, wait(trouble, ms))).toBe(said);
+  });
+});
+
+describe('the line above the report while this tab waits for its turn at a site', () => {
+  const turn = (trouble: 'tab' | 'quiet', ms: number): Waiting => ({ trouble, ms, attempt: 0 });
+
+  it('says it waits for a turn, and why, not that it is asking, when every account loading waits so', () => {
+    const s = stripOf(input({ accounts: [acct({ wait: turn('tab', 0) })] }));
+    expect([s.line, s.note]).toEqual([
+      'Waiting for a turn to ask chess.com…',
+      'Another tab is asking chess.com, so this one waits its turn.',
+    ]);
+    const q = stripOf(
+      input({ accounts: [acct({ site: 'lichess', name: 'Dr', wait: turn('quiet', 52_000) })] }),
+    );
+    expect([q.line, q.note]).toEqual([
+      'Waiting for a turn to ask Lichess…',
+      'Lichess asked this browser to slow down. Asking again in 52 seconds.',
+    ]);
+  });
+
+  it('says it is asking while any account is being asked, and names only the sites it is asking', () => {
+    const s = stripOf(
+      input({ accounts: [acct({ wait: turn('tab', 0) }), acct({ site: 'lichess', name: 'Dr' })] }),
+    );
+    expect(s.line).toBe('Asking Lichess for the games…');
+    expect(s.note).toBe('Another tab is asking chess.com, so this one waits its turn.');
+    // An account that has all its games is not being asked.
+    const done = stripOf(
+      input({ accounts: [acct({ state: 'done' }), acct({ site: 'lichess', name: 'Dr' })] }),
+    );
+    expect(done.line).toBe('Asking Lichess for the games…');
+  });
+
+  it('counts the months while it waits, once it knows them', () => {
+    const s = stripOf(
+      input({ accounts: [acct({ months: 2, total: 12, wait: turn('tab', 0) })], games: 9, ...SPAN }),
+    );
+    expect(s.line).toBe('2 of 12 months: covers 2025 to 2026 so far · 9 games');
+    expect(s.note).toBe('Another tab is asking chess.com, so this one waits its turn.');
+  });
+
+  it('says it looks in this browser first, and not that it is asking, before any account is being asked', () => {
+    const s = stripOf(
+      input({ accounts: [acct({ state: 'new' }), acct({ site: 'lichess', name: 'Dr', state: 'new' })] }),
+    );
+    expect(s.line).toBe('Looking in this browser first…');
   });
 });
 
@@ -430,13 +482,45 @@ describe('why an account stopped being asked, and when to try again', () => {
       'chess.com stopped answering',
       'Two months in a row failed to load. Try again in a few minutes.',
     ],
+    [
+      'later',
+      'chess.com asked this browser to slow down',
+      'It answered 429, too many requests, and asked for a wait of more than five minutes. Try again in about 10 minutes.',
+    ],
     ['server', 'chess.com stopped answering', 'Try again in a few minutes.'],
+    ['error', 'chess.com answered with an error', 'Try again in a few minutes.'],
     ['no-answer', 'chess.com stopped answering', 'Try again in a few minutes.'],
     ['unreadable', 'chess.com stopped answering', 'Try again in a few minutes.'],
     [null, 'chess.com stopped answering', 'Try again in a few minutes.'],
   ] as const)('chess.com, %s', (why, title, note) => {
     const a = troubled('chess.com', why);
-    expect([troubleTitle(a), troubleNote(a)]).toEqual([title, note]);
+    expect([troubleTitle(a), troubleNote(a, 0)]).toEqual([title, note]);
+  });
+
+  it('names the status of an error', () => {
+    const a = acct({ state: 'trouble', pause: { until: PAUSE_MS.error, why: 'error', status: 400 } });
+    expect([troubleTitle(a), troubleNote(a, 0)]).toEqual([
+      'chess.com answered with an error',
+      'It answered 400. Try again in a few minutes.',
+    ]);
+  });
+
+  it.each([
+    [60 * 60_000, 'about an hour'],
+    [56 * 60_000, 'about an hour'],
+    [55 * 60_000, 'about 55 minutes'],
+    [10 * 60_000, 'about 10 minutes'],
+    [6 * 60_000 - 1, 'about 6 minutes'],
+    [5 * 60_000, 'a few minutes'],
+    [60_001, 'a few minutes'],
+    [60_000, 'a minute'],
+    [1, 'a minute'],
+  ])('says when to try again by the time the pause has left: %i ms is %s', (left, said) => {
+    const now = 7 * 24 * 60 * 60_000;
+    const a = acct({ state: 'trouble', pause: { until: now + left, why: 'refused' } });
+    expect(troubleNote(a, now)).toBe(`It answered 403, which means no. Try again in ${said}.`);
+    // And the line above the report says the same, by its own clock.
+    expect(stripOf(input({ running: false, now, accounts: [a] })).note).toBe(troubleNote(a, now));
   });
 
   it('names Lichess in its own trouble', () => {
@@ -447,7 +531,7 @@ describe('why an account stopped being asked, and when to try again', () => {
 
   it('says the browser seems to be offline when nothing answered, not even the page’s own server', () => {
     const a = troubled('chess.com', 'no-answer', true);
-    expect([troubleTitle(a), troubleNote(a)]).toEqual([
+    expect([troubleTitle(a), troubleNote(a, 0)]).toEqual([
       'This browser seems to be offline',
       'Try again once it is back online.',
     ]);

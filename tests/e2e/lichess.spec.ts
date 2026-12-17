@@ -72,10 +72,10 @@ test('a Lichess account loads in two requests, one at a time, and a second visit
   await expect(page.locator('#who p')).toContainText('800 games from');
 });
 
-test('a Lichess account that is told to slow down waits a minute, asks once more, then says so and offers "Try now"', async ({
+test('a Lichess account that is told to slow down waits a minute, asks once more, then says so and offers "Try now", which keeps the minute after the last 429', async ({
   visitor,
 }, info) => {
-  test.setTimeout(180_000);
+  test.setTimeout(240_000);
   const { page, net } = await visitor();
   const name = LICHESS_USERS.rateLimited;
   await page.goto(`${NEW}?l=${name}`);
@@ -104,16 +104,18 @@ test('a Lichess account that is told to slow down waits a minute, asks once more
   ]);
   expect(net.api.log).toEqual([]);
 
-  // "Try now" is the visitor's way past the pause: it asks at once.
+  // "Try now" is the visitor's way past the pause, and not past the minute Lichess asks for after
+  // a 429: the page says what it waits for, and asks once the minute after the last 429 is over.
   const before = net.sent.length;
-  const pressed = Date.now();
   await page.locator('#strip-try').click();
-  await expect.poll(() => exportsOf(net, name).length, { timeout: 10_000 }).toBe(3);
-  note(
-    info,
-    'try now',
-    `the export was asked for ${exportsOf(net, name)[2].at - pressed} ms after the press`,
-  );
+  await expect
+    .poll(() => stripText(page), { timeout: 10_000 })
+    .toContain('Lichess asked this browser to slow down. Asking again in');
+  expect(net.sent).toHaveLength(before);
+  await expect.poll(() => exportsOf(net, name).length, { timeout: 75_000 }).toBe(3);
+  const after = exportsOf(net, name)[2].at - tries[1].at;
+  note(info, 'try now', `the export was asked for again ${after} ms after the last 429 was asked for`);
+  expect(after).toBeGreaterThanOrEqual(59_900);
   expect(net.sent.slice(before).map((s) => s.path.split('?')[0])).toEqual([
     `/api/user/${name}`,
     `/api/games/user/${name}`,

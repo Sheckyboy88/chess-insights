@@ -5,6 +5,7 @@
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { pause } from '../../../src/data/breaker.ts';
 import {
   CHESS_COM_POLICY,
   createClient,
@@ -12,14 +13,19 @@ import {
   LICHESS_POLICY,
   LEASE_MS,
   leaseTurn,
+  LOOK_MS,
+  Paused,
   type Answer,
   type ClientDeps,
+  type Fetch,
   type FetchInit,
+  type Turn,
   type Waiting,
 } from '../../../src/data/client.ts';
-import { openStore, type Store } from '../../../src/data/store.ts';
+import { openStore, QUIET_MS, type Store } from '../../../src/data/store.ts';
 import { BLOCKED_BODY } from '../../../src/fixtures/mock-api.ts';
 import { settle, VirtualClock } from '../../support/clock.ts';
+import { plainTurn } from '../../support/stand-ins.ts';
 
 const PROFILE = 'https://api.chess.com/pub/player/someone';
 const ARCHIVES = 'https://api.chess.com/pub/player/someone/games/archives';
@@ -137,9 +143,11 @@ function net(
 const turns = (n: Net): Partial<ClientDeps> => ({
   turn: (host) => {
     n.log.push(`take ${host}`);
-    return Promise.resolve(() => {
-      n.log.push(`give ${host}`);
-    });
+    return Promise.resolve(
+      plainTurn(() => {
+        n.log.push(`give ${host}`);
+      }),
+    );
   },
 });
 
@@ -312,10 +320,10 @@ describe('a failure that trying again would not change', () => {
     expect(n.fetched).toHaveLength(1);
   });
 
-  it.each([400, 401, 405, 418, 451, 304, 302])('is "server" for a %d, at once', async (status) => {
+  it.each([400, 401, 405, 418, 451, 304, 302])('is "error" for a %d, at once', async (status) => {
     const n = net(() => answer(status));
     const e = await failure(n, createClient(n.deps).json(PROFILE, { signal: live() }));
-    expect([e.trouble, e.status]).toEqual(['server', status]);
+    expect([e.trouble, e.status]).toEqual(['error', status]);
     expect(n.fetched).toHaveLength(1);
     expect(n.waits).toEqual([]);
   });
@@ -384,14 +392,53 @@ describe('a site that is busy or silent', () => {
     expect(n.waits).toEqual([ms]);
   });
 
-  it.each(['301', '1.5', '-1', '+5', 'soon', '', 'Wed, 21 Oct 2026 07:28:00 GMT', '99999999999999999999'])(
-    'passes over a Retry-After of "%s", which is not a whole number of seconds up to five minutes',
+  it.each(['1.5', '-1', '+5', 'soon', '', 'Wed, 21 Oct 2026 07:28:00 GMT'])(
+    'passes over a Retry-After of "%s", which is neither a whole number of seconds nor a date it has a clock to read',
     async (value) => {
       const n = net((_url, nth) => (nth === 1 ? answer(429, '', { 'Retry-After': value }) : ok({})));
       await end(n, createClient(n.deps).json(PROFILE, { signal: live() }));
       expect(n.waits).toEqual([2000]);
     },
   );
+
+  it.each([
+    ['301', 301_000],
+    ['3600', 3_600_000],
+    ['99999999999999999999', 1e23],
+  ])(
+    'ends at once after a 429 whose Retry-After of "%s" seconds is longer than the five minutes it waits at most, as "later", with the wait asked for',
+    async (value, ms) => {
+      const n = net(() => answer(429, '', { 'Retry-After': value }));
+      const e = await failure(n, createClient(n.deps).json(PROFILE, { signal: live() }));
+      expect([e.trouble, e.status, e.after]).toEqual(['later', 429, ms]);
+      expect(n.fetched).toHaveLength(1);
+      expect(n.waits).toEqual([]);
+    },
+  );
+
+  it('reads a Retry-After given as a date by the clock it is given, and passes over one in another form', async () => {
+    const at = Date.parse('Wed, 21 Oct 2026 07:27:50 GMT');
+    const ask = async (value: string, now = at): Promise<Net> => {
+      const n = net((_url, nth) => (nth === 1 ? answer(429, '', { 'Retry-After': value }) : ok({})), {
+        more: () => ({ now: () => now }),
+      });
+      await end(n, createClient(n.deps).json(PROFILE, { signal: live() }));
+      return n;
+    };
+    expect((await ask('Wed, 21 Oct 2026 07:28:00 GMT')).waits).toEqual([10_000]);
+    // A date that has passed asks for no wait, as a Retry-After of 0 seconds does.
+    expect((await ask('Wed, 21 Oct 2026 07:28:00 GMT', at + 60_000)).waits).toEqual([0]);
+    // Older forms of the date, and dates in other zones, are not read: the client's own wait instead.
+    expect((await ask('Wednesday, 21-Oct-26 07:28:00 GMT')).waits).toEqual([2000]);
+    expect((await ask('Wed Oct 21 07:28:00 2026')).waits).toEqual([2000]);
+    expect((await ask('Wed, 21 Oct 2026 07:28:00 +0000')).waits).toEqual([2000]);
+    // More than five minutes away: "later", at once.
+    const n = net(() => answer(429, '', { 'Retry-After': 'Wed, 21 Oct 2026 08:28:00 GMT' }), {
+      more: () => ({ now: () => at }),
+    });
+    const e = await failure(n, createClient(n.deps).json(PROFILE, { signal: live() }));
+    expect([e.trouble, e.after]).toEqual(['later', 3_610_000]);
+  });
 
   it('reads Retry-After only after a 429', async () => {
     const n = net((_url, nth) => (nth === 1 ? answer(503, '', { 'Retry-After': '7' }) : ok({})));
@@ -860,6 +907,41 @@ describe('taking turns with other tabs', () => {
     ]);
   });
 
+  it.each([
+    // chess.com's own waits, or the one its Retry-After asks for, and none after the last 429.
+    [
+      'chess.com',
+      PROFILE,
+      [answer(429), answer(429, '', { 'Retry-After': '30' })],
+      [2000, 30_000, 8000, 16_000],
+    ],
+    // Lichess's minute at the least, after every 429, the last included.
+    ['Lichess', EXPORT, [answer(429, '', { 'Retry-After': '5' })], [60_000, 60_000]],
+  ])(
+    'tells every tab to keep quiet after each 429 from %s, for as long as this tab waits, and for the least the site asks after the last',
+    async (_, url, first, quiets) => {
+      const n = net((_url, nth) => first[nth - 1] ?? answer(429), {
+        more: (n) => ({
+          turn: () =>
+            Promise.resolve({ ...plainTurn(), quiet: (ms: number) => void n.log.push(`quiet ${ms}`) }),
+        }),
+      });
+      await failure(n, createClient(n.deps).json(url, { signal: live() }));
+      expect(n.log.filter((l) => l.startsWith('quiet'))).toEqual(quiets.map((ms) => `quiet ${ms}`));
+    },
+  );
+
+  it('tells every tab to keep quiet for the least the site asks, when a 429 asks for a wait longer than it makes', async () => {
+    const n = net(() => answer(429, '', { 'Retry-After': '3600' }), {
+      more: (n) => ({
+        turn: () =>
+          Promise.resolve({ ...plainTurn(), quiet: (ms: number) => void n.log.push(`quiet ${ms}`) }),
+      }),
+    });
+    expect((await failure(n, createClient(n.deps).json(EXPORT, { signal: live() }))).trouble).toBe('later');
+    expect(n.log.filter((l) => l.startsWith('quiet'))).toEqual(['quiet 60000']);
+  });
+
   it('keeps the turn of an opened answer until it is done', async () => {
     const n = net(() => ok({}), { more: turns });
     const opened = await end(n, createClient(n.deps).open(EXPORT, { signal: live() }));
@@ -870,7 +952,7 @@ describe('taking turns with other tabs', () => {
   });
 
   it('sends nothing until the turn comes', async () => {
-    let give: (back: () => void) => void = () => undefined;
+    let give: (turn: Turn) => void = () => undefined;
     const n = net(() => ok({}), {
       more: (n) => ({
         turn: () => {
@@ -882,14 +964,14 @@ describe('taking turns with other tabs', () => {
     const w = watch(createClient(n.deps).json(PROFILE, { signal: live() }), n.clock);
     await n.clock.runAll();
     expect(n.log).toEqual(['asked for the turn']);
-    give(() => n.log.push('given back'));
+    give(plainTurn(() => n.log.push('given back')));
     await n.clock.runAll();
     expect(w.value).toEqual({});
     expect(n.log).toEqual(['asked for the turn', `fetch ${PROFILE}`, 'given back']);
   });
 
   it('stops at once while waiting for the turn, and gives the turn straight back if it comes after', async () => {
-    let give: (back: () => void) => void = () => undefined;
+    let give: (turn: Turn) => void = () => undefined;
     const n = net(() => ok({}), {
       more: () => ({ turn: () => new Promise((res) => (give = res)) }),
     });
@@ -899,7 +981,7 @@ describe('taking turns with other tabs', () => {
     stop.abort();
     await settle();
     expect(isStop(w.error)).toBe(true);
-    give(() => n.log.push('given back'));
+    give(plainTurn(() => n.log.push('given back')));
     await settle();
     expect(n.log).toEqual(['given back']);
   });
@@ -918,27 +1000,187 @@ describe('the lease, between two tabs of one browser', () => {
     const { clock, a, b } = await tabs();
     const turnA = leaseTurn(a, 'tab-a', clock.now, clockSleep(clock));
     const turnB = leaseTurn(b, 'tab-b', clock.now, clockSleep(clock));
-    const giveA = watch(turnA('api.chess.com', live()), clock);
+    const giveA = watch(turnA('api.chess.com', live(), {}), clock);
     await clock.advance(0);
     expect(giveA.done).toBe(true);
-    const tookB = watch(turnB('api.chess.com', live()), clock);
-    const otherSite = watch(turnB('lichess.org', live()), clock);
+    const tookB = watch(turnB('api.chess.com', live(), {}), clock);
+    const otherSite = watch(turnB('lichess.org', live(), {}), clock);
     await clock.advance(5000);
     expect(tookB.done).toBe(false);
     expect(otherSite.done).toBe(true);
-    giveA.value!();
-    await clock.advance(1000);
-    expect(tookB.at).toBe(6000);
+    giveA.value!.give();
+    // A tab that waits looks again every LOOK_MS.
+    await clock.advance(LOOK_MS);
+    expect(tookB.at).toBe(5000 + LOOK_MS);
     // And now tab A waits for tab B.
-    const againA = watch(turnA('api.chess.com', live()), clock);
+    const againA = watch(turnA('api.chess.com', live(), {}), clock);
     await clock.advance(3000);
     expect(againA.done).toBe(false);
-    tookB.value!();
-    await clock.advance(1000);
-    expect(againA.at).toBe(10000);
-    againA.value!();
-    otherSite.value!();
+    tookB.value!.give();
+    await clock.advance(LOOK_MS);
+    expect(againA.at).toBe(8000 + 2 * LOOK_MS);
+    againA.value!.give();
+    otherSite.value!.give();
     await clock.runAll();
+  });
+
+  it('looks again five times a second while it waits', () => {
+    expect(LOOK_MS).toBe(200);
+  });
+
+  it('takes turns: a tab that gives the lease back and asks again goes behind the tab that was waiting', async () => {
+    const { clock, a, b } = await tabs();
+    const told: Waiting[] = [];
+    const turnA = leaseTurn(a, 'tab-a', clock.now, clockSleep(clock));
+    const turnB = leaseTurn(b, 'tab-b', clock.now, clockSleep(clock));
+    const first = watch(turnA('api.chess.com', live(), {}), clock);
+    await clock.advance(0);
+    const tookB = watch(turnB('api.chess.com', live(), { onWait: (w) => told.push(w) }), clock);
+    await clock.advance(1000);
+    // Tab A gives its turn back and asks for the next at once, as a tab does between two months.
+    first.value!.give();
+    const second = watch(turnA('api.chess.com', live(), {}), clock);
+    await clock.advance(LOOK_MS);
+    expect(tookB.done).toBe(true);
+    expect(second.done).toBe(false);
+    // Said once, however often it looked: another tab has the site, for as long as its request lasts.
+    expect(told).toEqual([{ trouble: 'tab', ms: 0, attempt: 0 }]);
+    tookB.value!.give();
+    await clock.advance(LOOK_MS);
+    expect(second.done).toBe(true);
+    second.value!.give();
+    await clock.runAll();
+  });
+
+  it('tells the tab that has the turn whether another is waiting for it, from the next renewal', async () => {
+    const { clock, a, b } = await tabs();
+    const turnA = leaseTurn(a, 'tab-a', clock.now, clockSleep(clock));
+    const turnB = leaseTurn(b, 'tab-b', clock.now, clockSleep(clock));
+    const tookA = watch(turnA('api.chess.com', live(), {}), clock);
+    await clock.advance(0);
+    expect(tookA.value!.wanted).toBe(false);
+    const tookB = watch(turnB('api.chess.com', live(), {}), clock);
+    await clock.advance(LEASE_MS / 3 - 1);
+    expect(tookA.value!.wanted).toBe(false);
+    await clock.advance(1);
+    expect(tookA.value!.wanted).toBe(true);
+    tookA.value!.give();
+    await clock.advance(LOOK_MS);
+    expect(tookB.value!.wanted).toBe(false);
+    tookB.value!.give();
+    await clock.runAll();
+  });
+
+  it('keeps every tab from the site while it is quiet after a 429, and gives the turn to the first in line when the quiet ends', async () => {
+    const { clock, a, b } = await tabs();
+    const told: Waiting[] = [];
+    const turnA = leaseTurn(a, 'tab-a', clock.now, clockSleep(clock));
+    const turnB = leaseTurn(b, 'tab-b', clock.now, clockSleep(clock));
+    const tookA = watch(turnA('lichess.org', live(), {}), clock);
+    await clock.advance(0);
+    // Lichess answered 429: no tab asks it for a minute, this one included, even once it gives its turn back.
+    tookA.value!.quiet(60_000);
+    tookA.value!.give();
+    await clock.advance(0);
+    const tookB = watch(turnB('lichess.org', live(), { onWait: (w) => told.push(w) }), clock);
+    const againA = watch(turnA('lichess.org', live(), {}), clock);
+    await clock.advance(60_000 - 1);
+    expect([tookB.done, againA.done]).toEqual([false, false]);
+    expect(told).toEqual([{ trouble: 'quiet', ms: 60_000, attempt: 0 }]);
+    await clock.advance(1);
+    expect([tookB.at, againA.done]).toEqual([60_000, false]);
+    tookB.value!.give();
+    await clock.advance(LOOK_MS);
+    expect(againA.done).toBe(true);
+    againA.value!.give();
+    await clock.runAll();
+  });
+
+  it('keeps the later of two quiets, and believes none longer than five minutes', async () => {
+    const { clock, a } = await tabs();
+    await a.quiet('lichess.org', 0, 60_000);
+    await a.quiet('lichess.org', 0, 30_000);
+    expect(await a.lease('lichess.org', 'tab-a', 0, LEASE_MS)).toEqual({
+      mine: false,
+      quiet: 60_000,
+      wanted: false,
+    });
+    await a.release('lichess.org', 'tab-a');
+    // A quiet that ends after five minutes from now was written by a clock ahead of this one, or by
+    // another script: believed, it could keep every tab from the site for good.
+    await a.quiet('api.chess.com', 0, QUIET_MS + 1);
+    expect(await a.lease('api.chess.com', 'tab-a', 0, LEASE_MS)).toMatchObject({ mine: true });
+    await clock.runAll();
+  });
+
+  it('refuses the turn at a site that a tab has paused, saying the pause, unless the request is the visitor’s sign-in', async () => {
+    const { clock, a, b } = await tabs();
+    await pause(b, 'chess.com', 'blocked', 0);
+    const turnA = leaseTurn(a, 'tab-a', clock.now, clockSleep(clock));
+    const refused = watch(turnA('api.chess.com', live(), {}), clock);
+    await clock.advance(0);
+    expect(refused.error).toBeInstanceOf(Paused);
+    expect((refused.error as Paused).pause).toEqual({ until: 60 * 60 * 1000, why: 'blocked' });
+    // Nothing of tab A's is left holding the site.
+    expect(await b.lease('api.chess.com', 'tab-b', 0, LEASE_MS)).toMatchObject({ mine: true });
+    await b.release('api.chess.com', 'tab-b');
+    const signIn = watch(turnA('api.chess.com', live(), { whilePaused: true }), clock);
+    await clock.advance(0);
+    expect(signIn.done && !signIn.error).toBe(true);
+    signIn.value!.give();
+    // Lichess is not paused.
+    const other = watch(turnA('lichess.org', live(), {}), clock);
+    await clock.advance(0);
+    expect(other.done && !other.error).toBe(true);
+    other.value!.give();
+    await clock.runAll();
+  });
+
+  it('loses the turn to a tab that took the lease while this one was held still, lets go of the request on its way, and makes it again at its next turn', async () => {
+    const { clock, a, b } = await tabs();
+    // The browser holds tab A still until 30 s: none of its timers fires before then.
+    const still = 30_000;
+    const late: ClientDeps['sleep'] = (ms, signal) =>
+      clockSleep(clock)(Math.max(ms, still - clock.time), signal);
+    const sent: [string, number][] = [];
+    const slow: Fetch = (url, init) =>
+      new Promise((res, rej: (e: Error) => void) => {
+        sent.push([url, clock.time]);
+        const id = clock.setTimeout(() => res(ok(url)), 60_000);
+        init.signal.addEventListener('abort', () => {
+          clock.clearTimeout(id);
+          rej(new DOMException('The request was stopped.', 'AbortError'));
+        });
+      });
+    const tabA = createClient({
+      fetch: slow,
+      sleep: clockSleep(clock),
+      policy: () => CHESS_COM_POLICY,
+      turn: leaseTurn(a, 'tab-a', clock.now, late),
+    });
+    const waits: Waiting[] = [];
+    const asked = watch(tabA.json(PROFILE, { signal: live(), onWait: (w) => waits.push(w) }), clock);
+    await clock.advance(0);
+    // Tab B takes the site once tab A's lease has run out unrenewed.
+    const tookB = watch(
+      leaseTurn(b, 'tab-b', clock.now, clockSleep(clock))('api.chess.com', live(), {}),
+      clock,
+    );
+    await clock.advance(LEASE_MS);
+    expect(tookB.at).toBe(LEASE_MS);
+    // At 30 s tab A renews, finds the lease is tab B's, and lets its request go, sending nothing more.
+    await clock.advance(still - LEASE_MS);
+    await clock.advance(10_000);
+    expect(sent).toEqual([[PROFILE, 0]]);
+    expect(waits).toEqual([{ trouble: 'tab', ms: 0, attempt: 0 }]);
+    // Tab B gives its turn back at 40 s: tab A takes it, and makes the same request again.
+    tookB.value!.give();
+    await clock.runAll();
+    expect(sent).toEqual([
+      [PROFILE, 0],
+      [PROFILE, 40_000 + LOOK_MS],
+    ]);
+    expect(asked.value).toBe(PROFILE);
   });
 
   it('lets the other tab take a lease that has run out, when the tab that held it went quiet', async () => {
@@ -947,14 +1189,29 @@ describe('the lease, between two tabs of one browser', () => {
     const frozen: ClientDeps['sleep'] = () => new Promise(() => undefined);
     const turnA = leaseTurn(a, 'tab-a', clock.now, frozen);
     const turnB = leaseTurn(b, 'tab-b', clock.now, clockSleep(clock));
-    watch(turnA('api.chess.com', live()), clock);
+    watch(turnA('api.chess.com', live(), {}), clock);
     await clock.advance(0);
-    const tookB = watch(turnB('api.chess.com', live()), clock);
+    const tookB = watch(turnB('api.chess.com', live(), {}), clock);
     await clock.advance(LEASE_MS - 1000);
     expect(tookB.done).toBe(false);
     await clock.advance(1000);
     expect(tookB.at).toBe(LEASE_MS);
-    tookB.value!();
+    tookB.value!.give();
+    await clock.runAll();
+  });
+
+  it('believes no lease, and no place in the line, that ends later than one it would write itself', async () => {
+    // Written by tabs whose clock is a day ahead of this one, which then closed without a word:
+    // believed, they would keep every other tab from the site for a day.
+    const { clock, a, b } = await tabs();
+    const ahead = 24 * 60 * 60 * 1000;
+    expect(await b.lease('api.chess.com', 'tab-x', ahead, ahead + LEASE_MS)).toMatchObject({ mine: true });
+    expect(await b.lease('api.chess.com', 'tab-y', ahead, ahead + LEASE_MS)).toMatchObject({ mine: false });
+    const turnA = leaseTurn(a, 'tab-a', clock.now, clockSleep(clock));
+    const took = watch(turnA('api.chess.com', live(), {}), clock);
+    await clock.advance(0);
+    expect(took.done && !took.error).toBe(true);
+    took.value!.give();
     await clock.runAll();
   });
 
@@ -967,27 +1224,29 @@ describe('the lease, between two tabs of one browser', () => {
   it('renews the lease every five seconds while it is held, and no longer once it is given back', async () => {
     const { clock, a, b } = await tabs();
     const leases: [number, number][] = [];
-    const counted: Pick<Store, 'lease' | 'release'> = {
+    const counted: Pick<Store, 'lease' | 'release' | 'quiet' | 'get'> = {
       lease: (site, tab, now, until) => {
         leases.push([now, until]);
         return a.lease(site, tab, now, until);
       },
       release: (site, tab) => a.release(site, tab),
+      quiet: (site, now, until) => a.quiet(site, now, until),
+      get: (key) => a.get(key),
     };
     const turnA = leaseTurn(counted, 'tab-a', clock.now, clockSleep(clock));
     const turnB = leaseTurn(b, 'tab-b', clock.now, clockSleep(clock));
-    const giveA = watch(turnA('lichess.org', live()), clock);
+    const giveA = watch(turnA('lichess.org', live(), {}), clock);
     await clock.advance(0);
-    const tookB = watch(turnB('lichess.org', live()), clock);
+    const tookB = watch(turnB('lichess.org', live(), {}), clock);
     await clock.advance(100_000);
     expect(tookB.done).toBe(false);
     expect(leases).toEqual(Array.from({ length: 21 }, (_, i) => [i * 5_000, i * 5_000 + LEASE_MS]));
-    giveA.value!();
-    await clock.advance(1000);
-    expect(tookB.at).toBe(101_000);
+    giveA.value!.give();
+    await clock.advance(LOOK_MS);
+    expect(tookB.at).toBe(100_000 + LOOK_MS);
     await clock.advance(50_000);
     expect(leases).toHaveLength(21);
-    tookB.value!();
+    tookB.value!.give();
     await clock.runAll();
   });
 
@@ -1028,33 +1287,38 @@ describe('the lease, between two tabs of one browser', () => {
     const { clock, a, b } = await tabs();
     const turnA = leaseTurn(a, 'tab-a', clock.now, clockSleep(clock));
     const turnB = leaseTurn(b, 'tab-b', clock.now, clockSleep(clock));
-    const giveA = watch(turnA('api.chess.com', live()), clock);
+    const giveA = watch(turnA('api.chess.com', live(), {}), clock);
     await clock.advance(0);
     const stop = new AbortController();
-    const tookB = watch(turnB('api.chess.com', stop.signal), clock);
+    const tookB = watch(turnB('api.chess.com', stop.signal, {}), clock);
     await clock.advance(2500);
     stop.abort();
     await settle();
     expect(isStop(tookB.error)).toBe(true);
-    giveA.value!();
+    giveA.value!.give();
     await clock.runAll();
-    // Nothing of tab B's is left holding the site.
-    expect(await a.lease('api.chess.com', 'tab-c', clock.time, clock.time + 1)).toBe(true);
+    // Nothing of tab B's is left holding the site, nor waiting for it ahead of another tab.
+    expect(await a.lease('api.chess.com', 'tab-c', clock.time, clock.time + 1)).toMatchObject({ mine: true });
   });
 
   it('lets a request go ahead when the store cannot keep the lease', async () => {
     const clock = new VirtualClock(0);
-    const broken: Pick<Store, 'lease' | 'release'> = {
-      lease: () => Promise.reject(new DOMException('The disk is full.', 'QuotaExceededError')),
-      release: () => Promise.reject(new DOMException('The disk is full.', 'QuotaExceededError')),
+    const full = (): Promise<never> =>
+      Promise.reject(new DOMException('The disk is full.', 'QuotaExceededError'));
+    const broken: Pick<Store, 'lease' | 'release' | 'quiet' | 'get'> = {
+      lease: full,
+      release: full,
+      quiet: full,
+      get: full,
     };
     const give = watch(
-      leaseTurn(broken, 'tab-a', clock.now, clockSleep(clock))('api.chess.com', live()),
+      leaseTurn(broken, 'tab-a', clock.now, clockSleep(clock))('api.chess.com', live(), {}),
       clock,
     );
     await clock.advance(0);
     expect(give.done && !give.error).toBe(true);
-    give.value!();
+    give.value!.quiet(60_000);
+    give.value!.give();
     await clock.runAll();
   });
 });

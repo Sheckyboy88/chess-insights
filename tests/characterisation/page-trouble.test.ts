@@ -35,6 +35,7 @@ const NO_GAMES = `${U300} hasn't finished any games on chess.com yet.`;
 /** What the line above the report says when trouble ended a download before anything loaded: title, line and note. */
 const NOTHING = 'Nothing has loaded yet.';
 const STOPPED_ANSWERING = `chess.com stopped answering · ${NOTHING} · Try again in a few minutes.`;
+const ERROR_400 = `chess.com answered with an error · ${NOTHING} · It answered 400. Try again in a few minutes.`;
 const SLOWED = `chess.com asked this browser to slow down · ${NOTHING} · It went on answering 429, too many requests, after every wait. Try again in about 10 minutes.`;
 const BLOCKED = `chess.com has stopped serving this browser for now · ${NOTHING} · chess.com said the archive crawl was too heavy for its API, which is how it blocks a client for a while. Try again in about an hour.`;
 const OFFLINE = `This browser seems to be offline · ${NOTHING} · Try again once it is back online.`;
@@ -188,7 +189,7 @@ describe('an account that cannot be loaded', () => {
       [{ status: `${COULD_NOT}${noPlayer('synthetic-profile-trouble')}Try again` }, 1, 0],
       NOT_FOUND,
     ],
-    ['the profile answers 400', 400, ['HTTP 400', 1, 0], [{ strip: STOPPED_ANSWERING }, 1, 0], TROUBLE],
+    ['the profile answers 400', 400, ['HTTP 400', 1, 0], [{ strip: ERROR_400 }, 1, 0], TROUBLE],
   ] as const)(
     'when %s',
     async (_what, fault, [message, requests, waited], [said, asked, waits], leaveOut) => {
@@ -443,11 +444,6 @@ describe('months that cannot be loaded', () => {
   });
 
   it.each([
-    ['an empty object', {}],
-    ['a list', []],
-    ['text', 'hello'],
-    ['games that are null', { games: null }],
-    ['games that are text', { games: 'abc' }],
     ['a game that is a number', { games: [5] }],
     ['an empty game', { games: [{}] }],
     ['a game whose player is text', { games: [{ white: 'someone', black: U300 }] }],
@@ -460,8 +456,47 @@ describe('months that cannot be loaded', () => {
   });
 
   it.each([
-    ['null', null, ''],
-    ['games that are an object', { games: {} }, ''],
+    ['null', null],
+    ['games that are an object', { games: {} }],
+  ])('when a month holds %s, both pages leave the month out and say so', async (_what, body) => {
+    const t = await load(U300, {
+      net: { respond: (path) => (path === `${PLAYER}/games/2026/05` ? json(body) : undefined) },
+    });
+    expect(t.text('#who p')).toBe('267 games from Jan 2026 to Dec 2026 · member since 2026');
+    expect(t.text('.warn')).toBe(
+      "7 variant games (like Chess960) are left out. Couldn't load 1 month (2026/05), so those games are missing.",
+    );
+    await t.close();
+  });
+
+  it.each([
+    ['an empty object', {}],
+    ['a list', []],
+    ['text', 'hello'],
+    ['games that are null', { games: null }],
+    ['games that are text', { games: 'abc' }],
+  ])(
+    'when a month holds %s, the old page reads it as a month with no games, and the new page as a month that did not load',
+    async (_what, body) => {
+      const failed: LeaveOut = {
+        report:
+          'The note above the cards. The old page read a body with no list of games as a month with none, and kept it for good. The new page counts it as a month that did not load, says so, and asks for it again on the next visit (tests/unit/data/chesscom.test.ts, "a month that cannot be loaded", "is counted as failed when it is answered with no list of games, and kept as nothing, so that the next visit asks for it again", and the rows beside it). Either way the month adds no game, and the rest of the report is compared below, line for line.',
+      };
+      const t = await load(
+        U300,
+        { net: { respond: (path) => (path === `${PLAYER}/games/2026/05` ? json(body) : undefined) } },
+        failed,
+      );
+      expect(t.text('#who p')).toBe('267 games from Jan 2026 to Dec 2026 · member since 2026');
+      expect(notes(t)).toEqual({
+        old: '<p class="warn">7 variant games (like Chess960) are left out. </p>',
+        neu: `<p class="warn">7 variant games (like Chess960) are left out. Couldn't load 1 month (2026/05), so those games are missing.</p>`,
+      });
+      await t.close({ leaveOut: failed });
+    },
+  );
+
+  it.each([
     ['a game that is null', { games: [null] }, "1 game couldn't be read, so it is left out. "],
     [
       'a game whose moves are a number',
@@ -478,7 +513,7 @@ describe('months that cannot be loaded', () => {
     async (_what, body, note) => {
       const read: LeaveOut = {
         report:
-          'The note above the cards. The old page lost the month to what it could not read, and said so. The new page reads a body with no list of games as a month with none, and leaves out a game it cannot read, saying how many (tests/unit/data/chesscom.test.ts, "a month as chess.com sends it", "reads a body without a list of games as a month with none" and "counts variants and games it cannot read, and leaves out games that are not the player\'s or were aborted"). Either way the month adds no game, and the rest of the report is compared below, line for line.',
+          'The note above the cards. The old page lost the month to a game it could not read, and said so. The new page leaves out the game it cannot read, saying how many (tests/unit/data/chesscom.test.ts, "a month as chess.com sends it", "counts variants and games it cannot read, and leaves out games that are not the player\'s or were aborted"). Either way the month adds no game, and the rest of the report is compared below, line for line.',
       };
       const t = await load(
         U300,
@@ -666,7 +701,7 @@ describe('stopping a load, and starting another', () => {
     await t.both('typing a second name', (s) => ui.submit(s, U3000));
     expect(t.status).toBe('Stopped. Enter a username to start again.');
     expect(statusOf(t.neu)).toBe('');
-    expect(stripOf(t.neu)).toBe(`Loading games for ${U3000} · Asking chess.com for the games…`);
+    expect(stripOf(t.neu)).toBe(`Loading games for ${U3000} · Looking in this browser first…`);
     // The second name's profile and its list of archives take 50 ms each.
     await t.wait(110);
     expect(t.status).toMatch(/^Loading games for synthetic-player-3000-games/);
@@ -697,7 +732,8 @@ describe('stopping a load, and starting another', () => {
     expect(t.has('#report[hidden]')).toBe(true);
     expect(t.status).toContain(`Looking up ${AWKWARD}`);
     expect(t.neu.doc.getElementById('report')!.hidden).toBe(true);
-    expect(stripOf(t.neu)).toBe(`Loading games for ${AWKWARD} · Asking chess.com for the games…`);
+    // The new page looks in what this browser kept before it asks chess.com anything.
+    expect(stripOf(t.neu)).toBe(`Loading games for ${AWKWARD} · Looking in this browser first…`);
     await t.finish();
     // The awkward account has a title, which the page puts in front of the name.
     expect(t.text('#who h2')).toBe(`NM${AWKWARD}`);
@@ -815,7 +851,7 @@ describe('stopping a load, and starting another', () => {
     // The new page has put the first name's report away, says what it is loading, and has not
     // moved the first name in the recent list.
     expect(t.neu.doc.getElementById('report')!.hidden).toBe(true);
-    expect(stripOf(t.neu)).toBe(`Loading games for ${U3000} · Asking chess.com for the games…`);
+    expect(stripOf(t.neu)).toBe(`Loading games for ${U3000} · Looking in this browser first…`);
     expect(textOf(t.neu, '#recent')).toBe(`Recent: ${AWKWARD}${U300}`);
     // Then the second name's progress shows above the first name's report on the old page.
     await t.wait(100);

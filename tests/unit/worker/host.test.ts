@@ -560,6 +560,8 @@ describe('resuming', () => {
   });
 
   it('of a career brought up to date in the last five minutes asks nothing, unless the visitor asks', async () => {
+    // Five minutes, as the page says.
+    expect(FRESH_MS).toBe(300_000);
     const w = world({ chessCom: mockPlayers(API) });
     const h = w.host();
     await lookUp(w, h, 1, [C300]);
@@ -623,6 +625,27 @@ describe('a reload', () => {
   it('asks only for the profile, the list of months and the month still being played', async () => {
     const { w, asked } = await reloaded();
     expect(paths(w.requests, asked)).toEqual(askedFor(P300, ['2026/12']));
+  });
+
+  it('takes a turn at chess.com only for what it asks: one for the profile and the list, one for the month still being played', async () => {
+    // Every turn is a lease in the store, which every tab of the browser reads: a finished month
+    // this browser has is passed over without one.
+    const turns: string[] = [];
+    const inner = memoryStore();
+    const store: Store = {
+      ...inner,
+      lease: (site, tab, now, until) => {
+        turns.push(site);
+        return inner.lease(site, tab, now, until);
+      },
+    };
+    const w = world({ chessCom: mockPlayers(API), store });
+    await lookUp(w, w.host(), 1, [C300]);
+    turns.length = 0;
+    const asked = w.requests.length;
+    await lookUp(w, w.host(), 1, [C300]);
+    expect(paths(w.requests, asked)).toEqual(askedFor(P300, ['2026/12']));
+    expect(turns).toEqual(['api.chess.com', 'api.chess.com']);
   });
 
   it('counts the months this browser kept, in the line above the report', async () => {
@@ -719,10 +742,49 @@ describe('a site that asks this browser to slow down', () => {
       const at = w.clock.time;
       await lookUp(w, again, 2, [BUSY]);
       expect(strips(again.posted, 2).at(-1)).toMatchObject({ phase: 'trouble', title: end.title, at });
-      // It says why again. The wait it names is the whole pause, whatever is left of it, and is not held here.
-      expect(strips(again.posted, 2).at(-1)!.note).toMatch(/^It went on answering 429, too many requests/);
+      // It says why again, and how long the pause has left: a second, which is said as a minute.
+      expect(strips(again.posted, 2).at(-1)!.note).toBe(
+        'It went on answering 429, too many requests, after every wait. Try again in a minute.',
+      );
+      // It never said it was asking chess.com.
+      expect(strips(again.posted, 2).map((s) => s.line)).not.toContain('Asking chess.com for the games…');
     }
     expect(w.requests).toHaveLength(asked);
+  });
+
+  it('is said to have as long left as it has, after part of it has passed, by this page or by one reloaded', async () => {
+    const { w, h } = busySite();
+    await lookUp(w, h, 1, [BUSY]);
+    const end = strips(h.posted).at(-1)!;
+    expect(end.note).toBe(
+      'It went on answering 429, too many requests, after every wait. Try again in about 10 minutes.',
+    );
+    await w.clock.advanceTo(end.at + 3 * 60_000);
+    for (const again of [h, w.host()]) {
+      await lookUp(w, again, 2, [BUSY]);
+      expect(strips(again.posted, 2).at(-1)!.note).toBe(
+        'It went on answering 429, too many requests, after every wait. Try again in about 7 minutes.',
+      );
+    }
+  });
+
+  it('keeps Lichess’s full minute after its last 429, even when the visitor presses "Try now" at once', async () => {
+    const w = world({ lichess: lichessPlayers() });
+    const h = w.host();
+    const limited = [onLichess('synthetic-lichess-rate-limited')];
+    await lookUp(w, h, 1, limited);
+    const games = w.requests.filter((r) => r.url.includes('/api/games/user/'));
+    // Its 429 arrives 100 ms after it was asked for.
+    const last429 = games.at(-1)!.at + 100;
+    const asked = w.requests.length;
+    h.send(open(2, limited, w.clock.time, { force: true }));
+    await w.clock.advance(0);
+    // While it waits, the line says what for, and asks nothing.
+    expect(strips(h.posted, 2).at(-1)!.note).toBe(
+      'Lichess asked this browser to slow down. Asking again in 1 minute.',
+    );
+    await w.clock.runAll();
+    expect(w.requests[asked].at - last429).toBe(60_000);
   });
 
   it('is asked again at once after "Try now", which ends the pause', async () => {

@@ -32,6 +32,7 @@ import { careerOf, FIXTURE_NOW, FIXTURES } from '../../../src/fixtures/standard.
 import {
   ended,
   isStop,
+  plainTurn,
   standIns,
   tab,
   told,
@@ -445,6 +446,35 @@ describe('the profile', () => {
     const { feed } = await sync(s, 'someone');
     expect(feed.plans).toEqual([['2026/12']]);
   });
+
+  it.each([
+    ['numbers for the id and the username', { id: 42, username: 42 }],
+    ['objects and lists in place of text', { id: {}, username: [], title: { fm: true }, url: 5 }],
+    ['empty text', { id: '', username: '' }],
+  ])(
+    'is shown under the name that was asked for when it gives no name that can be shown: %s',
+    async (_, user) => {
+      const s = site({ answer: written(user, () => '') });
+      const { end, feed } = await sync(s, 'someone');
+      expect(end.value).toEqual({ end: 'done' });
+      expect(feed.profiles).toEqual([{ username: 'someone' }]);
+    },
+  );
+
+  it.each([
+    ['as text', '2020-01-01', 17 * 12],
+    ['before Lichess began', -1, 17 * 12],
+    ['so far ahead that it is no date at all', 1e300, 1],
+  ])(
+    'takes an account to be as old as Lichess at most, and no younger than this month, when it says it was opened %s',
+    async (_, createdAt, months) => {
+      const s = site({ answer: written({ ...SOMEONE, createdAt }, () => '') });
+      const { end, feed } = await sync(s, 'someone');
+      expect(end.value).toEqual({ end: 'done' });
+      expect(feed.plans[0]).toHaveLength(months);
+      expect(feed.plans[0][0]).toBe('2026/12');
+    },
+  );
 });
 
 describe('which months are asked for', () => {
@@ -654,9 +684,10 @@ describe('another tab loading the same account', () => {
     const details = await before.store.details(KEY, older);
     let turns = 0;
     const client = turning(s, async () => {
-      // The second turn is for the games. While this tab waits for it, the other tab keeps those months.
-      if (++turns === 2) for (const ym of older) await store.put(KEY, ym, kept.get(ym)!, details.get(ym)!);
-      return () => undefined;
+      // The first turn is for the profile and the first run of games. While this tab waits for
+      // it, the other tab keeps those months.
+      if (++turns === 1) for (const ym of older) await store.put(KEY, ym, kept.get(ym)!, details.get(ym)!);
+      return plainTurn();
     });
     const { end, feed } = await sync(s, ME, { store, client });
     expect(end.value).toEqual({ end: 'done' });
@@ -679,12 +710,15 @@ describe('another tab loading the same account', () => {
     };
     const client = turning(s, () => {
       log.push('take');
-      return Promise.resolve(() => {
-        log.push('give');
-      });
+      return Promise.resolve(
+        plainTurn(() => {
+          log.push('give');
+        }),
+      );
     });
     await sync(s, ME, { store, client });
-    expect(log).toEqual(['take', 'give', 'take', ...MONTHS.map((ym) => `kept ${ym}`), 'give']);
+    // One turn for the profile and the run.
+    expect(log).toEqual(['take', ...MONTHS.map((ym) => `kept ${ym}`), 'give']);
   });
 
   it('and this one, loading at the same time, ask for each finished month once between them, and both have every month', async () => {
@@ -1191,7 +1225,7 @@ describe('a sign-in Lichess no longer takes', () => {
   it('is not what a 401 to a request without a token means: that ends the download at once, as an error, and nothing is said of a sign-in', async () => {
     const s = site({ answer: () => reply(401, JSON.stringify({ error: 'No such token' })) });
     const { end, feed } = await sync(s, 'someone');
-    expect(end.value).toMatchObject({ end: 'trouble', why: 'server' });
+    expect(end.value).toMatchObject({ end: 'trouble', why: 'error' });
     expect((end.value as Outcome & { failed: Failed }).failed.status).toBe(401);
     expect(s.requests).toHaveLength(1);
     expect(feed.log).not.toContain('signed out');
@@ -1261,6 +1295,40 @@ describe('stopping', () => {
     expect(s.requests).toHaveLength(2);
     expect(feed.order).toEqual(MONTHS.slice(0, 6));
   });
+
+  it.each([
+    ['with the games of the months before it already in the browser', ME, undefined],
+    [
+      'with no games in the two months before it',
+      SOMEONE.id,
+      written(SOMEONE, () => ndjson([game('december', on(11, 5)), game('september', on(8, 20))])),
+    ],
+  ])(
+    'keeps and tells no month once it is stopped, not even from games that have already arrived: stopped while December is kept, %s',
+    async (_, name, answer) => {
+      const s = site({ answer });
+      const disk = memoryStore();
+      const stop = new AbortController();
+      const after: string[] = [];
+      // A disk that takes 5 ms to keep a month. The visitor presses "Cancel" while the first is kept.
+      const store: Store = {
+        ...disk,
+        put: (a, ym, m, d) => {
+          if (stop.signal.aborted) after.push(`kept ${ym}`);
+          else stop.abort();
+          return new Promise((res) => s.clock.setTimeout(() => res(disk.put(a, ym, m, d)), 5));
+        },
+      };
+      const feed = told((ym) => {
+        if (stop.signal.aborted) after.push(`told ${ym}`);
+      });
+      const { end } = await sync(s, name, { store, stop, feed });
+      expect(isStop(end.error)).toBe(true);
+      // December, which was being kept, may still be told. Nothing after it.
+      expect(after.filter((x) => x !== 'told 2026/12')).toEqual([]);
+      expect([...(await disk.months(`lichess:${name}`)).keys()]).toEqual(['2026/12']);
+    },
+  );
 });
 
 describe('a browser that cannot keep things', () => {

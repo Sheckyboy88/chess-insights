@@ -17,6 +17,7 @@ import {
   type ClientDeps,
   type Fetch,
   type FetchInit,
+  type Turn,
   type Waiting,
 } from '../../src/data/client.ts';
 import type { Feed, SourceEnv } from '../../src/data/source.ts';
@@ -268,6 +269,25 @@ export function tab(s: StandIns, store: Store, name: string): Client {
   });
 }
 
+/**
+ * A turn for a test's own `turn`, as a tab gets one with no other tab about: never lost, nobody
+ * waiting for it, and nothing to wait for before a request. `give` is told when it is given back.
+ */
+export function plainTurn(give: () => void = () => undefined): Turn {
+  let given = false;
+  return {
+    quiet: () => undefined,
+    lost: new AbortController().signal,
+    wanted: false,
+    ensure: () => Promise.resolve(),
+    give: () => {
+      if (given) return;
+      given = true;
+      give();
+    },
+  };
+}
+
 /** What a source told the career, kept in the order it was told. */
 export interface Told extends Feed {
   /** Everything, in words: "profile", "plan 12", "month 2026/12", "failed 2026/09", "waiting slow-down 2000 1", "waiting over", "signed out". */
@@ -373,6 +393,7 @@ export function watchedStore(
     set: (k, v) => inner.set(k, v),
     lease: (site, tab, now, until) => inner.lease(site, tab, now, until),
     release: (site, tab) => inner.release(site, tab),
+    quiet: (site, now, until) => inner.quiet(site, now, until),
     put: (account, ym, m, d) => {
       puts.push(`${account}|${ym}`);
       return refuse.put ? full() : inner.put(account, ym, m, d);

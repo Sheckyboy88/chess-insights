@@ -2,8 +2,8 @@
 // A source asks for what this browser does not have yet, newest first, keeps each month in the
 // store as it arrives, and tells the career. It never asks for a finished month it has.
 
-import type { GameDetail, GameRecord, Profile } from '../core/types.ts';
-import type { Pause } from './breaker.ts';
+import type { GameDetail, GameRecord, Profile, Site } from '../core/types.ts';
+import { pause, type Breaker, type Pause } from './breaker.ts';
 import type { Client, Failed, Waiting } from './client.ts';
 import type { MonthEntry, Store } from './store.ts';
 
@@ -42,8 +42,34 @@ export type Outcome =
   | { end: 'closed' }
   /** An account with no games. */
   | { end: 'empty' }
-  /** The site refused, went on saying to slow down, or stopped answering: it is asked no more for now. */
-  | { end: 'trouble'; why: Pause; failed: Failed };
+  /**
+   * The site refused, went on saying to slow down, or stopped answering: it is asked no more for
+   * now. `pause` is the pause the source set on the site for every tab (`trouble`), or null when
+   * the browser seems to be offline, which pauses nothing.
+   */
+  | { end: 'trouble'; why: Pause; failed: Failed; pause: Breaker | null };
+
+/**
+ * End in trouble. The site is paused for every account and every tab first, unless the browser
+ * seems to be offline: no answer, and none from the page's own server either, which is no fault of
+ * the site's. A source calls this while it still holds the site's turn (`Client.hold`), so that no
+ * tab is given the turn between the trouble and the pause.
+ */
+export async function trouble(
+  env: SourceEnv,
+  site: Site,
+  why: Pause,
+  failed: Failed,
+): Promise<Outcome & { end: 'trouble' }> {
+  const offline = why === 'no-answer' && failed.connection === false;
+  const p = offline
+    ? null
+    : await pause(env.store, site, why, env.now(), {
+        ...(why === 'error' ? { status: failed.status } : {}),
+        ...(failed.after !== undefined ? { least: failed.after } : {}),
+      });
+  return { end: 'trouble', why, failed, pause: p };
+}
 
 /** A month's games and their details, in the order the games ended, the two lists side by side. */
 export function inOrder(g: GameRecord[], d: GameDetail[]): { g: GameRecord[]; d: GameDetail[] } {

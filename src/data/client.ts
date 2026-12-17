@@ -3,10 +3,14 @@
 // the browser; waits that double while a site is busy or silent; and each way of failing told
 // apart, so that the page can say exactly what happened. A request keeps the site through its
 // waits as well as its attempts, in every tab: after a 429 the whole browser waits, and not only
-// the tab that was told. There is no clock here and no jitter: the waits are the same every time,
-// and `sleep` is given, so the tests own the time.
+// the tab that was told, for as long as the site asked, even when the request is stopped. The
+// turn is also the gate: a site that any tab has paused (breaker.ts) is not given to a request.
+// There is no clock here and no jitter: the waits are the same every time, and `sleep` is given,
+// so the tests own the time.
 
-import type { Store } from './store.ts';
+import type { Site } from '../core/types.ts';
+import { pauseOn, type Breaker } from './breaker.ts';
+import { QUIET_MS, type Lease, type Store } from './store.ts';
 
 /** As much of a fetch Response as the client reads. */
 export interface Answer {
@@ -38,25 +42,31 @@ export type Trouble =
   | 'not-found'
   /** 429, still so after every wait. */
   | 'slow-down'
+  /** 429 with a Retry-After longer than the longest wait this client makes (`QUIET_MS`), not tried again. `Failed.after` is the wait it asked for. */
+  | 'later'
   /** 403. */
   | 'refused'
   /** 403 whose body says "Archive crawl was too heavy for this API": chess.com's block of a client. */
   | 'blocked'
-  /** 5xx, still so after every wait; or any other status that is not ok. */
+  /** 5xx, still so after every wait. */
   | 'server'
+  /** Any other status that is not ok (400, 401, 405, …), not tried again: the same request would get the same answer. */
+  | 'error'
   /** fetch rejected (the connection dropped, or a refusal sent without CORS headers, which a page cannot tell apart), still so after every wait. */
   | 'no-answer'
-  /** An ok answer whose body is not JSON, still so after every wait. */
+  /** An ok answer whose body is not JSON, still so after every wait. A source says so too of JSON that is not what it asked for. */
   | 'unreadable';
 
 const SAID: Record<Trouble, string> = {
   'not-found': 'not found',
   'slow-down': 'still too many requests after every wait',
+  later: 'too many requests, and a wait asked for that is longer than this client waits',
   refused: 'refused',
   blocked: 'refused: this client is blocked for asking too much',
   server: 'answered with an error',
+  error: 'answered with an error',
   'no-answer': 'no answer',
-  unreadable: 'answered with something that is not JSON',
+  unreadable: 'answered with something that cannot be read',
 };
 
 /** A request that gave nothing the site can use. The message is for a developer: the page words its own from `trouble`. */
@@ -67,8 +77,10 @@ export class Failed extends Error {
   declare readonly status: number;
   /** For 'no-answer' after a probe: true when the site's own server answered, so it is the other site that is silent and not the connection. */
   declare readonly connection?: boolean;
+  /** For 'later': the wait the site asked for, in ms. */
+  declare readonly after?: number;
 
-  constructor(trouble: Trouble, status: number, url: string, connection?: boolean) {
+  constructor(trouble: Trouble, status: number, url: string, connection?: boolean, after?: number) {
     const probed =
       connection === undefined
         ? ''
@@ -80,13 +92,32 @@ export class Failed extends Error {
     this.trouble = trouble;
     this.status = status;
     if (connection !== undefined) this.connection = connection;
+    if (after !== undefined) this.after = after;
   }
 }
 
-/** Said before each wait. `attempt` counts the attempts made so far, from 1. */
+/** The turn at a site was refused: a tab paused the site (breaker.ts), and the pause has not ended. Nothing was sent. */
+export class Paused extends Error {
+  declare readonly pause: Breaker;
+
+  constructor(pause: Breaker) {
+    super(`The site is paused, after "${pause.why}".`);
+    this.name = 'Paused';
+    this.pause = pause;
+  }
+}
+
+/** Said before each wait. */
 export interface Waiting {
-  trouble: 'slow-down' | 'server' | 'no-answer' | 'unreadable';
+  /**
+   * What is waited for. Trouble with the last attempt, before the next one; or, before the first:
+   * 'tab', another tab's turn at the site, or 'quiet', the wait the site asked for after a 429,
+   * which every tab keeps.
+   */
+  trouble: 'slow-down' | 'server' | 'no-answer' | 'unreadable' | 'tab' | 'quiet';
+  /** How long, in ms. 0 for 'tab': another tab's turn lasts as long as its request. */
   ms: number;
+  /** The attempts made so far, from 1; 0 before the first. */
   attempt: number;
 }
 
@@ -97,9 +128,10 @@ export interface Policy {
   /** Waits after a 429, in ms. chess.com: [2000, 4000, 8000, 16000]. Lichess asks for a full minute: [60000]. */
   slowDown: readonly number[];
   /**
-   * The shortest wait after a 429, in ms, whatever Retry-After says. Lichess asks for a full
-   * minute: 60000, so a shorter Retry-After never cuts it. chess.com gives no figure: 0, and a
-   * Retry-After takes the place of the wait it comes with.
+   * The shortest wait after a 429, in ms, whatever Retry-After says, and after the last 429 too:
+   * no tab asks again sooner. Lichess asks for a full minute: 60000, so a shorter Retry-After
+   * never cuts it. chess.com gives no figure: 0, and a Retry-After takes the place of the wait it
+   * comes with.
    */
   least: number;
 }
@@ -110,6 +142,34 @@ export const CHESS_COM_POLICY: Policy = {
   least: 0,
 };
 export const LICHESS_POLICY: Policy = { retry: [1000, 2000, 4000], slowDown: [60000], least: 60000 };
+
+/** What a request tells the turn it asks for. */
+export interface TurnAsk {
+  /** Said once for each thing the turn is waited for: another tab, or a quiet the site asked for. */
+  onWait?: (w: Waiting) => void;
+  /** Taken even while the site is paused: the visitor's own sign-in, which a pause is not about. A quiet is still kept. */
+  whilePaused?: boolean;
+}
+
+/** This tab's turn at a site among the browser's tabs, from `ClientDeps.turn`. */
+export interface Turn {
+  /**
+   * No tab may ask the site again for `ms` from now, nor this one: the site asked for a wait. It
+   * is kept for every tab before the turn is given back.
+   */
+  quiet(ms: number): void;
+  /**
+   * Stopped when the turn is lost: this tab's lease ran out unrenewed (the browser held the tab
+   * still) and another tab took the site. A request under the turn is let go at once.
+   */
+  readonly lost: AbortSignal;
+  /** Another tab was waiting for the site when the turn was last renewed. */
+  readonly wanted: boolean;
+  /** Before anything is sent: a turn that has been lost is waited for and taken again. Rejects as the first wait can. */
+  ensure(signal: AbortSignal): Promise<void>;
+  /** Give the turn back. Harmless twice. */
+  give(): void;
+}
 
 export interface ClientDeps {
   fetch: Fetch;
@@ -125,8 +185,14 @@ export interface ClientDeps {
   hostOf?(url: string): string;
   /** After the last 'no-answer': ask the site's own server for a small file. true when it answered. Optional. */
   probe?(): Promise<boolean>;
-  /** Wait until this tab may ask `host`; resolves to a function that gives the turn back. It is taken once a request has this tab's line, and kept through every attempt and wait. Optional: without it, only this tab's own requests are put in line. See `leaseTurn`. */
-  turn?(host: string, signal: AbortSignal): Promise<() => void>;
+  /**
+   * Wait until this tab may ask `host`, and resolve to the turn. It is taken once a request has
+   * this tab's line, and kept through every attempt and wait. Rejects with Paused when the site is
+   * paused. Optional: without it, only this tab's own requests are put in line. See `leaseTurn`.
+   */
+  turn?(host: string, signal: AbortSignal, ask: TurnAsk): Promise<Turn>;
+  /** The clock, in ms, to read a Retry-After given as a date. Without it such a Retry-After is passed over. */
+  now?: () => number;
 }
 
 export interface Ask {
@@ -136,37 +202,47 @@ export interface Ask {
   method?: 'GET' | 'POST' | 'DELETE';
   headers?: Record<string, string>;
   body?: string;
-  onWait?(w: Waiting): void;
+  /** Said before each wait, the turn's included. */
+  onWait?: (w: Waiting) => void;
   /**
    * Made within this tab's hold on the site (`Client.hold`): it waits for no line and no turn, and
    * gives none back. A hold that is done, or that is on another site, counts for nothing.
    */
   within?: Hold;
+  /** Sent even while the site is paused, as `TurnAsk.whilePaused` says. */
+  whilePaused?: boolean;
 }
 
 /** This tab's hold on a site, from `Client.hold`. */
 export interface Hold {
   /** Give the site back: to this tab's next request in line, and the turn to the other tabs. Harmless twice. */
   done(): void;
+  /**
+   * Another tab is waiting for the site, as far as the turn knows (it looks when it renews): work
+   * that can stop at a good place, such as a long stream between two months, gives the turn back
+   * there, so that no tab waits for another's whole download. Never so without `turn`.
+   */
+  wanted(): boolean;
 }
 
 export interface Client {
-  /** JSON from an address. Rejects with Failed, or with the signal's AbortError. */
+  /** JSON from an address. Rejects with Failed, with Paused, or with the signal's AbortError. */
   json(url: string, ask: Ask): Promise<unknown>;
   /**
    * An answer whose body the caller reads as it arrives. The same waits and failures until an ok
    * status arrives; after that nothing is retried. The host stays this request's until `done()`,
    * so nothing else is sent there while the body is being read. Stopping the signal gives the
-   * host back as `done()` does.
+   * host back as `done()` does, and so does losing the turn, which also lets the body go.
    */
   open(url: string, ask: Ask): Promise<{ answer: Answer; done(): void }>;
   /**
    * Take the site of `url` as a request does, this tab's place in line and its turn among the
    * browser's tabs, and keep both until `done()`: the requests made `within` it wait for neither.
-   * For work that another tab's must not come between, such as a look at the store and the request
-   * it decides on. Stopping the signal gives the site back as `done()` does.
+   * For work that another tab's must not come between, such as a look at the store, the request
+   * it decides on, and what the answer makes this tab keep, a pause included. Stopping the signal
+   * gives the site back as `done()` does. `onWait` is told what the turn is waited for.
    */
-  hold(url: string, signal: AbortSignal): Promise<Hold>;
+  hold(url: string, signal: AbortSignal, onWait?: (w: Waiting) => void): Promise<Hold>;
 }
 
 /** The signal's own AbortError where the browser keeps one (`reason`, from 2021 on), else a new one. */
@@ -203,6 +279,22 @@ function race<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 
+/** A signal that stops when either of two does, and a way to stop listening to them. */
+function linked(a: AbortSignal, b: AbortSignal): { signal: AbortSignal; unlink: () => void } {
+  const c = new AbortController();
+  const stop = (): void => c.abort();
+  if (a.aborted || b.aborted) stop();
+  a.addEventListener('abort', stop);
+  b.addEventListener('abort', stop);
+  return {
+    signal: c.signal,
+    unlink: () => {
+      a.removeEventListener('abort', stop);
+      b.removeEventListener('abort', stop);
+    },
+  };
+}
+
 /** The host of an address. An address on the site's own server, as in development, has none: "". */
 function hostOf(url: string): string {
   try {
@@ -212,10 +304,21 @@ function hostOf(url: string): string {
   }
 }
 
-/** Retry-After as a wait in ms, when it is a whole number of seconds and no more than five minutes. A policy can make a wait longer (`least`). */
-function retryAfter(a: Answer): number | undefined {
+/** An HTTP date as servers send it today (RFC 9110's IMF-fixdate): "Wed, 21 Oct 2026 07:28:00 GMT". */
+const HTTP_DATE = /^\s*[A-Z][a-z]{2}, \d\d [A-Z][a-z]{2} \d{4} \d\d:\d\d:\d\d GMT\s*$/;
+
+/**
+ * Retry-After as a wait in ms: a whole number of seconds, or a date, read by `now` when there is
+ * one. undefined when there is none, or it is neither. A browser lets a page read the header only
+ * when the site names it in Access-Control-Expose-Headers.
+ */
+function retryAfter(a: Answer, now?: () => number): number | undefined {
   const s = a.headers.get('Retry-After');
-  return s != null && /^\s*\d+\s*$/.test(s) && +s <= 300 ? +s * 1000 : undefined;
+  if (s == null) return undefined;
+  if (/^\s*\d+\s*$/.test(s)) return +s * 1000;
+  if (!now || !HTTP_DATE.test(s)) return undefined;
+  const at = Date.parse(s);
+  return isFinite(at) ? Math.max(0, at - now()) : undefined;
 }
 
 type Got = { value: unknown } | { answer: Answer; done(): void };
@@ -251,19 +354,19 @@ export function createClient(deps: ClientDeps): Client {
     });
   }
 
-  /** The holds that are live, and the host each is on. */
-  const holds = new WeakMap<Hold, string>();
+  /** The holds that are live: the host each is on, and its turn. */
+  const holds = new WeakMap<Hold, { host: string; turn: Turn | null }>();
 
   /** This tab's turn at the host among all the browser's tabs, when there is a `turn`. */
-  async function turn(host: string, signal: AbortSignal): Promise<() => void> {
-    if (!deps.turn) return () => undefined;
-    const t = deps.turn(host, signal);
+  async function take(host: string, signal: AbortSignal, ask: TurnAsk): Promise<Turn | null> {
+    if (!deps.turn) return null;
+    const t = deps.turn(host, signal, ask);
     try {
       return await race(t, signal);
     } catch (e) {
       // Stopped while waiting: if the turn comes all the same, give it straight back.
       t.then(
-        (back) => back(),
+        (turn) => turn.give(),
         () => undefined,
       );
       throw e;
@@ -277,7 +380,8 @@ export function createClient(deps: ClientDeps): Client {
     const host = siteOf(url);
     const policy = deps.policy(host);
     // Within a live hold on this host, the hold has the line and the turn.
-    const within = !!ask.within && holds.get(ask.within) === host;
+    const hold = ask.within ? holds.get(ask.within) : undefined;
+    const within = hold?.host === host;
     const init: FetchInit = {
       method: ask.method || 'GET',
       headers: { ...ask.headers },
@@ -290,35 +394,56 @@ export function createClient(deps: ClientDeps): Client {
     let leave = (): void => undefined;
     if (within) check(signal);
     else leave = await enter(host, signal);
-    let back = (): void => undefined;
+    let own: Turn | null = null;
+    // Each attempt under a turn listens for the turn's loss: this stops listening.
+    let unlink = (): void => undefined;
     // Once an answer is open, the host and the turn are the caller's until done().
     let held = false;
     try {
-      if (!within) back = await turn(host, signal);
+      if (!within) own = await take(host, signal, { onWait: ask.onWait, whilePaused: ask.whilePaused });
+      const turn = within ? hold.turn : own;
       let retried = 0;
       let slowed = 0;
       for (let attempt = 1; ; attempt++) {
+        let sent = init;
+        if (turn) {
+          // A turn another tab took meanwhile is waited for and taken again before anything is
+          // sent, and losing it lets go of what is on its way.
+          await turn.ensure(signal);
+          unlink();
+          const link = linked(signal, turn.lost);
+          unlink = link.unlink;
+          sent = { ...init, signal: link.signal };
+        }
         let trouble: Trouble = 'no-answer';
         let status = 0;
-        let wait: number | undefined;
+        let asked: number | undefined;
         let answer: Answer | undefined;
         try {
-          answer = await race(deps.fetch(url, init), signal);
+          answer = await race(deps.fetch(url, sent), signal);
         } catch {
           // The connection dropped, or a refusal came without CORS headers: a page cannot tell which.
           check(signal);
+        }
+        // Let go because the turn was lost on the way: nothing is wrong with the site. The same
+        // attempt is made again once the turn is this tab's again.
+        if (!answer && turn?.lost.aborted) {
+          attempt--;
+          continue;
         }
         if (answer) {
           status = answer.status;
           if (answer.ok && stream) {
             check(signal);
             held = true;
-            const given = back;
+            const given = own;
+            const letGo = unlink;
             const done = (): void => {
               if (!held) return;
               held = false;
               signal.removeEventListener('abort', done);
-              given();
+              letGo();
+              if (given) given.give();
               leave();
             };
             signal.addEventListener('abort', done);
@@ -331,7 +456,11 @@ export function createClient(deps: ClientDeps): Client {
             } catch {
               check(signal);
             }
-            // A body cut off half way is a connection that dropped.
+            // A body cut off half way is a connection that dropped, or a turn that was lost.
+            if (text === undefined && turn?.lost.aborted) {
+              attempt--;
+              continue;
+            }
             if (text === undefined) status = 0;
             else
               try {
@@ -350,14 +479,25 @@ export function createClient(deps: ClientDeps): Client {
             throw new Failed(/archive crawl was too heavy/i.test(text) ? 'blocked' : 'refused', status, url);
           } else if (status === 429) {
             trouble = 'slow-down';
-            wait = retryAfter(answer);
+            asked = retryAfter(answer, deps.now);
           } else if (status >= 500) trouble = 'server';
-          else throw new Failed('server', status, url);
+          else throw new Failed('error', status, url);
         }
         const slow = trouble === 'slow-down';
+        // A wait longer than any this client makes in line is not waited out here: the request
+        // ends, and the site is paused for as long as it asked (breaker.ts). Its least is kept.
+        if (slow && asked !== undefined && asked > QUIET_MS) {
+          if (turn && policy.least > 0) turn.quiet(policy.least);
+          throw new Failed('later', status, url, undefined, asked);
+        }
         const waits = slow ? policy.slowDown : policy.retry;
         const i = slow ? slowed++ : retried++;
-        if (i >= waits.length) {
+        const last = i >= waits.length;
+        // After a 429 no tab asks the site again before the wait it asked for, the policy's least
+        // at the least, even when this request is stopped or ends here.
+        const wait = slow ? Math.max(asked ?? (last ? 0 : waits[i]), policy.least) : last ? 0 : waits[i];
+        if (slow && turn && wait > 0) turn.quiet(wait);
+        if (last) {
           let connection: boolean | undefined;
           if (trouble === 'no-answer' && deps.probe)
             connection = await race(
@@ -366,25 +506,24 @@ export function createClient(deps: ClientDeps): Client {
             );
           throw new Failed(trouble, status, url, connection);
         }
-        if (wait === undefined) wait = waits[i];
-        if (slow) wait = Math.max(wait, policy.least);
         if (ask.onWait) ask.onWait({ trouble, ms: wait, attempt });
         await race(deps.sleep(wait, signal), signal);
       }
     } finally {
       if (!held) {
-        back();
+        unlink();
+        if (own) own.give();
         leave();
       }
     }
   }
 
-  async function hold(url: string, signal: AbortSignal): Promise<Hold> {
+  async function hold(url: string, signal: AbortSignal, onWait?: (w: Waiting) => void): Promise<Hold> {
     const host = siteOf(url);
     const leave = await enter(host, signal);
-    let back: () => void;
+    let turn: Turn | null;
     try {
-      back = await turn(host, signal);
+      turn = await take(host, signal, { onWait });
     } catch (e) {
       leave();
       throw e;
@@ -393,11 +532,11 @@ export function createClient(deps: ClientDeps): Client {
       if (!holds.has(h)) return;
       holds.delete(h);
       signal.removeEventListener('abort', done);
-      back();
+      if (turn) turn.give();
       leave();
     };
-    const h: Hold = { done };
-    holds.set(h, host);
+    const h: Hold = { done, wanted: () => !!turn && turn.wanted };
+    holds.set(h, { host, turn });
     if (signal.aborted) {
       done();
       throw stopped(signal);
@@ -420,51 +559,139 @@ export function createClient(deps: ClientDeps): Client {
  */
 export const LEASE_MS = 15000;
 
+/** How often a tab that waits for another tab's turn looks again, in ms. */
+export const LOOK_MS = 200;
+
+/** The site whose breaker (breaker.ts) closes the turn at each host, by the names `hostOf` gives. */
+const BREAKERS: Readonly<Record<string, Site>> = { 'api.chess.com': 'chess.com', 'lichess.org': 'lichess' };
+
 /**
- * A `turn` on the store's lease: take the host's lease for `ms`; while another tab holds it, wait
- * `every` ms and try again; while held, renew it every ms/3 until given back, so that a long
- * answer (Lichess's export) keeps it. A store that cannot keep the lease (a full disk, say) does
- * not stop the site: the request goes ahead, in line in this tab only.
+ * A `turn` on the store's lease. The turn is this tab's when the store gives it (`Store.lease`):
+ * no other tab holds the lease, the site is not quiet, and no other tab came to the line first.
+ * Until then the tab keeps its place in the line and looks again every `every` ms, or once the
+ * quiet ends. Then, for a site paused by any tab, the turn is given straight back and refused with
+ * Paused, unless the request is the sign-in's (`whilePaused`). While held, the lease is renewed
+ * every ms/3 until given back, so that a long answer (Lichess's export) keeps it; a renewal that
+ * finds another tab holding it loses the turn. A store that cannot keep the lease (a full disk,
+ * say) does not stop the site: the request goes ahead, in line in this tab only.
  */
 export function leaseTurn(
-  store: Pick<Store, 'lease' | 'release'>,
+  store: Pick<Store, 'lease' | 'release' | 'quiet' | 'get'>,
   tab: string,
   now: () => number,
   sleep: ClientDeps['sleep'],
   ms = LEASE_MS,
-  every = 1000,
+  every = LOOK_MS,
 ): NonNullable<ClientDeps['turn']> {
-  const take = (host: string): Promise<boolean> => {
+  const lease = (host: string): Promise<Lease> => {
     const t = now();
-    return store.lease(host, tab, t, t + ms).catch(() => true);
+    return store.lease(host, tab, t, t + ms).catch(() => ({ mine: true, quiet: 0, wanted: false }));
   };
-  return async (host, signal) => {
-    for (;;) {
-      check(signal);
-      if (await take(host)) break;
-      await sleep(every, signal);
-    }
-    let given = false;
-    const renewing = new AbortController();
-    const give = (): void => {
-      if (given) return;
-      given = true;
-      renewing.abort();
-      store.release(host, tab).catch(() => undefined);
-    };
-    void (async () => {
+  const leave = (host: string): void => {
+    store.release(host, tab).catch(() => undefined);
+  };
+
+  /** Until the turn at `host` is this tab's. Rejects with the signal's AbortError, or with Paused. */
+  async function wait(host: string, signal: AbortSignal, ask: TurnAsk): Promise<void> {
+    let said = '';
+    try {
       for (;;) {
-        await sleep(ms / 3, renewing.signal);
-        // Given back while the wait was ending: renewing now would take the lease again.
-        if (given) return;
-        await take(host);
+        check(signal);
+        const l = await lease(host);
+        if (l.mine) break;
+        const left = l.quiet - now();
+        // Said once for each thing waited for, not at every look.
+        const what = left > 0 ? `quiet ${l.quiet}` : 'tab';
+        if (what !== said) {
+          said = what;
+          if (ask.onWait)
+            ask.onWait(
+              left > 0 ? { trouble: 'quiet', ms: left, attempt: 0 } : { trouble: 'tab', ms: 0, attempt: 0 },
+            );
+        }
+        // A quiet is waited out, looking again now and then to keep this tab's place in line.
+        await sleep(left > 0 ? Math.min(left, ms / 3) : every, signal);
       }
-    })().catch(() => undefined);
+    } catch (e) {
+      // Stopped while in line: its place is given up at once.
+      leave(host);
+      throw e;
+    }
+    // The turn is this tab's, and no other tab pauses the site while it is: every pause kept
+    // before it was given is read here.
+    const site = BREAKERS[host];
+    const paused = site && !ask.whilePaused ? await pauseOn(store, site, now()) : null;
+    if (paused) {
+      leave(host);
+      throw new Paused(paused);
+    }
+  }
+
+  return async (host, signal, ask) => {
+    await wait(host, signal, ask);
+    // Learnt at each renewal, and not when the turn is taken: a turn is held for at least ms/3
+    // before it is given up for another tab, so that two tabs do not hand it back and forth at every step.
+    let wanted = false;
+    let given = false;
+    let lost = new AbortController();
+    let renewing = new AbortController();
+    let renewed = now();
+    /** Renew the lease. When another tab has taken it meanwhile, this turn is lost. */
+    const renew = async (): Promise<void> => {
+      const l = await lease(host);
+      renewed = now();
+      if (given) return;
+      wanted = l.mine && l.wanted;
+      if (l.mine) return;
+      renewing.abort();
+      lost.abort();
+    };
+    const keep = (): void => {
+      const r = (renewing = new AbortController());
+      void (async () => {
+        for (;;) {
+          await sleep(ms / 3, r.signal);
+          // Given back while the wait was ending: renewing now would take the lease again.
+          if (given || r.signal.aborted) return;
+          await renew();
+        }
+      })().catch(() => undefined);
+    };
+    keep();
+    const turn: Turn = {
+      get lost() {
+        return lost.signal;
+      },
+      get wanted() {
+        return wanted;
+      },
+      quiet: (wait) => {
+        if (!(wait > 0)) return;
+        const t = now();
+        store.quiet(host, t, t + Math.min(wait, QUIET_MS)).catch(() => undefined);
+      },
+      ensure: async (s) => {
+        // A renewal that is overdue, in a tab the browser held still, is made before anything is sent.
+        if (!lost.signal.aborted && now() - renewed > (2 * ms) / 3) await renew();
+        if (!lost.signal.aborted) return;
+        await wait(host, s, ask);
+        wanted = false;
+        lost = new AbortController();
+        renewed = now();
+        keep();
+      },
+      give: () => {
+        if (given) return;
+        given = true;
+        renewing.abort();
+        leave(host);
+      },
+    };
     if (signal.aborted) {
-      give();
+      turn.give();
       throw stopped(signal);
     }
-    return give;
+    return turn;
   };
 }
 

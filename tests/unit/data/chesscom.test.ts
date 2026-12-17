@@ -29,6 +29,7 @@ import {
   CHESS_COM,
   ended,
   isStop,
+  plainTurn,
   standIns,
   tab,
   told,
@@ -354,11 +355,11 @@ describe('another tab loading the same account', () => {
       fetch: s.fetch,
       sleep: s.sleep,
       policy: () => CHESS_COM_POLICY,
-      // The fourth turn is November's: the profile's, the list's and December's come first. While
-      // this tab waits for it, the other tab keeps November.
+      // The third turn is November's: the profile's and the list's, which share one, and
+      // December's come first. While this tab waits for it, the other tab keeps November.
       turn: async () => {
-        if (++turns === 4) await store.put(KEY, '2026/11', november.m, november.d);
-        return () => undefined;
+        if (++turns === 3) await store.put(KEY, '2026/11', november.m, november.d);
+        return plainTurn();
       },
     });
     const { end, feed } = await sync(s, ME, { store, client });
@@ -386,15 +387,17 @@ describe('another tab loading the same account', () => {
       policy: () => CHESS_COM_POLICY,
       turn: () => {
         log.push('take');
-        return Promise.resolve(() => {
-          log.push('give');
-        });
+        return Promise.resolve(
+          plainTurn(() => {
+            log.push('give');
+          }),
+        );
       },
     });
     await sync(s, ME, { store, client });
     expect(log).toEqual([
-      // The profile and the list of months.
-      ...['take', 'give', 'take', 'give'],
+      // The profile and the list of months, in one turn.
+      ...['take', 'give'],
       ...MONTHS.flatMap((ym) => ['take', `kept ${ym}`, 'give']),
     ]);
   });
@@ -528,6 +531,43 @@ describe('a month that cannot be loaded', () => {
     expect(feed.failures).toEqual([]);
     expect(feed.order).toEqual(MONTHS);
     expect(s.waits).toEqual(MONTHS.map(() => 1000));
+  });
+
+  it.each([
+    ['no list of games', {}],
+    ['a list of games that is not a list', { games: { 0: 'a game' } }],
+    ['nothing at all', null],
+  ])(
+    'is counted as failed when it is answered with %s, and kept as nothing, so that the next visit asks for it again',
+    async (_, body) => {
+      const s = site([], {
+        answer: (path, mock) => (path.endsWith('/games/2026/10') ? json(body) : mock(path)),
+      });
+      const one = await sync(s);
+      expect(one.end.value).toEqual({ end: 'done' });
+      expect(one.feed.failures).toEqual(['2026/10']);
+      expect(one.feed.months.has('2026/10')).toBe(false);
+      // Answered once, with JSON: nothing is asked again in this visit.
+      expect(asked(s, monthUrl('2026/10'))).toBe(1);
+      const kept = await one.store.months(KEY);
+      expect([...kept.keys()]).not.toContain('2026/10');
+      await sync(s, ME, { store: one.store, have: kept });
+      expect(asked(s, monthUrl('2026/10'))).toBe(2);
+    },
+  );
+
+  it('ends the download when two months in a row are answered without a list of games', async () => {
+    const s = site([], {
+      answer: (path, mock) =>
+        path.endsWith('/games/2026/10') || path.endsWith('/games/2026/09') ? json({}) : mock(path),
+    });
+    const { end, feed } = await sync(s);
+    expect(end.value).toMatchObject({ end: 'trouble', why: 'twice' });
+    const failed = (end.value as Outcome & { failed: Failed }).failed;
+    expect([failed.trouble, failed.status]).toEqual(['unreadable', 200]);
+    expect(failed.message).toContain('/games/2026/09');
+    expect(feed.failures).toEqual(['2026/10', '2026/09']);
+    expect(urls(s).at(-1)).toBe(monthUrl('2026/09'));
   });
 });
 
@@ -780,7 +820,7 @@ describe('a browser that cannot keep things', () => {
 
 describe('a month as chess.com sends it', () => {
   it("keeps the player's finished games of standard chess in the order they ended, each beside its details", () => {
-    const { m, d } = readMonth({ games: [game(3), game(1), game(2)] }, 'someone', true, 7);
+    const { m, d } = readMonth({ games: [game(3), game(1), game(2)] }, 'someone', true, 7)!;
     expect(m.g.map((g) => g.u.split('/').pop())).toEqual(['1', '2', '3']);
     expect(d.map((x) => x.u)).toEqual(m.g.map((g) => g.u));
     expect(d.map((x) => x.o)).toEqual(['opponent-1', 'opponent-2', 'opponent-3']);
@@ -805,7 +845,7 @@ describe('a month as chess.com sends it', () => {
       'someone',
       true,
       0,
-    );
+    )!;
     expect(m.g.map((g) => g.u.split('/').pop())).toEqual(['1']);
     expect(d).toHaveLength(1);
     expect([m.v, m.x]).toEqual([2, 2]);
@@ -817,16 +857,17 @@ describe('a month as chess.com sends it', () => {
       'someone',
       true,
       0,
-    );
+    )!;
     expect(m.g).toHaveLength(2);
     expect(m.x).toBe(1);
   });
 
-  it('reads a body without a list of games as a month with none', () => {
+  it('reads a body without a list of games as no month at all, and an empty list as a month with none', () => {
     for (const body of [null, undefined, 'games', {}, { games: 'none' }, { games: { length: 2 } }, [game(1)]])
-      expect(readMonth(body, 'someone', false, 5)).toEqual({
-        m: { g: [], v: 0, x: 0, done: false, at: 5 },
-        d: [],
-      });
+      expect(readMonth(body, 'someone', false, 5), JSON.stringify(body)).toBeNull();
+    expect(readMonth({ games: [] }, 'someone', true, 5)).toEqual({
+      m: { g: [], v: 0, x: 0, done: true, at: 5 },
+      d: [],
+    });
   });
 });

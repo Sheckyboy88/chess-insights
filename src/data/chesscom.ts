@@ -6,6 +6,9 @@
 // month is asked for, this tab takes its turn at the site and looks in the store again, and a month
 // the other tab has finished since is used as it is. A month is kept before the turn is given
 // back, so a tab that looks once it has its turn finds every month that was finished before it.
+// So is a pause, when chess.com is in trouble: the profile and the list of months are asked for in
+// one turn, and each month in one, and no tab is given the turn between the trouble and the pause.
+// A turn refused because another tab has paused chess.com ends the lookup at once (Paused).
 //
 // Every request is asked for conditionally: `fresh` makes the browser revalidate the copy it has
 // (If-None-Match, from its own cache), which chess.com answers with a 304 and no body when nothing
@@ -19,25 +22,30 @@
 
 import { fromChessCom } from '../core/record.ts';
 import type { ArchiveGame, GameDetail, GameRecord } from '../core/types.ts';
-import { Failed, type Ask, type Hold } from './client.ts';
+import { Failed, type Hold, type Waiting } from './client.ts';
 import { planMonths } from './months.ts';
 import type { MonthEntry } from './store.ts';
-import { cleanProfile, inOrder, keep, type Feed, type Outcome, type SourceEnv } from './source.ts';
+import { cleanProfile, inOrder, keep, trouble, type Feed, type Outcome, type SourceEnv } from './source.ts';
 
-/** A month as chess.com sent it, read into records and details. Games that are not the player's, or not finished, are not counted. */
+/**
+ * A month as chess.com sent it, read into records and details. Games that are not the player's, or
+ * not finished, are not counted. null for a body with no list of games, which says nothing about
+ * the month: a month with no games comes as an empty list.
+ */
 export function readMonth(
   body: unknown,
   me: string,
   done: boolean,
   at: number,
-): { m: MonthEntry; d: GameDetail[] } {
+): { m: MonthEntry; d: GameDetail[] } | null {
   const list: unknown =
     typeof body === 'object' && body !== null ? (body as { games?: unknown }).games : null;
+  if (!Array.isArray(list)) return null;
   const g: GameRecord[] = [];
   const d: GameDetail[] = [];
   let v = 0;
   let x = 0;
-  for (const raw of Array.isArray(list) ? (list as unknown[]) : []) {
+  for (const raw of list as unknown[]) {
     const k = fromChessCom(raw as ArchiveGame, me);
     if (k === 'variant') v++;
     else if (k === 'unreadable' || k === 'undated') x++;
@@ -65,10 +73,22 @@ export async function syncChessCom(
 ): Promise<Outcome> {
   const account = `chess.com:${name}`;
   const base = `${api}/player/${encodeURIComponent(name)}`;
-  const ask: Ask = { signal, fresh: true, onWait: (w) => feed.waiting(w) };
-  const get = async (url: string, within?: Hold): Promise<unknown> => {
+  const onWait = (w: Waiting): void => feed.waiting(w);
+  /** This tab's turn at chess.com. Rejects with Paused when a tab has paused it. */
+  const turn = async (url: string): Promise<Hold> => {
+    let waited = false;
     try {
-      return await env.client.json(url, within ? { ...ask, within } : ask);
+      return await env.client.hold(url, signal, (w) => {
+        waited = true;
+        onWait(w);
+      });
+    } finally {
+      if (waited) feed.waiting(null);
+    }
+  };
+  const get = async (url: string, within: Hold): Promise<unknown> => {
+    try {
+      return await env.client.json(url, { signal, fresh: true, onWait, within });
     } finally {
       feed.waiting(null);
     }
@@ -76,14 +96,17 @@ export async function syncChessCom(
 
   let profile: unknown;
   let list: unknown;
+  const first = await turn(base);
   try {
-    profile = await get(base);
+    profile = await get(base, first);
     feed.profile(cleanProfile(profile));
-    list = ((await get(`${base}/games/archives`)) as { archives?: unknown } | null)?.archives;
+    list = ((await get(`${base}/games/archives`, first)) as { archives?: unknown } | null)?.archives;
   } catch (e) {
     if (!(e instanceof Failed)) throw e;
     if (e.trouble === 'not-found') return { end: 'missing' };
-    return { end: 'trouble', why: e.trouble, failed: e };
+    return await trouble(env, 'chess.com', e.trouble, e);
+  } finally {
+    first.done();
   }
   const archives = Array.isArray(list)
     ? (list as unknown[]).filter((u): u is string => typeof u === 'string')
@@ -104,7 +127,7 @@ export async function syncChessCom(
   for (const m of months) {
     if (have.get(m.ym)?.done) continue;
     const url = `${base}/games/${m.ym}`;
-    const held = await env.client.hold(url, signal);
+    const held = await turn(url);
     try {
       // This tab has its turn: a month another tab has finished since this one began is used as it is.
       const kept = (await env.store.months(account, [m.ym]).catch(() => undefined))?.get(m.ym);
@@ -119,12 +142,17 @@ export async function syncChessCom(
         if (!(e instanceof Failed)) throw e;
         // A refusal, or a request to slow down that every wait has not answered, is about the site
         // and not the month: stop at once.
-        if (e.trouble === 'refused' || e.trouble === 'blocked' || e.trouble === 'slow-down')
-          return { end: 'trouble', why: e.trouble, failed: e };
+        if (
+          e.trouble === 'refused' ||
+          e.trouble === 'blocked' ||
+          e.trouble === 'slow-down' ||
+          e.trouble === 'later'
+        )
+          return await trouble(env, 'chess.com', e.trouble, e);
         // No answer, and none from the page's own server either: the browser is offline. That is no
         // fault of chess.com's or of the month's, and every month after it would go the same way.
         if (e.trouble === 'no-answer' && e.connection === false)
-          return { end: 'trouble', why: 'no-answer', failed: e };
+          return await trouble(env, 'chess.com', 'no-answer', e);
         // 410 Gone: chess.com no longer has the month, and says there will never be data there.
         // That is an answer, not a failure, and a lasting one: the month is kept finished, with no
         // games, marked, and never asked for again, even the month in progress. A 404 says less,
@@ -137,13 +165,22 @@ export async function syncChessCom(
           continue;
         }
         feed.failed(m.ym);
-        if (++inARow >= 2) return { end: 'trouble', why: 'twice', failed: e };
+        if (++inARow >= 2) return await trouble(env, 'chess.com', 'twice', e);
+        continue;
+      }
+      const read = readMonth(body, name, m.cache, env.now());
+      // A body with no list of games is no answer about the month. Kept, it would stand for a month
+      // with no games for good: it fails as a month that did not arrive does, and is asked for again
+      // next time.
+      if (!read) {
+        feed.failed(m.ym);
+        if (++inARow >= 2)
+          return await trouble(env, 'chess.com', 'twice', new Failed('unreadable', 200, url));
         continue;
       }
       inARow = 0;
-      const { m: entry, d } = readMonth(body, name, m.cache, env.now());
-      await keep(env, account, m.ym, entry, d);
-      feed.month(m.ym, entry);
+      await keep(env, account, m.ym, read.m, read.d);
+      feed.month(m.ym, read.m);
     } finally {
       held.done();
     }

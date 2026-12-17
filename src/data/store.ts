@@ -1,5 +1,6 @@
 // What the browser keeps between visits: every month of every account looked up, the details of
-// their games, a few small values, and the lease that keeps two tabs from asking a site at once.
+// their games, a few small values, and each site's turn: the lease that keeps two tabs from asking
+// a site at once, the line of tabs waiting for it, and the quiet a site asked for after a 429.
 //
 // The database is a new one. The site from before step 3 keeps its own ("chess-insights",
 // version 1), which this code never opens, so that it can be put back and still find what it
@@ -55,14 +56,41 @@ export interface Store {
   putAccount(account: string, a: AccountEntry): Promise<void>;
   /** Delete everything kept for these accounts: their months, details and account entries. */
   drop(accounts: readonly string[]): Promise<void>;
-  /** Small values that are no account's: a site's breaker, say. Names that begin "lease|" are the leases'. */
+  /** Small values that are no account's: a site's breaker, say. Names that begin "lease|", "line|" and "quiet|" are the turns'. */
   get(key: string): Promise<unknown>;
   set(key: string, value: unknown): Promise<void>;
-  /** Take or renew the lease of `site` for `tab` until `until` (ms). true when it is now this tab's; false when another tab holds it and its lease has not run out at `now`. One readwrite transaction, so two tabs cannot both take it. */
-  lease(site: string, tab: string, now: number, until: number): Promise<boolean>;
-  /** Give the lease back, if this tab holds it. */
+  /**
+   * Ask for the turn at `site` for `tab`, at `now`: one readwrite transaction, so that two tabs
+   * cannot both have it. The tab that holds the lease renews it until `until` (ms), whatever else
+   * is waiting. Another tab takes it only when no lease of another tab lasts past `now`, the site
+   * is not quiet, and no other tab has been waiting longer: tabs take turns. A tab that does not
+   * get it keeps its place in the line, or joins it at the end, until `until`. A lease or a place
+   * that ends after `until`, which no tab on this clock can have written, is not believed. The tab
+   * that has the turn is told whether another is waiting for it.
+   */
+  lease(site: string, tab: string, now: number, until: number): Promise<Lease>;
+  /** Give the lease back, if this tab holds it, and leave the line. */
   release(site: string, tab: string): Promise<void>;
+  /**
+   * No tab may take the turn at `site` before `until` (ms): the site asked for a wait. The later
+   * of this and a quiet already kept is kept. A quiet that ends more than `QUIET_MS` after `now`
+   * is not believed.
+   */
+  quiet(site: string, now: number, until: number): Promise<void>;
 }
+
+/** What a tab is told when it asks for a site's turn. */
+export interface Lease {
+  /** The turn is this tab's, until the `until` it asked for. */
+  mine: boolean;
+  /** When it is not: the time before which no tab may ask the site, in ms. 0 when another tab is the reason. */
+  quiet: number;
+  /** When it is: another tab is waiting in the line for it. */
+  wanted: boolean;
+}
+
+/** The longest quiet a site can ask for, in ms, as the client keeps one: five minutes. */
+export const QUIET_MS = 5 * 60 * 1000;
 
 export const DB_NAME = 'chess-insights-2';
 
@@ -82,6 +110,10 @@ export const DB_VERSION = MIGRATIONS.length;
 /** The format number of every value this code writes. */
 const F = 1;
 const LEASE = 'lease|';
+/** The tabs waiting for a site's turn, in the order they came: a small value, a list of places. */
+const LINE = 'line|';
+/** The time before which no tab may ask a site: a small value. */
+const QUIET = 'quiet|';
 
 /**
  * A check that a value is an object with these fields: "name:type", where the type is what typeof
@@ -120,6 +152,16 @@ const isDetails = ours<{ d: GameDetail[] }>('d:array');
 const isAccount = ours<AccountEntry>('profile:any at:number');
 const isValue = ours<{ v: unknown }>('v:any');
 const isLease = ours<{ tab: string; until: number }>('tab:string until:number');
+/** A tab's place in a site's line: the shape of a lease, which it is a claim to. */
+const isPlace = fits('tab:string until:number') as (v: unknown) => v is { tab: string; until: number };
+
+/** The places in a value kept under LINE, in order: none when it is not a list of places. */
+const placesIn = (w: unknown): { tab: string; until: number }[] =>
+  isValue(w) && Array.isArray(w.v) ? (w.v as unknown[]).filter(isPlace) : [];
+
+/** The time a value kept under QUIET names, when it ends after `now` and no later than QUIET_MS after it; else 0. */
+const quietIn = (q: unknown, now: number): number =>
+  isValue(q) && typeof q.v === 'number' && q.v > now && q.v <= now + QUIET_MS ? q.v : 0;
 
 /** One transaction's work. Reads answer through callbacks, as IndexedDB's requests do, so that the transaction is still open for the write that follows a read. */
 interface Tx {
@@ -228,20 +270,64 @@ function over(run: Run, kept: () => boolean): Store {
     },
     set: (key, value) => run(['state'], true, (tx) => tx.put('state', key, { f: F, v: value })),
     async lease(site, tab, now, until) {
-      let mine = false;
+      const out: Lease = { mine: false, quiet: 0, wanted: false };
       await run(['state'], true, (tx) =>
-        tx.get('state', LEASE + site, (l) => {
-          if (isLease(l) && l.tab !== tab && l.until > now) return;
-          tx.put('state', LEASE + site, { f: F, tab, until });
-          mine = true;
-        }),
+        tx.get('state', LEASE + site, (l) =>
+          tx.get('state', LINE + site, (w) =>
+            tx.get('state', QUIET + site, (q) => {
+              // A lease that ends after the one asked for was written by a clock ahead of this one,
+              // or by another script: believed, it could keep every tab from the site for good.
+              const lease = isLease(l) && l.until <= until ? l : null;
+              const line = placesIn(w).filter((p) => p.until > now && p.until <= until);
+              const at = line.findIndex((p) => p.tab === tab);
+              const write = (): void => {
+                if (line.length) tx.put('state', LINE + site, { f: F, v: line });
+                else tx.del('state', LINE + site);
+              };
+              const take = (): void => {
+                if (at >= 0) {
+                  line.splice(at, 1);
+                  write();
+                }
+                tx.put('state', LEASE + site, { f: F, tab, until });
+                out.mine = true;
+                out.wanted = line.length > 0;
+              };
+              // The tab that holds it renews it, even once it has run out, while no other has taken it.
+              if (lease?.tab === tab) return take();
+              const quiet = quietIn(q, now);
+              const held = lease !== null && lease.until > now;
+              // Another tab came to the line first, and has not given up its place.
+              const behind = at < 0 ? line.length > 0 : at > 0;
+              if (!held && !quiet && !behind) return take();
+              if (at < 0) line.push({ tab, until });
+              else line[at] = { tab, until };
+              write();
+              out.quiet = quiet;
+            }),
+          ),
+        ),
       );
-      return mine;
+      return out;
     },
     release: (site, tab) =>
       run(['state'], true, (tx) =>
         tx.get('state', LEASE + site, (l) => {
           if (isLease(l) && l.tab === tab) tx.del('state', LEASE + site);
+          tx.get('state', LINE + site, (w) => {
+            const line = placesIn(w);
+            const rest = line.filter((p) => p.tab !== tab);
+            if (rest.length === line.length) return;
+            if (rest.length) tx.put('state', LINE + site, { f: F, v: rest });
+            else tx.del('state', LINE + site);
+          });
+        }),
+      ),
+    quiet: (site, now, until) =>
+      run(['state'], true, (tx) =>
+        tx.get('state', QUIET + site, (q) => {
+          if (quietIn(q, now) >= until) return;
+          tx.put('state', QUIET + site, { f: F, v: until });
         }),
       ),
   };
@@ -475,5 +561,6 @@ export function lazyStore(p: Promise<Store>): Store {
     set: (k, v) => p.then((x) => x.set(k, v)),
     lease: (site, tab, now, until) => p.then((x) => x.lease(site, tab, now, until)),
     release: (site, tab) => p.then((x) => x.release(site, tab)),
+    quiet: (site, now, until) => p.then((x) => x.quiet(site, now, until)),
   };
 }

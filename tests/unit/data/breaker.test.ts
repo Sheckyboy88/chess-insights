@@ -5,7 +5,7 @@
 
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
 import { describe, expect, it } from 'vitest';
-import { PAUSE_MS, pause, pauseOn, unpause, type Pause } from '../../../src/data/breaker.ts';
+import { PAUSE_CAP, PAUSE_MS, pause, pauseOn, unpause, type Pause } from '../../../src/data/breaker.ts';
 import { syncChessCom } from '../../../src/data/chesscom.ts';
 import { LICHESS, syncLichess } from '../../../src/data/lichess.ts';
 import type { Outcome } from '../../../src/data/source.ts';
@@ -22,13 +22,15 @@ const MINUTE = 60 * 1000;
 const disk = (idb: IDBFactory): Promise<Store> => openStore({ indexedDB: idb, IDBKeyRange });
 
 describe('how long a site is paused', () => {
-  it('is an hour after a block or a refusal, ten minutes after it kept saying to slow down, five after other trouble, and no time after "not found"', async () => {
+  it('is an hour after a block or a refusal, ten minutes after it kept saying to slow down or asked for a longer wait than the client makes, five after other trouble, and no time after "not found"', async () => {
     const lengths: Record<Pause, number> = {
       blocked: 60 * MINUTE,
       refused: 60 * MINUTE,
       'slow-down': 10 * MINUTE,
+      later: 10 * MINUTE,
       twice: 5 * MINUTE,
       server: 5 * MINUTE,
+      error: 5 * MINUTE,
       'no-answer': 5 * MINUTE,
       unreadable: 5 * MINUTE,
       'not-found': 0,
@@ -38,6 +40,46 @@ describe('how long a site is paused', () => {
       const store = memoryStore();
       expect(await pause(store, 'chess.com', why, NOW)).toEqual({ until: NOW + ms, why });
       expect(await pauseOn(store, 'chess.com', NOW)).toEqual(ms ? { until: NOW + ms, why } : null);
+    }
+  });
+
+  it('lasts as long as the site asked, when that is longer, and an hour at the most', async () => {
+    const store = memoryStore();
+    expect(await pause(store, 'chess.com', 'later', NOW, { least: 30 * MINUTE })).toEqual({
+      until: NOW + 30 * MINUTE,
+      why: 'later',
+    });
+    // Shorter than the pause for its kind: the pause for its kind.
+    expect(await pause(store, 'chess.com', 'later', NOW, { least: MINUTE })).toEqual({
+      until: NOW + 10 * MINUTE,
+      why: 'later',
+    });
+    // A day: an hour, after which the site is asked again, once, at the visitor's next lookup.
+    expect(await pause(store, 'chess.com', 'later', NOW, { least: 24 * 60 * MINUTE })).toEqual({
+      until: NOW + PAUSE_CAP,
+      why: 'later',
+    });
+    expect(PAUSE_CAP).toBe(60 * MINUTE);
+    expect(await pauseOn(store, 'chess.com', NOW + PAUSE_CAP - 1)).toMatchObject({ why: 'later' });
+    expect(await pauseOn(store, 'chess.com', NOW + PAUSE_CAP)).toBeNull();
+  });
+
+  it('keeps the status of an error, for the page to name it', async () => {
+    const store = memoryStore();
+    expect(await pause(store, 'chess.com', 'error', NOW, { status: 400 })).toEqual({
+      until: NOW + 5 * MINUTE,
+      why: 'error',
+      status: 400,
+    });
+    expect(await pauseOn(store, 'chess.com', NOW)).toEqual({
+      until: NOW + 5 * MINUTE,
+      why: 'error',
+      status: 400,
+    });
+    // A status that is not one is not read.
+    for (const status of [99, 600, 400.5, '400', null]) {
+      await store.set('breaker|chess.com', { until: NOW + MINUTE, why: 'error', status });
+      expect(await pauseOn(store, 'chess.com', NOW)).toEqual({ until: NOW + MINUTE, why: 'error' });
     }
   });
 
@@ -148,20 +190,14 @@ describe('a store that cannot help', () => {
 });
 
 describe('the trouble a source ends with, as the pause it sets', () => {
-  /** What the worker does with a source's outcome: trouble pauses the site, for every account on it. */
-  const trip = async (
-    store: Store,
-    site: 'chess.com' | 'lichess',
-    out: Outcome | undefined,
-  ): Promise<void> => {
-    if (out?.end === 'trouble') await pause(store, site, out.why, NOW);
-  };
+  /** The pause an outcome says the source set. */
+  const pauseOf = (out: Outcome | undefined): unknown => (out?.end === 'trouble' ? out.pause : undefined);
 
   it('pauses chess.com for an hour when it blocks this browser', async () => {
     const s = standIns({ chessCom: createMockApi(CHESS_COM, mockPlayers(CHESS_COM)) });
     const idb = new IDBFactory();
     const store = await disk(idb);
-    const { value } = await ended(
+    const { value, at = 0 } = await ended(
       s.clock,
       syncChessCom(
         'synthetic-archives-refused',
@@ -173,9 +209,12 @@ describe('the trouble a source ends with, as the pause it sets', () => {
       ),
     );
     expect(value).toMatchObject({ end: 'trouble', why: 'blocked' });
-    await trip(store, 'chess.com', value);
-    expect(await pauseOn(await disk(idb), 'chess.com', NOW + 59 * MINUTE)).toMatchObject({ why: 'blocked' });
-    expect(await pauseOn(await disk(idb), 'chess.com', NOW + 60 * MINUTE)).toBeNull();
+    // Set by the source itself, before it gave the turn back, for every tab.
+    expect(pauseOf(value)).toEqual({ until: at + 60 * MINUTE, why: 'blocked' });
+    expect(await pauseOn(await disk(idb), 'chess.com', at + 60 * MINUTE - 1)).toMatchObject({
+      why: 'blocked',
+    });
+    expect(await pauseOn(await disk(idb), 'chess.com', at + 60 * MINUTE)).toBeNull();
   });
 
   it('pauses chess.com for five minutes when two months in a row fail', async () => {
@@ -187,7 +226,7 @@ describe('the trouble a source ends with, as the pause it sets', () => {
       ]),
     });
     const store = memoryStore();
-    const { value } = await ended(
+    const { value, at = 0 } = await ended(
       s.clock,
       syncChessCom(
         'synthetic-two-in-a-row',
@@ -198,14 +237,14 @@ describe('the trouble a source ends with, as the pause it sets', () => {
         told(),
       ),
     );
-    await trip(store, 'chess.com', value);
-    expect(await pauseOn(store, 'chess.com', NOW)).toEqual({ until: NOW + 5 * MINUTE, why: 'twice' });
+    expect(pauseOf(value)).toEqual({ until: at + 5 * MINUTE, why: 'twice' });
+    expect(await pauseOn(store, 'chess.com', at)).toEqual({ until: at + 5 * MINUTE, why: 'twice' });
   });
 
   it('pauses Lichess for ten minutes when it goes on saying to slow down after a minute’s wait', async () => {
     const s = standIns({ lichess: createMockLichess(LICHESS, lichessPlayers()) });
     const store = memoryStore();
-    const { value } = await ended(
+    const { value, at = 0 } = await ended(
       s.clock,
       syncLichess(
         'synthetic-lichess-rate-limited',
@@ -216,8 +255,58 @@ describe('the trouble a source ends with, as the pause it sets', () => {
         told(),
       ),
     );
-    await trip(store, 'lichess', value);
-    expect(await pauseOn(store, 'lichess', NOW)).toEqual({ until: NOW + 10 * MINUTE, why: 'slow-down' });
-    expect(await pauseOn(store, 'chess.com', NOW)).toBeNull();
+    expect(pauseOf(value)).toEqual({ until: at + 10 * MINUTE, why: 'slow-down' });
+    expect(await pauseOn(store, 'lichess', at)).toEqual({ until: at + 10 * MINUTE, why: 'slow-down' });
+    expect(await pauseOn(store, 'chess.com', at)).toBeNull();
+  });
+
+  const ME_300 = 'synthetic-player-300-games';
+  /** The 300-game fixture on chess.com, with the address that ends in `end` answered as `answer`. */
+  const answered = async (
+    end: string,
+    answer: { status: number; headers?: Record<string, string> },
+  ): Promise<{ value: Outcome | undefined; at: number; store: Store; asked: number }> => {
+    const mock = createMockApi(CHESS_COM, mockPlayers(CHESS_COM));
+    const s = standIns({
+      chessCom: (path) => (path.endsWith(end) ? { headers: {}, body: '{}', ...answer } : mock(path)),
+    });
+    const store = memoryStore();
+    const { value, at = 0 } = await ended(
+      s.clock,
+      syncChessCom(ME_300, CHESS_COM, new Map(), s.env(store), new AbortController().signal, told()),
+    );
+    return { value, at, store, asked: s.requests.length };
+  };
+
+  it.each([
+    ['an hour', '3600', 60 * MINUTE],
+    ['an hour at the most, whatever it asks', '86400', 60 * MINUTE],
+    ['ten minutes at the least', '301', 10 * MINUTE],
+  ])(
+    'pauses chess.com for as long as a 429 asks when that is longer than the client waits: %s',
+    async (_, seconds, ms) => {
+      const { value, at, store, asked } = await answered('/games/2026/12', {
+        status: 429,
+        headers: { 'retry-after': seconds },
+      });
+      expect(value).toMatchObject({ end: 'trouble', why: 'later' });
+      expect(pauseOf(value)).toEqual({ until: at + ms, why: 'later' });
+      expect(await pauseOn(store, 'chess.com', at + ms - 1)).toMatchObject({ why: 'later' });
+      // The profile, the list and December, once: the wait it asked for is not waited out here.
+      expect(asked).toBe(3);
+    },
+  );
+
+  it('pauses chess.com for five minutes after a profile answered with an error, and keeps its status', async () => {
+    const { value, at, store, asked } = await answered(`/player/${ME_300}`, { status: 400 });
+    expect(value).toMatchObject({ end: 'trouble', why: 'error' });
+    expect(pauseOf(value)).toEqual({ until: at + 5 * MINUTE, why: 'error', status: 400 });
+    expect(await pauseOn(store, 'chess.com', at)).toEqual({
+      until: at + 5 * MINUTE,
+      why: 'error',
+      status: 400,
+    });
+    // Asked once: an error is not asked again.
+    expect(asked).toBe(1);
   });
 });
