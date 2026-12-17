@@ -322,7 +322,9 @@ function settled([selector, unlike]: [string, string]): Promise<void> {
 // Payments are off, so today only the preview of the lock shows it (`pass=preview`), and a visitor
 // who had paid would see it in every report. Counted from just before "Unlock the full career" is
 // pressed, through the key and the part unlocked, to the career drawn again for one time class.
-// The presses are the test's only work in the page while it is measured.
+// While it is measured, the test's own work in the page is the presses, an observer that waits
+// for the page to settle, and a few short reads between the steps. Each is counted with the
+// page's own tasks, so it can only make the figure worse.
 test('20,000 games, the paid part of the career unlocked in the preview, on a processor four times slower: the page never busy for 100 ms', async ({
   visitor,
 }, info) => {

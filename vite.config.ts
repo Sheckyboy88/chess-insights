@@ -44,9 +44,11 @@ function page(): Plugin {
 /**
  * Ships the stylesheet without its comments, and with nothing else changed: it is not minified
  * (`cssMinify` below says why). What draws the page is held under 26 KB compressed
- * (tests/build/dist.test.ts), and the comments were about 190 bytes of it. Only a comment that
- * begins a line is taken out, so nothing inside a string or an address can be: a test of the
- * build checks that none is left, and that the rest is the stylesheet as written.
+ * (tests/build/dist.test.ts), and the comments were about 200 bytes of it. A comment is taken out
+ * only where it begins a line and its line ends with it, so nothing inside a string or an address
+ * can be, and its body holds no end of a comment, so a comment with a rule after it on its line is
+ * left whole, rule and all. A test of the build checks that no comment is left, and that the rest
+ * is the stylesheet as written.
  */
 function stylesheetWithoutComments(): Plugin {
   return {
@@ -58,7 +60,7 @@ function stylesheetWithoutComments(): Plugin {
         if (file.type === 'asset' && file.fileName.endsWith('.css'))
           file.source = (
             typeof file.source === 'string' ? file.source : new TextDecoder().decode(file.source)
-          ).replace(/^\/\*[\s\S]*?\*\/\n/gm, '');
+          ).replace(/^\/\*(?:[^*]|\*(?!\/))*\*\/\n/gm, '');
     },
   };
 }

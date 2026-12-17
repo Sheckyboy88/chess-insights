@@ -171,13 +171,16 @@ export type FromWorker =
   | { type: 'signed-out'; token: string };
 
 /**
- * What a career lacks once loading has ended: the months that haven't loaded (failed, cut short, or
- * never asked for), the months chess.com no longer has, and whether some account's months are not
- * even known, as when it was stopped before its list of months came, or is a file this browser
- * doesn't hold.
+ * What a career lacks once loading has ended, each month counted once however many accounts lack
+ * it: the months that haven't loaded (failed, cut short, or never asked for), the months this
+ * browser kept unfinished on an earlier visit that haven't come whole since (`stale`), the months
+ * chess.com no longer has, and whether some account's months are not known on this visit, as when
+ * it was stopped, or its site gave no answer, before its list of months came, or it is a file this
+ * browser doesn't hold.
  */
 export interface Lack {
   months: number;
+  stale: number;
   gone: number;
   unknown: boolean;
 }

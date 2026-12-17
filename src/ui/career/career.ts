@@ -106,7 +106,11 @@ export function lackHtml(l: Lack): string {
   const said: string[] = [];
   if (l.months && !l.unknown)
     said.push(`${N(l.months)} month${l.months > 1 ? "s haven't" : " hasn't"} loaded`);
-  else if (l.unknown || !l.gone) said.push("some haven't loaded");
+  else if (l.unknown || !(l.gone || l.stale)) said.push("some haven't loaded");
+  if (l.stale)
+    said.push(
+      `${N(l.stale)} month${l.stale > 1 ? "s haven't" : " hasn't"} been brought up to date since an earlier visit`,
+    );
   if (l.gone) said.push(`chess.com no longer has ${N(l.gone)} month${l.gone > 1 ? 's' : ''} of them`);
   return `<header class="cr-head"><h2 id="cr-h">The whole career</h2><p class="cr-sub">The picture of every game and the records need every game, and ${said.join(', and ')}.</p></header>`;
 }

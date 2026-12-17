@@ -16,7 +16,7 @@ import { defaultFilters } from '../../../src/core/filters.ts';
 import { career, dateOf, localDay, type Tz } from '../../../src/core/records.ts';
 import { filePool, type RatingPool } from '../../../src/core/stats.ts';
 import type { Filters, GameRecord } from '../../../src/core/types.ts';
-import { gameRows } from '../../../src/data/protocol.ts';
+import { gameRows, type Lack } from '../../../src/data/protocol.ts';
 import type * as CareerCode from '../../../src/ui/career/career.ts';
 import { layout, monthKey } from '../../../src/ui/career/picture.ts';
 import type { FromCareer, ToCareer } from '../../../src/ui/career/protocol.ts';
@@ -439,22 +439,30 @@ describe('the section', () => {
   it('says how many months have not loaded, and draws nothing of part of a career', async () => {
     const p = await drawnPage();
     p.$<HTMLButtonElement>('button[data-show="win"]')!.focus();
-    const said = (lack: { months: number; gone: number; unknown: boolean }): Promise<string> => {
-      p.show({ answer: { games: '', lack } });
+    const said = (lack: Partial<Lack>): Promise<string> => {
+      p.show({ answer: { games: '', lack: { months: 0, stale: 0, gone: 0, unknown: false, ...lack } } });
       return p.settle().then(() => p.text('#career'));
     };
     const head = 'The whole careerThe picture of every game and the records need every game, and ';
-    expect(await said({ months: 2, gone: 0, unknown: false })).toBe(`${head}2 months haven't loaded.`);
+    expect(await said({ months: 2 })).toBe(`${head}2 months haven't loaded.`);
     expect(p.$('#cr-c')).toBeNull();
     // The keyboard was on a record's button, which has gone: it is on the section's heading.
     expect(p.doc.activeElement).toBe(p.$('#cr-h'));
-    expect(await said({ months: 1, gone: 0, unknown: false })).toBe(`${head}1 month hasn't loaded.`);
-    expect(await said({ months: 3, gone: 0, unknown: true })).toBe(`${head}some haven't loaded.`);
-    expect(await said({ months: 0, gone: 1, unknown: false })).toBe(
-      `${head}chess.com no longer has 1 month of them.`,
-    );
-    expect(await said({ months: 2, gone: 3, unknown: false })).toBe(
+    expect(await said({ months: 1 })).toBe(`${head}1 month hasn't loaded.`);
+    expect(await said({ months: 3, unknown: true })).toBe(`${head}some haven't loaded.`);
+    expect(await said({ gone: 1 })).toBe(`${head}chess.com no longer has 1 month of them.`);
+    expect(await said({ months: 2, gone: 3 })).toBe(
       `${head}2 months haven't loaded, and chess.com no longer has 3 months of them.`,
+    );
+    // Months this browser kept unfinished on an earlier visit, that haven't come whole since.
+    expect(await said({ stale: 1 })).toBe(
+      `${head}1 month hasn't been brought up to date since an earlier visit.`,
+    );
+    expect(await said({ months: 2, stale: 3, gone: 1 })).toBe(
+      `${head}2 months haven't loaded, and 3 months haven't been brought up to date since an earlier visit, and chess.com no longer has 1 month of them.`,
+    );
+    expect(await said({ stale: 2, unknown: true })).toBe(
+      `${head}some haven't loaded, and 2 months haven't been brought up to date since an earlier visit.`,
     );
     // Nothing of it was asked of the section's worker. A whole career is drawn again.
     expect(p.asked).toHaveLength(1);

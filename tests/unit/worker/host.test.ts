@@ -641,6 +641,35 @@ describe('a Lichess month of hundreds of games', () => {
     expect(new Set(again.g.map((g) => g.u)).size).toBe(all);
     expect(again.g).toHaveLength(all);
   });
+  it('kept whole on an earlier visit and cut short on this one, holds the career section back until it is whole again', async () => {
+    const w = paced();
+    await lookUp(w, w.host(), 1, [ACCOUNT]);
+    // Reloaded, and stopped five seconds in, with December part-way again.
+    const h = w.host();
+    h.send(open(1, [ACCOUNT], w.clock.time));
+    await w.clock.advance(5000);
+    h.send({ type: 'stop', id: 1 });
+    await w.clock.runAll();
+    // The report has every game this browser kept, and December as the earlier visit left it.
+    expect(reports(h.posted).at(-1)).toMatchObject({ final: true, games: 600 });
+    const career = async (id: number, req: number): Promise<FromWorker> => {
+      h.send({ type: 'career', id, req });
+      await w.clock.runAll();
+      return h.posted.at(-1)!.m;
+    };
+    expect(await career(1, 1)).toEqual({
+      type: 'career',
+      req: 1,
+      games: '',
+      lack: { months: 0, stale: 1, gone: 0, unknown: false },
+    });
+    // "Resume": December comes whole, and so does the career.
+    await lookUp(w, h, 2, [ACCOUNT]);
+    const whole = await career(2, 2);
+    expect(whole).toMatchObject({ type: 'career', req: 2 });
+    expect(whole.type === 'career' && whole.lack).toBe(undefined);
+    expect(whole.type === 'career' ? readRows(whole.games).games.length : 0).toBe(600);
+  });
 });
 
 describe('a lookup with no games to draw once what this browser kept is read', () => {
@@ -1987,7 +2016,7 @@ describe('every game of the career, for the career section', () => {
       type: 'career',
       req: 1,
       games: '',
-      lack: { months: 2, gone: 0, unknown: false },
+      lack: { months: 2, stale: 0, gone: 0, unknown: false },
     });
     // Stopped part of the way: December to September are in.
     const s = world({ chessCom: mockPlayers(API), latency: 500 });
@@ -1997,7 +2026,7 @@ describe('every game of the career, for the career section', () => {
     stopped.send({ type: 'stop', id: 1 });
     await s.clock.runAll();
     expect(reports(stopped.posted).at(-1)!.final).toBe(true);
-    expect((await ask(s, stopped, 1, 2)).lack).toEqual({ months: 8, gone: 0, unknown: false });
+    expect((await ask(s, stopped, 1, 2)).lack).toEqual({ months: 8, stale: 0, gone: 0, unknown: false });
     // Stopped before the list of months came: how many are missing is not known.
     const e = world({ chessCom: mockPlayers(API), latency: 500 });
     const early = e.host();
@@ -2013,12 +2042,135 @@ describe('every game of the career, for the career section', () => {
     });
     const gone = g.host();
     await lookUp(g, gone, 1, [onChessCom('gone-player')]);
-    expect((await ask(g, gone, 1, 4)).lack).toEqual({ months: 0, gone: 1, unknown: false });
+    expect((await ask(g, gone, 1, 4)).lack).toEqual({ months: 0, stale: 0, gone: 1, unknown: false });
     // An account with no such player has nothing more to send: the rest is the whole career.
     const n = world({ chessCom: mockPlayers(API) });
     const none = n.host();
     await lookUp(n, none, 1, [C300, onChessCom('no-such-player-here')]);
     const whole = await ask(n, none, 1, 5);
+    expect(whole.lack).toBeUndefined();
+    expect(readRows(whole.games).games).toHaveLength(300);
+  });
+
+  it('are the rest of the career when an account has nothing more to send: closed, with no games, or no such player', async () => {
+    const w = world({ chessCom: mockPlayers(API), lichess: lichessPlayers() });
+    const h = w.host();
+    const others = [
+      onLichess('synthetic-lichess-closed'),
+      onChessCom('synthetic-no-games-yet'),
+      onLichess('no-such-player-here'),
+    ];
+    for (const [i, other] of others.entries()) {
+      await lookUp(w, h, i + 1, [C300, other]);
+      const a = await ask(w, h, i + 1, i + 1);
+      expect([other.name, a.lack]).toEqual([other.name, undefined]);
+      expect(readRows(a.games).games).toHaveLength(300);
+    }
+  });
+
+  it('count each month once, however many accounts lack it', async () => {
+    const failing = (what: string, m: string | null): number | null =>
+      what === 'month' && (m === '2026/06' || m === '2026/09') ? 500 : null;
+    const w = world({ chessCom: [...mockPlayers(API), like300('fails-too', failing)] });
+    const h = w.host();
+    await lookUp(w, h, 1, [onChessCom('synthetic-two-months-fail'), onChessCom('fails-too')]);
+    expect((await ask(w, h, 1, 1)).lack).toEqual({ months: 2, stale: 0, gone: 0, unknown: false });
+  });
+
+  it('are none while games still arrive, and what is missing is not known yet', async () => {
+    const w = world({ chessCom: mockPlayers(API), latency: 500 });
+    const h = w.host();
+    h.send(open(1, [C300], NOW));
+    while (!reports(h.posted).length) expect(await w.clock.step()).toBe(true);
+    expect(reports(h.posted)[0].final).toBe(false);
+    // The page asks only once loading has ended. Asked sooner, the worker sends nothing to draw.
+    h.send({ type: 'career', id: 1, req: 1 });
+    expect(answerTo(h, 1)).toMatchObject({ games: '', lack: { unknown: true } });
+  });
+
+  it('are none on a later visit until each month this browser kept unfinished has come whole again', async () => {
+    let fail = false;
+    const name = 'kept-player';
+    const acct = onChessCom(name);
+    const december = `/player/${name}/games/2026/12`;
+    const w = world({
+      chessCom: [like300(name, (what, m) => (fail && what === 'month' && m === '2026/12' ? 404 : null))],
+      latency: 500,
+    });
+    // The first visit has every month, and keeps December unfinished, for it is still being played.
+    const first = w.host();
+    await lookUp(w, first, 1, [acct]);
+    expect((await ask(w, first, 1, 1)).lack).toBeUndefined();
+    expect((await w.store.months(`chess.com:${name}`)).get('2026/12')).toMatchObject({ done: false });
+    // Reloaded, and December fails this time: what this browser kept of it may lack games since.
+    fail = true;
+    const failed = w.host();
+    await lookUp(w, failed, 1, [acct]);
+    expect(reports(failed.posted).at(-1)).toMatchObject({ final: true, games: 300 });
+    expect((await ask(w, failed, 1, 2)).lack).toEqual({ months: 1, stale: 0, gone: 0, unknown: false });
+    fail = false;
+    // Reloaded, and stopped once the list of months has come, before December has come again.
+    const from = w.requests.length;
+    const stopped = w.host();
+    stopped.send(open(1, [acct], w.clock.time));
+    while (!paths(w.requests, from).includes(december)) expect(await w.clock.step()).toBe(true);
+    stopped.send({ type: 'stop', id: 1 });
+    await w.clock.runAll();
+    expect(reports(stopped.posted).at(-1)).toMatchObject({ final: true, games: 300 });
+    expect((await ask(w, stopped, 1, 3)).lack).toEqual({ months: 0, stale: 1, gone: 0, unknown: false });
+    // "Resume": December comes whole, and the career with it.
+    await lookUp(w, stopped, 2, [acct]);
+    const whole = await ask(w, stopped, 2, 4);
+    expect(whole.lack).toBeUndefined();
+    expect(readRows(whole.games).games).toHaveLength(300);
+  });
+
+  it('are none on a later visit stopped before the list of months came, though every month kept was finished', async () => {
+    const name = 'quiet-player';
+    const acct = onChessCom(name);
+    const w = world({ chessCom: [like300(name)], latency: 500 });
+    // A first visit in January, when every month of the career is finished, December's too.
+    await w.clock.advanceTo(Date.UTC(2027, 0, 10));
+    const first = w.host();
+    await lookUp(w, first, 1, [acct]);
+    expect([...(await w.store.months(`chess.com:${name}`)).values()].every((m) => m.done)).toBe(true);
+    expect((await ask(w, first, 1, 1)).lack).toBeUndefined();
+    // Reloaded, and stopped as soon as chess.com is asked anything: the player may have played since.
+    const from = w.requests.length;
+    const h = w.host();
+    h.send(open(1, [acct], w.clock.time));
+    while (!paths(w.requests, from).length) expect(await w.clock.step()).toBe(true);
+    h.send({ type: 'stop', id: 1 });
+    await w.clock.runAll();
+    expect(paths(w.requests, from)).toEqual([`/player/${name}`]);
+    expect(reports(h.posted).at(-1)).toMatchObject({ final: true, games: 300 });
+    expect((await ask(w, h, 1, 2)).lack).toEqual({ months: 0, stale: 0, gone: 0, unknown: true });
+  });
+
+  it('of an account that is no longer there are judged by the list of months this browser kept', async () => {
+    let gone = false;
+    const name = 'leaving-player';
+    const acct = onChessCom(name);
+    const leaving = (): World =>
+      world({ chessCom: [like300(name, (what) => (gone && what === 'profile' ? 404 : null))] });
+    // Kept the same day: December, kept unfinished, will not come again.
+    gone = false;
+    const w = leaving();
+    await lookUp(w, w.host(), 1, [acct]);
+    gone = true;
+    const h = w.host();
+    await lookUp(w, h, 1, [acct]);
+    expect(reports(h.posted).at(-1)).toMatchObject({ final: true, games: 300 });
+    expect((await ask(w, h, 1, 1)).lack).toEqual({ months: 0, stale: 1, gone: 0, unknown: false });
+    // Kept in January, when every month was finished: the career is whole.
+    gone = false;
+    const later = leaving();
+    await later.clock.advanceTo(Date.UTC(2027, 0, 10));
+    await lookUp(later, later.host(), 1, [acct]);
+    gone = true;
+    const again = later.host();
+    await lookUp(later, again, 1, [acct]);
+    const whole = await ask(later, again, 1, 2);
     expect(whole.lack).toBeUndefined();
     expect(readRows(whole.games).games).toHaveLength(300);
   });

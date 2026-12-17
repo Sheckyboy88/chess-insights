@@ -166,12 +166,28 @@ describe('the stylesheet', () => {
     );
     const written =
       source('src/fonts.css') + source('src/styles.css').replace('@import "./fonts.css";\n', '');
-    // Each comment begins a line, so that none is inside a string or an address. The build takes
-    // those out (`stylesheetWithoutComments` in vite.config.ts), and a comment written anywhere
-    // else in a line is shipped, which the last line here refuses: begin it on a line of its own.
-    const comments = written.match(/^\/\*[\s\S]*?\*\/\n/gm) ?? [];
-    expect(comments.length).toBeGreaterThan(30);
-    expect(built).toBe(written.replace(/^\/\*[\s\S]*?\*\/\n/gm, ''));
+    // Each comment begins a line and ends one, so that none is inside a string or an address. The
+    // build takes those out (`stylesheetWithoutComments` in vite.config.ts). A comment with
+    // anything else on its line is shipped, which the last line here refuses: give it a line of
+    // its own. The stylesheet is read here a line at a time, and not as the build reads it.
+    const lines = written.split(/(?<=\n)/);
+    const kept: string[] = [];
+    let comments = 0;
+    for (let i = 0; i < lines.length; i++) {
+      let end = i;
+      while (lines[i].startsWith('/*') && end < lines.length && !lines[end].includes('*/')) end++;
+      if (lines[i].startsWith('/*') && end < lines.length && lines[end].endsWith('*/\n')) {
+        const first = lines.slice(i, end + 1).join('');
+        if (first.indexOf('*/') === first.length - 3) {
+          comments++;
+          i = end;
+          continue;
+        }
+      }
+      kept.push(lines[i]);
+    }
+    expect(comments).toBeGreaterThan(30);
+    expect(built).toBe(kept.join(''));
     expect(built).not.toContain('/*');
   });
 
