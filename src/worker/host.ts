@@ -224,12 +224,16 @@ export function createHost(
     });
   }
 
+  /** Forget a strip that is waiting to go. */
+  function forgetStrip(j: Job): void {
+    if (j.stripTimer === null) return;
+    env!.clearTimeout(j.stripTimer);
+    j.stripTimer = null;
+  }
+
   function sendStrip(j: Job): void {
     if (j !== job) return;
-    if (j.stripTimer !== null) {
-      env!.clearTimeout(j.stripTimer);
-      j.stripTimer = null;
-    }
+    forgetStrip(j);
     j.stripAt = env!.now();
     const { games } = gamesOf(j);
     const signIn = j.running
@@ -560,6 +564,8 @@ export function createHost(
     const lines$ = lines(j);
     // Nothing loaded, and nothing to try again later or resume: say why, as an error with "Try again".
     if (!games.length && !lines$.some((l) => l.state === 'trouble' || l.state === 'stopped')) {
+      // The error is the last word: a strip still waiting to go would take its place on the page.
+      forgetStrip(j);
       post({ type: 'error', id: j.id, message: emptyMessage(j) });
       return;
     }
@@ -615,6 +621,7 @@ export function createHost(
     run(j).catch((e: unknown) => {
       if (j !== job) return;
       j.running = false;
+      forgetStrip(j);
       post({ type: 'error', id: j.id, message: (e as Error)?.message || String(e) });
     });
   }
