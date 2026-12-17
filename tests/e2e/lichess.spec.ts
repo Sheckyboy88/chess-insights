@@ -249,6 +249,8 @@ test.describe('signing in with Lichess', () => {
     await expect(page.locator('#who h2')).toHaveText('Synthetic-Lichess-800-Games');
 
     const oauth = net.sent.find((s) => s.host === HOSTS.lichess && s.path.startsWith('/oauth?'))!;
+    // The page sends no referrer, so Lichess is not told the address of the report the visitor left.
+    expect(oauth.headers.referer).toBeUndefined();
     const q = query(oauth);
     expect(Object.fromEntries(q)).toEqual({
       response_type: 'code',

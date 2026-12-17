@@ -119,6 +119,17 @@ describe('the page', () => {
     expect(others[0]).toMatch(/^data:image\/svg\+xml,/);
   });
 
+  it('tells the browser to send no referrer, before it asks for anything', () => {
+    const said = [...doc.querySelectorAll('meta[name="referrer"]')];
+    expect(said.map((m) => [m.parentElement!.tagName, m.getAttribute('content')])).toEqual([
+      ['HEAD', 'no-referrer'],
+    ]);
+    const tags = [...doc.head.children];
+    const asks = tags.findIndex((el) => el.matches('link[href]:not([href^="data:"]), script[src]'));
+    expect(asks).toBeGreaterThan(-1);
+    expect(tags.indexOf(said[0])).toBeLessThan(asks);
+  });
+
   it('carries the few lines that paint a link in its loading state before the script arrives', () => {
     expect(doc.querySelectorAll('script:not([src])')).toHaveLength(1);
     // A few lines: what they paint, and what they hold of the page until the script takes it
