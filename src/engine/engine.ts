@@ -28,6 +28,9 @@ export const ENGINE_FILE = 'engine/stockfish-18-lite-single.js';
  */
 export const ENGINE_LOAD_MS = 135000;
 
+/** Said when the engine's worker fails after it has loaded, to what it was asked and will not answer. */
+export const ENGINE_CRASHED = 'The engine crashed in this browser.';
+
 export interface Engine {
   /** True once the engine has loaded. */
   readonly loaded: boolean;
@@ -42,6 +45,34 @@ export function createEngine(deps: EngineDeps): Engine {
   let w: EngineWorker | null = null;
   let ready: Promise<void> | null = null;
   let cb: ((line: string) => void) | null = null;
+  /** Fails the position being evaluated, when the worker will not answer it. */
+  let lost: ((e: Error) => void) | null = null;
+
+  /**
+   * The loaded engine's worker has failed. What it was asked fails, and the worker is stopped and
+   * forgotten, so that the next load starts another.
+   */
+  const crashed = (worker: EngineWorker): void => {
+    // A worker this engine has already given up on.
+    if (w !== worker) return;
+    w = null;
+    ready = null;
+    cb = null;
+    try {
+      worker.terminate();
+    } catch {
+      // It is already gone.
+    }
+    const fail = lost;
+    lost = null;
+    fail?.(new Error(ENGINE_CRASHED));
+  };
+
+  /** The loaded engine's worker, or the error that says it has gone. */
+  const live = (): EngineWorker => {
+    if (!w) throw new Error(ENGINE_CRASHED);
+    return w;
+  };
 
   const start = (ms: number): Promise<void> =>
     new Promise((res, rej) => {
@@ -78,6 +109,11 @@ export function createEngine(deps: EngineDeps): Engine {
           deps.clearTimeout(t);
           cb = null;
           w = worker;
+          // From here on an error of the worker is a crash: it will answer nothing more.
+          worker.onerror = (ev) => {
+            if (ev?.preventDefault) ev.preventDefault();
+            crashed(worker);
+          };
           res();
         }
       };
@@ -97,21 +133,24 @@ export function createEngine(deps: EngineDeps): Engine {
       return ready;
     },
     newGame() {
-      w!.postMessage('ucinewgame');
+      live().postMessage('ucinewgame');
     },
     evalPos(uci, depth) {
-      return new Promise((res) => {
+      return new Promise((res, rej) => {
+        const worker = live();
         let score = 0;
+        lost = rej;
         cb = (line) => {
           const s = infoScore(line);
           if (s !== undefined) score = s;
           else if (line.startsWith('bestmove')) {
             cb = null;
+            lost = null;
             res(whiteView(score, uci.length));
           }
         };
-        w!.postMessage(`position startpos${uci.length ? ' moves ' + uci.join(' ') : ''}`);
-        w!.postMessage(`go depth ${depth} movetime 400`);
+        worker.postMessage(`position startpos${uci.length ? ' moves ' + uci.join(' ') : ''}`);
+        worker.postMessage(`go depth ${depth} movetime 400`);
       });
     },
   };

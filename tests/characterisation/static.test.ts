@@ -20,8 +20,22 @@ const under = (dir: string): string[] =>
     .sort();
 
 const page = (): string => fillPage(read('index.html'), '');
+/** The contrast of two colours written #rgb or #rrggbb, worked out as WCAG 2.2 does. */
+const contrast = (one: string, two: string): number => {
+  const light = (hex: string): number => {
+    const six = hex.length === 4 ? hex.replace(/[0-9a-f]/gi, '$&$&') : hex;
+    const [r, g, b] = [1, 3, 5]
+      .map((i) => parseInt(six.slice(i, i + 2), 16) / 255)
+      .map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const [hi, lo] = [light(one), light(two)].sort((a, b) => b - a);
+  return (hi + 0.05) / (lo + 0.05);
+};
 const SAMPLE_MARK =
   "/* Added in step 2 for the sample report. Everything above this line is the old page's stylesheet, word for word. */\n";
+const STEP_3_MARK =
+  '/* Added in step 3: the site in the form, PGN files, the line above a report while games load, and a report of several accounts. */\n';
 
 describe('the frozen page', () => {
   it('is the page of commit 086c8f4, byte for byte', () => {
@@ -100,16 +114,30 @@ describe('the stylesheet', () => {
     expect(styles.startsWith(old)).toBe(true);
   });
 
-  it('adds only rules for the sample report after it', () => {
+  /** The rules after a mark, up to the next mark or the end, and that nothing else is there. */
+  const rulesAfter = (added: string, mark: string, next?: string): string[][] => {
+    const block = added.slice(mark.length, next ? added.indexOf(next) : undefined);
+    const rules = [...block.matchAll(/([^{}]+)\{([^{}]*)\}/g)];
+    expect(rules.length).toBeGreaterThan(0);
+    expect(rules.map((r) => r[0].trim()).join('\n') + '\n').toBe(block);
+    return rules.map((r) => r[1].split(',').map((one) => one.trim()));
+  };
+
+  it('adds rules after it for the sample report, and then for what step 3 added to the page, and nothing else', () => {
     const added = styles.slice(old.length);
     expect(added.startsWith(SAMPLE_MARK)).toBe(true);
-    const rules = [...added.slice(SAMPLE_MARK.length).matchAll(/([^{}]+)\{([^{}]*)\}/g)];
-    expect(rules.length).toBeGreaterThan(0);
-    // Nothing is left over between the rules, and every rule is about the sample and nothing else.
-    expect(rules.map((r) => r[0].trim()).join('\n') + '\n').toBe(added.slice(SAMPLE_MARK.length));
-    for (const [, selector] of rules)
-      for (const one of selector.split(','))
-        expect(one.trim()).toMatch(/^(\.hero\.compact )?(\.note\.sample|\.sample-note)\b/);
+    expect(added).toContain(STEP_3_MARK);
+    for (const selectors of rulesAfter(added, SAMPLE_MARK, STEP_3_MARK))
+      for (const one of selectors)
+        expect(one).toMatch(/^(\.hero\.compact )?(\.note\.sample|\.sample-note)\b/);
+    // Step 3: the site in the form, the line for a PGN file, the line above a report while games
+    // load, the form that adds an account, and the list of a report's accounts.
+    const step3 = added.slice(added.indexOf(STEP_3_MARK));
+    for (const selectors of rulesAfter(step3, STEP_3_MARK))
+      for (const one of selectors)
+        expect(one).toMatch(
+          /^(\.go select|(\.hero\.compact )?\.note\.file\b|\.strip\b|\.add\b|#add-out\b|\.who \.(accts|drop)\b)/,
+        );
   });
 
   it('hides the line that offers the sample wherever the old page hid its other notes', () => {
@@ -121,8 +149,36 @@ describe('the stylesheet', () => {
 
   it('has no colour that depends on the page being light or dark outside the custom properties, beyond what the old page had', () => {
     const added = styles.slice(old.length + SAMPLE_MARK.length);
-    // White on the hero, which is the brand colour in both schemes, as the old page's own notes are.
-    expect(added.match(/#[0-9a-f]{3,8}\b/gi) ?? []).toEqual(['#fff']);
+    // White on the hero, which is the brand colour in both schemes, as the old page's own notes
+    // are. And the site's select in the form is drawn as the old page drew the username box beside
+    // it, white with dark text in both schemes: the same two colours as that box's rule.
+    expect(old).toContain(
+      '.go input{flex:1 1 230px;font-size:17px;padding:12px 16px;min-height:52px;border-radius:12px;border:2px solid transparent;background:#fff;color:#0f1220}',
+    );
+    // Colours are read in the declarations only: "#add-out" is an element, not a colour.
+    const declarations = [...added.matchAll(/\{([^{}]*)\}/g)].map((m) => m[1]).join(';');
+    expect(declarations.match(/#[0-9a-f]{3,8}\b/gi) ?? []).toEqual(['#fff', '#fff', '#0f1220', '#fff']);
+    expect(added).toContain(
+      '.go select{flex:0 0 auto;font-size:17px;padding:0 12px;min-height:52px;border-radius:12px;border:2px solid transparent;background:#fff;color:#0f1220}',
+    );
+  });
+
+  it('draws the edge of each box of the form that adds an account at 3:1 or more against the page, light and dark (WCAG 1.4.11)', () => {
+    const colours = (block: string): Record<string, string> =>
+      Object.fromEntries(
+        [...block.matchAll(/--([\w-]+):(#[0-9a-f]{3}(?:[0-9a-f]{3})?)\b/gi)].map((m) => [m[1], m[2]]),
+      );
+    const light = colours(/:root\{([^{}]*)\}/.exec(styles)![1]);
+    const dark = {
+      ...light,
+      ...colours(/\(prefers-color-scheme:dark\)\{:root\{([^{}]*)\}/.exec(styles)![1]),
+    };
+    const rule = /\n\.add input:not\(\[type=file\]\),\.add select\{([^{}]*)\}/.exec(styles)![1];
+    const edge = /(?:^|;)border:1px solid var\(--([\w-]+)\)/.exec(rule)![1];
+    expect([contrast(light[edge], light.bg), contrast(dark[edge], dark.bg)].map((c) => c >= 3)).toEqual([
+      true,
+      true,
+    ]);
   });
 });
 
@@ -172,16 +228,46 @@ describe('the head of the page', () => {
   const head = (html: string): string[] =>
     [...new JSDOM(html).window.document.head.children].map((el) => el.outerHTML);
 
-  it('says what the old page said, but for where the styles and fonts come from', () => {
+  // Narrowed in step 3, which brought in Lichess and PGN files: the title and the two descriptions
+  // say so, and are compared with the old page's words with those additions taken out again.
+  const SAID_BY_STEP_3: [string, string][] = [
+    ['chess.com or Lichess', 'chess.com'],
+    ['Enter a chess.com username, or read a PGN file, to see', 'Enter a chess.com username to see'],
+  ];
+  const unsaid = (tag: string): string =>
+    SAID_BY_STEP_3.reduce((t, [now, before]) => t.split(now).join(before), tag);
+
+  // Narrowed in step 3's second review: the page tells the browser to send no referrer, where the
+  // old page left it to the browser. That one tag is left out here, and tested on its own below.
+  const NO_REFERRER = '<meta name="referrer" content="no-referrer">';
+
+  it('says what the old page said, but for where the styles and fonts come from, for Lichess and files, and for the referrer', () => {
     const old = head(legacyHtml()).filter(
       (tag) =>
         !tag.startsWith('<style>') &&
         !tag.includes('fonts.googleapis.com') &&
         !tag.includes('fonts.gstatic.com'),
     );
-    const now = head(page()).filter((tag) => tag !== '<link rel="stylesheet" href="./src/styles.css">');
-    expect(now).toEqual(old);
+    const now = head(page()).filter(
+      (tag) => tag !== '<link rel="stylesheet" href="./src/styles.css">' && tag !== NO_REFERRER,
+    );
+    expect(now.map(unsaid)).toEqual(old);
     expect(old).toHaveLength(8);
+    // What changed: the title and both descriptions name Lichess, and the description files.
+    const changed = now.filter((tag, i) => tag !== old[i]);
+    expect(changed).toHaveLength(3);
+    for (const tag of changed) expect(tag).toContain('chess.com or Lichess');
+    expect(changed.join('')).toContain('or read a PGN file');
+  });
+
+  it('tells the browser to send no referrer, which the old page did not, before anything is asked for', () => {
+    // Without it, Chrome before 85 and Firefox before 87, where the site runs, send the whole
+    // address (every account in the report, and a file's id) with a link followed from the page
+    // and with the visitor sent to Lichess to sign in.
+    const tags = head(page());
+    expect(tags.filter((tag) => tag.includes('referrer'))).toEqual([NO_REFERRER]);
+    expect(tags.indexOf(NO_REFERRER)).toBeLessThan(tags.findIndex((tag) => tag.startsWith('<link')));
+    expect(head(legacyHtml()).filter((tag) => tag.includes('referrer'))).toEqual([]);
   });
 
   it('asks no other site for anything', () => {
@@ -218,11 +304,35 @@ describe('the name', () => {
 describe('what the page says about itself', () => {
   const doc = new JSDOM(page()).window.document;
 
-  it('says, in the hero and in the footer, that it is not affiliated with chess.com', () => {
-    expect(doc.querySelector('.hero .legal')!.textContent).toContain('Not affiliated with Chess.com.');
-    expect(doc.querySelector('footer')!.textContent).toContain(
-      `${SITE_NAME} is not affiliated with or endorsed by Chess.com.`,
+  // Changed on purpose in step 3, which brought Lichess in: the statement names both sites. The old
+  // page named Chess.com only, in the same two places.
+  it('says, in the hero and in the footer, that it is not affiliated with Chess.com or Lichess', () => {
+    expect(doc.querySelector('.hero .legal')!.textContent).toContain(
+      'Not affiliated with Chess.com or Lichess.',
     );
+    expect(doc.querySelector('footer')!.textContent).toContain(
+      `${SITE_NAME} is not affiliated with or endorsed by Chess.com or Lichess.`,
+    );
+    const before = new JSDOM(legacyHtml()).window.document;
+    expect(before.querySelector('.hero .legal')!.textContent).toContain('Not affiliated with Chess.com.');
+    expect(before.querySelector('footer')!.textContent).toContain(
+      'is not affiliated with or endorsed by Chess.com.',
+    );
+  });
+
+  it('gives each box a name of its own, so that a list of the fields tells the form that adds an account from the one at the top', () => {
+    const names = [...doc.querySelectorAll('input, select, textarea')].map(
+      (box) =>
+        box.getAttribute('aria-label') ?? doc.querySelector(`label[for="${box.id}"]`)?.textContent ?? '',
+    );
+    expect(names).toEqual([
+      'Site',
+      'Username',
+      'Or read a PGN file',
+      'Site of the account to add',
+      'Username to add',
+      'Or a PGN file',
+    ]);
   });
 
   it('puts the sample report one click from the home page, and says its games are synthetic', () => {
@@ -238,7 +348,7 @@ describe('the addresses the site knows', () => {
     /\.(ts|css|html)$/.test(p),
   );
 
-  it('are chess.com, and two links a visitor may follow', () => {
+  it('are chess.com, Lichess, and two links a visitor may follow', () => {
     const hosts = new Set<string>();
     for (const path of shipped)
       for (const m of read(path).matchAll(/https?:\\?\/\\?\/([A-Za-z0-9.\\-]+)/g))
@@ -248,6 +358,10 @@ describe('the addresses the site knows', () => {
       'api.chess.com',
       // A link in the footer, to the engine's source.
       'github.com',
+      // chess.com's image host, the one place a player's picture is shown from (step 3, from its review).
+      'images.chesscomfiles.com',
+      // Lichess: its API, the page where a visitor signs in, and the address of a game read from it.
+      'lichess.org',
       // Links to a player's profile and to a game, and the pattern that allows no other.
       'www.chess.com',
       // The name of the SVG format, inside the icon. Nothing is fetched from it.

@@ -22,9 +22,15 @@ export type Connect = (
 ) => (m: ToWorker) => void;
 
 /**
- * `make` starts the worker. It is started at once, and started again by the next message
- * after it has failed. A message that only stops what the worker is doing is the exception: a
- * worker that has failed is doing nothing, and its file is not fetched again to be told so.
+ * `make` starts the worker. It is started at once, and started again by the next message after it
+ * has failed. A message that only stops what the worker is doing is the exception: a worker that has
+ * failed is doing nothing, and its file is not fetched again to be told so.
+ *
+ * Messages wait here until the worker says it is ready, and are then sent in order. The listener
+ * hears "ready" too, after them. A lookup that is stopped while it is still waiting here is taken
+ * back, and neither it nor the stop is ever sent: a visitor who presses "Cancel" while the
+ * worker's file is still arriving has asked chess.com for nothing, where before the lookup's first
+ * request went out all the same.
  *
  * A worker fails when its file does not arrive (the connection dropped, or a release replaced
  * the file while the page was open) or when it throws. Either way it will never answer, and
@@ -36,15 +42,26 @@ export const connect =
   (make: () => WorkerLike): Connect =>
   (listen, failed) => {
     let w: WorkerLike | null = null;
+    let ready = false;
+    let waiting: ToWorker[] = [];
     const open = (): WorkerLike => {
       const made = make();
+      ready = false;
       // A worker that has failed is finished with: nothing more is heard from it.
       made.onmessage = (e) => {
-        if (w === made) listen(e.data);
+        if (w !== made) return;
+        if (e.data.type === 'ready') {
+          ready = true;
+          const sent = waiting;
+          waiting = [];
+          for (const m of sent) made.postMessage(m);
+        }
+        listen(e.data);
       };
       made.onerror = (e) => {
         if (w !== made) return;
         w = null;
+        waiting = [];
         try {
           made.terminate();
         } catch {
@@ -56,7 +73,19 @@ export const connect =
     };
     w = open();
     return (m) => {
-      if (!w && m.type === 'cancel') return;
-      (w ??= open()).postMessage(m);
+      if (!w && m.type === 'stop') return;
+      w ??= open();
+      if (ready) {
+        w.postMessage(m);
+        return;
+      }
+      if (m.type === 'stop') {
+        const i = waiting.findIndex((x) => x.type === 'open' && x.id === m.id);
+        if (i >= 0) {
+          waiting.splice(i, 1);
+          return;
+        }
+      }
+      waiting.push(m);
     };
   };

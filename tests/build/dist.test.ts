@@ -92,7 +92,9 @@ describe('the files', () => {
     for (const f of [...SCRIPTS, 'index.html']) {
       // __vitePreload is not development code: see the test of how the page fetches the career section.
       const text = f === MAIN ? read(f).replace(/__vitePreload/g, '') : read(f);
-      expect(text, f).not.toMatch(/sourceMappingURL|mock-api|localhost:8000|import\.meta\.env|__vite/);
+      expect(text, f).not.toMatch(
+        /sourceMappingURL|mock-api|mock-lichess|localhost:8000|import\.meta\.env|__vite/,
+      );
     }
   });
 });
@@ -122,15 +124,28 @@ describe('the page', () => {
     expect(others[0]).toMatch(/^data:image\/svg\+xml,/);
   });
 
+  it('tells the browser to send no referrer, before it asks for anything', () => {
+    const said = [...doc.querySelectorAll('meta[name="referrer"]')];
+    expect(said.map((m) => [m.parentElement!.tagName, m.getAttribute('content')])).toEqual([
+      ['HEAD', 'no-referrer'],
+    ]);
+    const tags = [...doc.head.children];
+    const asks = tags.findIndex((el) => el.matches('link[href]:not([href^="data:"]), script[src]'));
+    expect(asks).toBeGreaterThan(-1);
+    expect(tags.indexOf(said[0])).toBeLessThan(asks);
+  });
+
   it('carries the few lines that paint a link in its loading state before the script arrives', () => {
     expect(doc.querySelectorAll('script:not([src])')).toHaveLength(1);
     // A few lines: what they paint, and what they hold of the page until the script takes it
     // (the form, the recent names and "Cancel"). They were under 3,000 characters when they
-    // held the form alone.
+    // held the form alone, and under 3,500 with the recent names and "Cancel". Step 3 has them
+    // read a career of several accounts on two sites and files, and the recent list of careers.
     expect(boot.length).toBeGreaterThan(500);
-    expect(boot.length).toBeLessThan(3500);
+    expect(boot.length).toBeLessThan(6000);
     expect(boot).toContain('Looking up');
     expect(boot).toContain('Building the sample report');
+    expect(boot).toContain('ci-careers');
     expect(boot).toContain('ci-users');
     // What they say when the script never comes, and when a lookup is stopped before it comes.
     expect(boot).toContain("This page didn't finish loading.");
@@ -216,17 +231,29 @@ describe('what the scripts can reach', () => {
     expect(read(CAREER)).not.toMatch(/\bimport\(/);
   });
 
-  it('the addresses written in them are chess.com, and example addresses inside the sample', () => {
+  it('the addresses written in them are chess.com and Lichess, and example addresses inside the sample', () => {
     const hosts = (path: string): string[] =>
       [...new Set([...read(path).matchAll(/https?:\\?\/\\?\/([A-Za-z0-9.-]+)/g)].map((m) => m[1]))].sort();
-    expect(hosts(MAIN)).toEqual(['www']);
+    // The page links a game to chess.com, and sends a visitor who signs in with Lichess there.
+    expect(hosts(MAIN)).toEqual(['lichess.org', 'www']);
     expect(read(MAIN)).toContain(String.raw`https:\/\/www\.chess\.com\/`);
-    expect(hosts(LOADER)).toEqual(['api.chess.com']);
-    // The sample writes addresses into its made-up archive. It has no way to ask for them.
+    expect(read(MAIN)).toContain('https://lichess.org`');
+    // The worker asks the two sites' APIs. "www" and "lichess" begin the two patterns it holds a
+    // profile's address to before it links it, and "images" the one it holds a player's picture to
+    // before it shows it: chess.com's image host.
+    expect(hosts(LOADER)).toEqual(['api.chess.com', 'images', 'lichess', 'lichess.org', 'www']);
+    expect(read(LOADER)).toContain(String.raw`/^https:\/\/lichess\.org\//`);
+    expect(read(LOADER)).toContain(String.raw`/^https:\/\/images\.chesscomfiles\.com\//`);
+    // The sample has the same code, and writes addresses into its made-up archive. It has no way
+    // to ask for them.
     expect(hosts(SAMPLE)).toEqual([
       'api.chess.com',
+      'images',
       'images.chesscomfiles.com',
+      'lichess',
+      'lichess.org',
       'localhost',
+      'www',
       'www.chess.com',
     ]);
     expect(hosts(STYLES)).toEqual([]);
@@ -351,29 +378,45 @@ describe('the browsers the scripts run in', () => {
 
   it('they call no browser function newer than those browsers', () => {
     // The compiler cannot hold the source to an old DOM, so these are looked for by name.
+    // Step 3 reads streams, files and hashes: the ways of doing that which those browsers lack
+    // are here too (a stream read by `for await` is not found by name: see lines() in lichess.ts).
     const newer =
-      /\b(structuredClone|queueMicrotask|requestIdleCallback|replaceChildren|AbortSignal\.(timeout|any)|globalThis|BroadcastChannel|navigator\.locks|scheduler\.)\b/;
+      /\b(structuredClone|queueMicrotask|requestIdleCallback|replaceChildren|AbortSignal\.(timeout|any)|globalThis|BroadcastChannel|navigator\.locks|scheduler\.|TextDecoderStream|TextEncoderStream|CompressionStream|DecompressionStream|randomUUID|toggleAttribute|indexedDB\.databases|requestSubmit|showOpenFilePicker)\b/;
     for (const f of SCRIPTS) expect(newer.exec(read(f))?.[0] ?? null, f).toBeNull();
     expect(newer.exec(boot)).toBeNull();
   });
 });
 
 describe('the weight of a first visit', () => {
-  it('is the page, its styles, its script and the loading worker: under 32 KB compressed', () => {
-    const parts = {
-      page: gzip('index.html'),
-      styles: gzip(STYLES),
-      script: gzip(MAIN),
-      worker: gzip(LOADER),
-    };
-    const total = Object.values(parts).reduce((a, b) => a + b, 0);
-    // The old page was one file of about 26 KB compressed. Keeping the scripts' names costs about 2 KB.
-    expect(total, JSON.stringify(parts)).toBeLessThan(32_000);
-    expect(total).toBeGreaterThan(20_000);
+  // The old page was one file of 26,036 bytes compressed. Until step 3 the page, its styles,
+  // its script and the loading worker came to under 32 KB. Step 3 moved the analysis into the
+  // worker, so that the page is never held up while a report is worked out, and gave the
+  // worker the rules of chess (a game's moves and final position are read from its PGN), the
+  // store, Lichess and PGN files. So the weight is held in two parts: what draws the page, and
+  // the worker the page starts at once and needs for the first report.
+  const parts = (): Record<string, number> => ({
+    page: gzip('index.html'),
+    styles: gzip(STYLES),
+    script: gzip(MAIN),
   });
 
-  it('the sample report costs one more file, fetched only when it is asked for: under 230 KB compressed', () => {
-    expect(gzip(SAMPLE)).toBeLessThan(230_000);
+  it('what draws the page, its styles and its script, is lighter than the old page was: under 26 KB compressed', () => {
+    const total = Object.values(parts()).reduce((a, b) => a + b, 0);
+    expect(total, JSON.stringify(parts())).toBeLessThan(26_000);
+    expect(total).toBeGreaterThan(15_000);
+  });
+
+  it('with the worker that loads games and writes the report, it is under 65 KB compressed', () => {
+    const all = { ...parts(), worker: gzip(LOADER) };
+    const total = Object.values(all).reduce((a, b) => a + b, 0);
+    expect(total, JSON.stringify(all)).toBeLessThan(65_000);
+    expect(total).toBeGreaterThan(40_000);
+    // The page starts that worker as it opens, so that it is there when a name is submitted.
+    expect(read(MAIN)).toContain('loader.worker');
+  });
+
+  it('the sample report costs one more file, fetched only when it is asked for: under 250 KB compressed', () => {
+    expect(gzip(SAMPLE)).toBeLessThan(250_000);
     // The page does not fetch it up front.
     expect(html).not.toContain(SAMPLE);
   });

@@ -2,7 +2,6 @@
 
 import { BLUNDER_DROP } from '../core/engine-math.ts';
 import { clockTxt, MON, N, P, side } from '../core/format.ts';
-import { family } from '../core/openings.ts';
 import type { ArchivePlayer, BlunderReport, GameRecord } from '../core/types.ts';
 import { esc } from './esc.ts';
 
@@ -19,6 +18,8 @@ export interface CheckedGame {
   san: readonly string[];
   /** The opponent as the archive names them. */
   opp: ArchivePlayer;
+  /** The opening's family, as the worker named it. */
+  fam: string;
   an: BlunderReport;
 }
 
@@ -102,7 +103,7 @@ export function engineResultHtml(out: readonly CheckedGame[]): string {
         ? `<a href="${esc(x.g.u)}" target="_blank" rel="noopener">Open game</a>`
         : '';
       const how = HOW[x.g.m] || 'lost';
-      return `<div class="eg"><div class="top"><div><b>vs ${esc(opp.username)}</b> (${Number(opp.rating) || '?'}) <span class="m">· ${MON[d.getUTCMonth()]} ${d.getUTCDate()}, ${d.getUTCFullYear()} · ${side(x.g.c)} · ${esc(family(x.g.e))} · ${how}</span></div>${link}</div><div class="bl">${x.an.blunders.length ? bl + (x.an.blunders.length > 4 ? `<span>+${x.an.blunders.length - 4} more</span>` : '') : '<span>No blunders found</span>'}${x.an.winning ? '<span>Was +2 or better at some point</span>' : ''}</div></div>`;
+      return `<div class="eg"><div class="top"><div><b>vs ${esc(opp.username)}</b> (${Number(opp.rating) || '?'}) <span class="m">· ${MON[d.getUTCMonth()]} ${d.getUTCDate()}, ${d.getUTCFullYear()} · ${side(x.g.c)} · ${esc(x.fam)} · ${how}</span></div>${link}</div><div class="bl">${x.an.blunders.length ? bl + (x.an.blunders.length > 4 ? `<span>+${x.an.blunders.length - 4} more</span>` : '') : '<span>No blunders found</span>'}${x.an.winning ? '<span>Was +2 or better at some point</span>' : ''}</div></div>`;
     })
     .join('');
   return `<ul class="facts" style="grid-template-columns:repeat(auto-fit,minmax(180px,1fr))"><li><b>${(nB / out.length).toFixed(1)}</b>blunders per game (${N(nB)} in ${out.length} losses)</li><li><b>${win} of ${out.length}</b>losses where you were up two pawns or more at some point</li>${med ? `<li><b>Move ${med}</b>is when the first blunder usually came</li>` : ''}<li><b>${withB} of ${out.length}</b>losses had at least one blunder</li></ul>

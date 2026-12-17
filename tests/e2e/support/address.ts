@@ -11,6 +11,8 @@ export const DEV_PORT = 4174;
 export const DEV = `http://127.0.0.1:${DEV_PORT}/`;
 /** The address the site asks for games. In these tests a stand-in answers for it. */
 export const API = 'https://api.chess.com/pub';
+/** Lichess: its API and its sign-in. In these tests a stand-in answers for it too. */
+export const LICHESS = 'https://lichess.org';
 
 /**
  * A proxy address where nothing listens. The browsers are started with it, so a request that

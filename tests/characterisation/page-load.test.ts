@@ -1,9 +1,10 @@
 // The old page and the new page, side by side: opening the page and loading a report.
-// tests/support/twin.ts explains how the two are run and compared. Every `act`, and every
-// moment of every `wait` and `finish`, ends with the two being compared in full.
+// tests/support/twin.ts explains how the two are run and compared: once neither is in the middle
+// of a lookup, after every `act`, at the end of every `finish`, and at every moment of a `wait`
+// at which neither is busy.
 
 import { describe, expect, it } from 'vitest';
-import { snapshot, Twin, ui, SITE } from '../support/twin.ts';
+import { snapshot, statusOf, Twin, ui, SITE } from '../support/twin.ts';
 
 const U300 = 'synthetic-player-300-games';
 const U3000 = 'synthetic-player-3000-games';
@@ -19,11 +20,12 @@ describe('opening the page', () => {
     expect(t.text('.legal')).toContain('Not affiliated with Chess.com');
     await t.finish();
     expect(t.old.net.log).toEqual([]);
+    expect(t.neu.net.log).toEqual([]);
     expect(t.old.clock.ran).toBe(0);
     await t.close();
   });
 
-  it('loads a report from a link, the same at every moment', async () => {
+  it('loads a report from a link, the same once it has loaded', async () => {
     const t = await Twin.open({ url: `${SITE}?u=${U300}` });
     expect(t.status).toContain(`Looking up ${U300}`);
     const took = await t.finish();
@@ -32,11 +34,10 @@ describe('opening the page', () => {
     expect(t.text('#who h2')).toBe(U300);
     expect(t.text('#who p')).toMatch(/^300 games from Jan 2026 to Dec 2026 · member since 20\d\d$/);
     expect(t.text('#headline')).toMatch(/losses are on time/);
-    // The profile, the list of archives and twelve months.
+    // The profile, the list of archives and twelve months, on each page.
     expect(t.old.net.log).toHaveLength(14);
+    expect(t.neu.net.log).toHaveLength(14);
     expect(t.old.logs).toEqual([expect.stringMatching(/^info: \[CI\] 300 games in \d+\.\ds$/)]);
-    // One comparison for every moment at which something happened.
-    expect(t.compared).toBeGreaterThan(14);
     await t.close();
   });
 
@@ -45,9 +46,8 @@ describe('opening the page', () => {
       const t = await Twin.open({ url: SITE + query });
       const first = t.neu.firstPaint!;
       const old = snapshot(t.old);
-      // Everything but the address, which the app cleans when it starts.
-      expect(first.body, query).toEqual(old.body);
-      expect(first.controls, query).toEqual(old.controls);
+      // Everything but the address, which the old page cleaned at once.
+      expect({ ...first, url: '' }, query).toEqual({ ...old, url: '' });
       await t.finish();
       await t.close();
     }
@@ -61,9 +61,11 @@ describe('opening the page', () => {
     ['HTTPS://WWW.CHESS.COM/PLAYER/SYNTHETIC-PLAYER-300-GAMES'],
   ])('loads a report from %j typed into the box', async (typed) => {
     const t = await Twin.open();
-    await t.act('typing a name', (s) => ui.submit(s, typed));
-    expect(t.old.window.location.search).toBe(`?u=${U300}`);
-    expect(t.old.doc.querySelector<HTMLInputElement>('#user')!.value).toBe(U300);
+    await t.both('typing a name', (s) => ui.submit(s, typed));
+    for (const side of [t.old, t.neu]) {
+      expect(side.window.location.search, side.kind).toBe(`?u=${U300}`);
+      expect(side.doc.querySelector<HTMLInputElement>('#user')!.value, side.kind).toBe(U300);
+    }
     await t.finish();
     expect(t.text('#who h2')).toBe(U300);
     await t.close();
@@ -89,6 +91,7 @@ describe('opening the page', () => {
     await t.act('pressing the button with nothing typed', (s) => ui.submit(s, ''));
     await t.finish();
     expect(t.old.net.log).toEqual([]);
+    expect(t.neu.net.log).toEqual([]);
     expect(t.old.window.location.search).toBe('');
     await t.close();
   });
@@ -128,7 +131,6 @@ describe('the whole report', () => {
     await t.finish();
     expect(t.text('#who p')).toMatch(/^20,000 games from Nov 2010 to Dec 2026/);
     expect(t.old.net.log).toHaveLength(196);
-    expect(t.compared).toBeGreaterThan(150);
     await t.close();
   });
 
@@ -160,7 +162,7 @@ describe('the whole report', () => {
 describe('the comparison itself', () => {
   // If these did not fail, every other test in these files would pass whatever the pages did.
   const loaded = async (): Promise<Twin> => {
-    const t = await Twin.open({ url: `${SITE}?u=${U300}` });
+    const t = await Twin.open({ url: `${SITE}?u=${U300}`, clipboard: 'ok' });
     await t.finish();
     return t;
   };
@@ -169,49 +171,122 @@ describe('the comparison itself', () => {
     const t = await loaded();
     const kpi = t.neu.doc.querySelector('.kpi b')!;
     kpi.textContent = String(Number(kpi.textContent) + 1);
-    expect(() => t.compare('after tampering')).toThrow(/the page/);
+    expect(() => t.compare('after tampering')).toThrow(/the report/);
   });
 
   it('fails when one page hides what the other shows', async () => {
     const t = await loaded();
     t.neu.doc.querySelector<HTMLElement>('#report')!.hidden = true;
-    expect(() => t.compare('after tampering')).toThrow(/the page/);
+    expect(() => t.compare('after tampering')).toThrow(/the report/);
   });
 
   it('fails when a form control holds a different value', async () => {
     const t = await loaded();
     t.neu.doc.querySelector<HTMLInputElement>('#f-rated')!.checked = true;
-    expect(() => t.compare('after tampering')).toThrow(/the page/);
-  });
-
-  it('fails when one page made a request the other did not', async () => {
-    const t = await loaded();
-    void t.neu.net.fetch('https://api.chess.com/pub/player/someone-else');
-    expect(() => t.compare('after tampering')).toThrow(/the requests/);
-  });
-
-  it('fails when one page wrote the same thing a moment later', async () => {
-    const t = await loaded();
-    for (const side of [t.old, t.neu]) ui.click(side, '[data-cls="rapid"]');
-    t.neu.writes[t.neu.writes.length - 1].at += 1;
-    expect(() => t.compare('after tampering')).toThrow(/what was written/);
+    expect(() => t.compare('after tampering')).toThrow(/the report/);
   });
 
   it('fails when one page stored something else', async () => {
     const t = await loaded();
-    t.neu.window.localStorage.setItem('ci-users', '[]');
-    expect(() => t.compare('after tampering')).toThrow(/the page/);
+    t.neu.window.localStorage.setItem('ci-careers', JSON.stringify([{ q: 'u=someone-else', label: 'x' }]));
+    expect(() => t.compare('after tampering')).toThrow(/the recent list/);
   });
 
   it('fails when the address differs', async () => {
     const t = await loaded();
     t.neu.window.history.replaceState(null, '', '?u=other');
-    expect(() => t.compare('after tampering')).toThrow(/the page/);
+    expect(() => t.compare('after tampering')).toThrow(/the address/);
   });
 
   it('fails when one page logged something else', async () => {
     const t = await loaded();
     t.neu.logs.push('info: extra');
     expect(() => t.compare('after tampering')).toThrow(/the console/);
+  });
+
+  it('fails when the title differs', async () => {
+    const t = await loaded();
+    t.neu.doc.title = 'Chess Insights';
+    expect(() => t.compare('after tampering')).toThrow(/the title/);
+  });
+
+  it('fails when the page around the report differs, the username box included', async () => {
+    const t = await loaded();
+    t.neu.doc.querySelector('footer p')!.append(' And more.');
+    expect(() => t.compare('after tampering')).toThrow(/the page around the report/);
+    const u = await loaded();
+    u.neu.doc.querySelector<HTMLInputElement>('#user')!.value = 'someone-else';
+    expect(() => u.compare('after tampering')).toThrow(/the page around the report/);
+  });
+
+  it('fails when a passage that the new page changed on purpose is changed again', async () => {
+    const t = await loaded();
+    const footer = t.neu.doc.querySelector('footer')!;
+    footer.innerHTML = footer.innerHTML.replace(
+      'A PGN file you read never leaves your browser.',
+      'Something else.',
+    );
+    expect(() => t.compare('after tampering')).toThrow(/does not hold this once/);
+  });
+
+  it('fails when the status area says something else, or is shown on one page only', async () => {
+    const t = await loaded();
+    const status = t.neu.doc.querySelector<HTMLElement>('#status')!;
+    status.hidden = false;
+    expect(() => t.compare('after tampering')).toThrow(/the status area/);
+    const u = await Twin.open({ url: `${SITE}?u=a` });
+    await u.finish();
+    expect(statusOf(u.neu)).toBe("That doesn't look like a chess.com username.");
+    u.neu.doc.querySelector('#status p')!.textContent = 'Something else.';
+    expect(() => u.compare('after tampering')).toThrow(/the status area/);
+  });
+
+  it('fails when the recent list shows something else', async () => {
+    const t = await loaded();
+    t.neu.doc.querySelector('#recent button')!.textContent = 'someone-else';
+    expect(() => t.compare('after tampering')).toThrow(/the recent list/);
+  });
+
+  it('fails when one page threw an error that nothing caught, and the other did not', async () => {
+    const t = await loaded();
+    t.neu.errors.push('TypeError');
+    expect(() => t.compare('after tampering')).toThrow(/uncaught errors/);
+  });
+
+  it('fails when one page put something else on the clipboard', async () => {
+    const t = await loaded();
+    t.neu.copied.push(`${SITE}?u=someone-else`);
+    expect(() => t.compare('after tampering')).toThrow(/the clipboard/);
+  });
+
+  it("fails when the engine check's box differs, the number of losses to check included", async () => {
+    const t = await loaded();
+    t.neu.doc.querySelector('#eng-go')!.textContent = 'Run';
+    expect(() => t.compare('after tampering')).toThrow(/the engine check's box/);
+    const u = await loaded();
+    const n = u.neu.doc.querySelector<HTMLSelectElement>('#eng-n')!;
+    n.value = n.value === '20' ? '5' : '20';
+    expect(() => u.compare('after tampering')).toThrow(/the engine check's box/);
+  });
+
+  it('fails when one page told the engine something else', async () => {
+    const t = await loaded();
+    t.neu.engine.heard.push('go depth 12 movetime 400');
+    expect(() => t.compare('after tampering')).toThrow(/what the engine was told/);
+  });
+
+  it('still compares everything that a comparison does not name to leave out', async () => {
+    const t = await loaded();
+    const kpi = t.neu.doc.querySelector('.kpi b')!;
+    kpi.textContent = String(Number(kpi.textContent) + 1);
+    const all = { address: 'a', status: 'a', recent: 'a', console: 'a', errors: 'a' };
+    expect(() => t.compare('after tampering', all)).toThrow(/the report/);
+    t.neu.doc.querySelector('footer p')!.append(' And more.');
+    expect(() => t.compare('after tampering', { ...all, report: 'a' })).toThrow(/the page around the report/);
+  });
+
+  it('will not compare two pages while either is in the middle of a lookup', async () => {
+    const t = await Twin.open();
+    await expect(t.act('typing a name', (s) => ui.submit(s, U300))).rejects.toThrow(/cannot be compared yet/);
   });
 });

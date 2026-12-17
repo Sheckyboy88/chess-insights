@@ -1,5 +1,5 @@
 // What every end-to-end test stands on: visitors whose browsers can reach this machine and
-// nothing else. chess.com, Google Fonts and the avatar host are answered here, from the
+// nothing else. chess.com, Lichess, Google Fonts and the avatar host are answered here, from the
 // fixtures and from files in this repository. Anything else is refused and written down, and
 // a test fails if its pages asked for anything that was refused.
 
@@ -13,12 +13,15 @@ import {
   type BrowserContext,
   type BrowserContextOptions,
   type Page,
+  type Request,
   type TestInfo,
 } from '@playwright/test';
-import { mockPlayers } from '../../../src/fixtures/dev-server.ts';
+import { DB_VERSION } from '../../../src/data/store.ts';
+import { lichessPlayers, mockPlayers } from '../../../src/fixtures/dev-server.ts';
 import { createMockApi, type MockApi } from '../../../src/fixtures/mock-api.ts';
+import { createMockLichess, type MockLichess } from '../../../src/fixtures/mock-lichess.ts';
 import { FIXTURE_NOW, FIXTURES } from '../../../src/fixtures/standard.ts';
-import { API, ORIGIN } from './address.ts';
+import { API, LICHESS, ORIGIN } from './address.ts';
 import { FAKE_ENGINE } from './fake-engine.ts';
 import { allowance, gitHubWarning, gpuProcess, retake } from './retake.ts';
 
@@ -51,9 +54,40 @@ export const USERS = {
   20000: FIXTURES[20000].user,
 } as const;
 
+/** Accounts the stand-in for Lichess knows (src/fixtures/dev-server.ts, `lichessPlayers`). */
+export const LICHESS_USERS = {
+  800: 'synthetic-lichess-800-games',
+  rateLimited: 'synthetic-lichess-rate-limited',
+  streamCut: 'synthetic-lichess-stream-cut',
+  closed: 'synthetic-lichess-closed',
+} as const;
+
+/** The host each site is asked at, as `Net.most` names it. */
+export const HOSTS = { chessCom: new URL(API).host, lichess: new URL(LICHESS).host } as const;
+
+/** A request for chess.com or Lichess, as the browser handed it over. */
+export interface Sent {
+  /** `HOSTS.chessCom` or `HOSTS.lichess`. */
+  host: string;
+  method: string;
+  /** The path and the query. */
+  path: string;
+  /** When it was handed over, by the test's own clock, in ms. */
+  at: number;
+  /** The headers the browser shows for it, with names in lower case. */
+  headers: Record<string, string>;
+}
+
 export interface Net {
   /** The stand-in for api.chess.com. `api.log` lists every path asked for, in order. */
   api: MockApi;
+  /**
+   * Every request for chess.com and for Lichess, in the order the browser handed them over, with
+   * when and how. A question the browser asks Lichess before a request (a preflight) is not one.
+   */
+  sent: Sent[];
+  /** The stand-in for lichess.org. `lichess.requests` lists every request, in order: method, address, headers, body. */
+  lichess: MockLichess;
   /** Requests answered in place of Google Fonts and its font host. */
   fonts: string[];
   /** Requests for anywhere else. Each was refused. */
@@ -69,11 +103,30 @@ export interface Net {
    */
   instead: ((path: string, nth: number) => unknown) | null;
   /**
-   * Hold back the answer to a request for the API until the promise this gives is kept. A real
-   * network answers four requests in an order of its own, and with this a test chooses the
-   * order. A test may set this at any time.
+   * Answer a request for the API with a failure: a status, which comes with an empty JSON body
+   * as chess.com's own errors do, or 'network' for a connection that drops. Undefined lets the
+   * stand-in answer. `nth` counts the requests for this path, from 1. A test may set this at
+   * any time.
+   */
+  fail: ((path: string, nth: number) => number | 'network' | undefined) | null;
+  /**
+   * Hold back the answer to a request for chess.com or Lichess until the promise this gives is
+   * kept. `path` is the address's path ("/pub/player/…" for chess.com, "/api/…" or "/oauth" for
+   * Lichess). A test may set this at any time.
    */
   before: ((path: string) => Promise<void> | undefined) | null;
+  /**
+   * Hold every answer from chess.com and Lichess this many milliseconds, so that requests a page
+   * sends together are seen together in `most`. 0 unless a test sets it.
+   */
+  latency: number;
+  /**
+   * The most requests one site had waiting for an answer at the same moment, by host
+   * (`HOSTS`), across every page of this visitor. A page that keeps to one request at a time
+   * has 1. Counted where the browser hands a request over and waits for the answer, so a
+   * request counts from the moment it is sent until its answer is given to the browser.
+   */
+  most: Record<string, number>;
   /** Set by a test that expects its pages to throw. It then checks `uncaught` itself. */
   throws: boolean;
 }
@@ -90,6 +143,8 @@ export interface VisitorOptions {
   instead?: Net['instead'];
   /** What the browser already holds in localStorage for the site when the visit begins. */
   stored?: Record<string, string>;
+  /** The stand-in for Lichess says no at its consent screen. */
+  refuseSignIn?: boolean;
 }
 
 export interface Visitor {
@@ -98,6 +153,36 @@ export interface Visitor {
   net: Net;
 }
 
+/** The workers that load games, in the build: the clock is set in front of their scripts (`workerClock`). */
+const WORKERS = /\/chess-insights\/assets\/(?:loader|sample)\.worker-[^/]*\.js$/;
+
+/** Wait this many milliseconds of real time, in the test's own process. */
+const hold = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
+
+/**
+ * A few lines put in front of a worker's script, which set its clock to the visitor's: the
+ * time the page is given, moving on from the moment the visitor arrived. Playwright fixes the
+ * clock of a page and not of the workers it starts, and the worker that loads games reads its
+ * own clock to tell a finished month from the month in progress, to date what it keeps, and to
+ * time the pauses it takes and the turns it shares with other tabs. Left on the machine's own
+ * clock, a test of the month in progress would change its answer on the first days of a month,
+ * and in January 2027 for good. Every worker of one visitor gets the same `offset`, so that
+ * the turns two tabs share are timed alike.
+ */
+export const workerClock = (offset: number): string =>
+  `self.Date = (function (Real, offset) {
+  function Date() {
+    if (!new.target) return new Real(Real.now() + offset).toString();
+    return Reflect.construct(Real, arguments.length ? arguments : [Real.now() + offset], new.target);
+  }
+  Date.prototype = Real.prototype;
+  Date.now = function () { return Real.now() + offset; };
+  Date.UTC = Real.UTC;
+  Date.parse = Real.parse;
+  return Date;
+})(Date, ${offset});
+`;
+
 /**
  * Give a browser profile its surroundings: the clock, and an answer for every address that
  * is not this machine.
@@ -105,19 +190,31 @@ export interface Visitor {
 export async function surround(context: BrowserContext, options: VisitorOptions = {}): Promise<Net> {
   const net: Net = {
     api: createMockApi(API, mockPlayers(API)),
+    sent: [],
+    lichess: createMockLichess(LICHESS, lichessPlayers(), { refuse: !!options.refuseSignIn }),
     fonts: [],
     refused: [],
     uncaught: [],
     console: [],
     instead: options.instead ?? null,
+    fail: null,
     before: null,
+    latency: 0,
+    most: {},
     throws: false,
   };
   const nth = new Map<string, number>();
-  // Only Date is fixed. Timers run as they do for a visitor. A worker keeps the real clock, and
-  // the loader takes the time from the page for that reason.
+  // Only Date is fixed in the page. Timers run as they do for a visitor.
   const now = options.now ?? FIXTURE_NOW;
-  if (now !== 'real') await context.clock.setFixedTime(now);
+  if (now !== 'real') {
+    await context.clock.setFixedTime(now);
+    // The workers' clocks start at the same time and move on from there: see `workerClock`.
+    const shim = workerClock(now - Date.now());
+    await context.route(WORKERS, async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, body: shim + (await response.text()) });
+    });
+  }
   context.on('weberror', (e) => net.uncaught.push(String(e.error())));
   // Time every search the engine makes: see `engineSearches`.
   await context.addInitScript(() => {
@@ -144,31 +241,87 @@ export async function surround(context: BrowserContext, options: VisitorOptions 
   });
   context.on('console', (m) => net.console.push(`${m.type()}: ${m.text()}`));
 
+  /** Requests waiting for an answer, by host. */
+  const waiting: Record<string, number> = {};
+  /** Count a request to a site while it waits for its answer, and hold the answer `net.latency` ms. */
+  const counted = async (request: Request, answer: () => Promise<void>): Promise<void> => {
+    const url = new URL(request.url());
+    const host = url.host;
+    net.sent.push({
+      host,
+      method: request.method(),
+      path: url.pathname + url.search,
+      at: Date.now(),
+      headers: request.headers(),
+    });
+    waiting[host] = (waiting[host] ?? 0) + 1;
+    net.most[host] = Math.max(net.most[host] ?? 0, waiting[host]);
+    try {
+      if (net.latency) await hold(net.latency);
+      await answer();
+    } finally {
+      waiting[host]--;
+    }
+  };
+
   await context.route(
     (url) => url.origin !== ORIGIN && url.protocol !== 'data:' && url.protocol !== 'blob:',
     async (route) => {
       const request = route.request();
       const url = new URL(request.url());
       if (url.origin === new URL(API).origin) {
-        const n = (nth.get(url.pathname) ?? 0) + 1;
-        nth.set(url.pathname, n);
-        await net.before?.(url.pathname);
-        const other = net.instead?.(url.pathname, n);
-        if (other !== undefined) {
-          net.api.log.push(url.pathname);
+        await counted(request, async () => {
+          const n = (nth.get(url.pathname) ?? 0) + 1;
+          nth.set(url.pathname, n);
+          await net.before?.(url.pathname);
+          const failure = net.fail?.(url.pathname, n);
+          const other = failure === undefined ? net.instead?.(url.pathname, n) : undefined;
+          if (failure !== undefined || other !== undefined) {
+            net.api.log.push(url.pathname);
+            if (failure === 'network') await route.abort('connectionreset');
+            else
+              await route.fulfill({
+                status: failure ?? 200,
+                headers: {
+                  'content-type': 'application/json; charset=utf-8',
+                  'access-control-allow-origin': '*',
+                },
+                body: JSON.stringify(failure === undefined ? other : { code: 0, message: 'Error' }),
+              });
+            return;
+          }
+          const r = net.api(url.pathname, request.headers()['if-none-match']);
+          if (r === 'network') await route.abort('connectionreset');
+          else await route.fulfill({ status: r.status, headers: { ...r.headers }, body: r.body });
+        });
+      } else if (url.origin === LICHESS) {
+        // A request with a header a page may not send without asking (Authorization, or the
+        // form's Content-Type) is asked about first. Lichess answers such a question, and its
+        // stand-in does not, so it is answered here, and is not a request to the site.
+        if (request.method() === 'OPTIONS') {
           await route.fulfill({
-            status: 200,
+            status: 204,
             headers: {
-              'content-type': 'application/json; charset=utf-8',
               'access-control-allow-origin': '*',
+              'access-control-allow-headers': 'authorization, content-type, accept',
+              'access-control-allow-methods': 'GET, POST, DELETE',
             },
-            body: JSON.stringify(other),
           });
           return;
         }
-        const r = net.api(url.pathname, request.headers()['if-none-match']);
-        if (r === 'network') await route.abort('connectionreset');
-        else await route.fulfill({ status: r.status, headers: { ...r.headers }, body: r.body });
+        await counted(request, async () => {
+          await net.before?.(url.pathname);
+          const r = net.lichess({
+            method: request.method() as 'GET' | 'POST' | 'DELETE',
+            url: url.href,
+            headers: request.headers(),
+            body: request.postData() ?? undefined,
+          });
+          // A stream the stand-in cuts off ends where it cuts it, half way through a game: the
+          // page reads what came, and knows it is not the end because the last line is not whole.
+          if (r === 'network') await route.abort('connectionreset');
+          else await route.fulfill({ status: r.status, headers: { ...r.headers }, body: r.body });
+        });
       } else if (url.origin === 'https://fonts.googleapis.com') {
         net.fonts.push(url.href);
         await route.fulfill({
@@ -269,10 +422,39 @@ export async function lose(
   return seen;
 }
 
-/** Open a report by its address and wait until it is on the screen. */
+/**
+ * Wait until a page that was told to load a report has finished: the report is on the screen,
+ * and on the new page the line above it, which says how far loading has got, has gone. The new
+ * page draws a report after the first month and again as months arrive, and takes that line
+ * away once every game is in. The old page drew one report, at the end, and has no such line.
+ * Not for a report that stays on the screen while another lookup starts: there the old report
+ * is up and the line not yet drawn.
+ */
+export async function reportDone(page: Page, timeout = 90_000): Promise<void> {
+  await expect(page.locator('#report')).toBeVisible({ timeout });
+  // The line above the report goes once every game is in. It is told by its own `hidden`, not by
+  // whether it is drawn: a comparison with the old page keeps it out of the layout all along, and
+  // the old page has none.
+  await page.waitForFunction(() => document.getElementById('strip')?.hidden !== false, null, { timeout });
+}
+
+/** Open a report by its address and wait until it has finished loading. */
 export async function openReport(page: Page, site: string, user: string, timeout = 90_000): Promise<void> {
   await page.goto(`${site}?u=${user}`);
-  await expect(page.locator('#report')).toBeVisible({ timeout });
+  await reportDone(page, timeout);
+}
+
+/** The line above the new page's report, as a visitor reads it: its title, its line and its note. */
+export async function stripText(page: Page): Promise<string> {
+  return page.evaluate(() => {
+    const text = (id: string): string => {
+      const el = document.getElementById(id);
+      return !el || el.hidden ? '' : (el.textContent ?? '').trim();
+    };
+    return document.getElementById('strip')?.hidden
+      ? ''
+      : [text('strip-title'), text('strip-line'), text('strip-note')].filter(Boolean).join(' · ');
+  });
 }
 
 /** Wait until nothing on the page is still arriving: fonts loaded, and two frames drawn since. */
@@ -305,49 +487,92 @@ export async function runEngine(page: Page, losses: 5 | 10 | 20, timeout = 240_0
   await expect(page.locator('#eng .eng-games')).toBeVisible({ timeout });
 }
 
+/** The database the new page keeps games in (src/data/store.ts), and the one the page before step 3 kept. */
+export const DB = { now: 'chess-insights-2', before: 'chess-insights' } as const;
+
 /**
- * Put something else in the browser's cache in place of a month the page stored there.
- * The page must be on the site, so that the cache is the site's.
+ * Leave the new page's database as a newer release of the site leaves it: before any script of
+ * a page runs, it is opened at the next version, which upgrades it. The worker that loads games
+ * then asks for the version it knows, is refused, and keeps everything in memory (`openStore` in
+ * src/data/store.ts). Every page of the visitor does the same as it opens, a reload included.
  */
-export function spoilCache(page: Page, key: string, value: unknown): Promise<void> {
-  return page.evaluate(
-    ([k, v]) =>
-      new Promise<void>((res, rej) => {
-        const rq = indexedDB.open('chess-insights', 1);
-        rq.onerror = () => rej(new Error('The cache did not open.'));
-        rq.onsuccess = () => {
-          const db = rq.result;
-          const tx = db.transaction('months', 'readwrite');
-          tx.objectStore('months').put(v, k);
-          tx.oncomplete = () => {
-            db.close();
-            res();
-          };
-          tx.onerror = () => rej(new Error('The cache could not be written.'));
-        };
-      }),
-    [key, value] as const,
+export async function newerRelease(context: BrowserContext): Promise<void> {
+  await context.addInitScript(
+    ([name, version]) => {
+      const rq = indexedDB.open(name, version);
+      rq.onsuccess = () => rq.result.close();
+    },
+    [DB.now, DB_VERSION + 1] as const,
   );
 }
 
-/** The keys of every month the browser's cache holds for the site. */
-export function cachedMonths(page: Page): Promise<string[]> {
+/** The names of the IndexedDB databases the site has in this browser. */
+export function databases(page: Page): Promise<string[]> {
+  return page.evaluate(async () => (await indexedDB.databases()).map((d) => d.name ?? '').sort());
+}
+
+/**
+ * Every key and value in one store of one of the site's databases, as [key, value] pairs, in the
+ * order of their keys. Empty when there is no such database: one that is not there is not made.
+ * The page must be on the site, so that the databases are the site's.
+ */
+export function storeEntries(page: Page, db: string, store: string): Promise<[string, unknown][]> {
   return page.evaluate(
-    () =>
-      new Promise<string[]>((res, rej) => {
-        const rq = indexedDB.open('chess-insights', 1);
-        rq.onupgradeneeded = () => rq.result.createObjectStore('months');
-        rq.onerror = () => rej(new Error('The cache did not open.'));
+    async ([name, storeName]) => {
+      if (!(await indexedDB.databases()).some((d) => d.name === name)) return [];
+      return new Promise<[string, unknown][]>((res, rej) => {
+        const rq = indexedDB.open(name);
+        rq.onerror = () => rej(new Error(`${name} did not open.`));
         rq.onsuccess = () => {
-          const db = rq.result;
-          const all = db.transaction('months').objectStore('months').getAllKeys();
-          all.onsuccess = () => {
-            db.close();
-            res(all.result.map(String));
+          const d = rq.result;
+          if (!d.objectStoreNames.contains(storeName)) {
+            d.close();
+            res([]);
+            return;
+          }
+          const tx = d.transaction(storeName);
+          const keys = tx.objectStore(storeName).getAllKeys();
+          const values = tx.objectStore(storeName).getAll();
+          tx.oncomplete = () => {
+            d.close();
+            // The site's keys are all text.
+            res(keys.result.map((k, i) => [k as string, values.result[i]]));
           };
-          all.onerror = () => rej(new Error('The cache could not be read.'));
+          tx.onerror = () => rej(new Error(`${name} could not be read.`));
+        };
+      });
+    },
+    [db, store] as const,
+  );
+}
+
+/** The keys of every month a database holds: the new page's by default. */
+export async function storedMonths(page: Page, db: string = DB.now): Promise<string[]> {
+  return (await storeEntries(page, db, 'months')).map(([k]) => k);
+}
+
+/**
+ * Put a value in one of the new page's stores in place of what is there, as any script on the
+ * site's origin could. The database must be there already: the page makes it as it starts.
+ */
+export function putStored(page: Page, store: string, key: string, value: unknown): Promise<void> {
+  return page.evaluate(
+    ([name, storeName, k, v]) =>
+      new Promise<void>((res, rej) => {
+        const rq = indexedDB.open(name);
+        rq.onerror = () => rej(new Error(`${name} did not open.`));
+        rq.onsuccess = () => {
+          const d = rq.result;
+          const tx = d.transaction(storeName, 'readwrite');
+          tx.objectStore(storeName).put(v, k);
+          tx.oncomplete = () => {
+            d.close();
+            res();
+          };
+          tx.onerror = () => rej(new Error(`${name} could not be written.`));
         };
       }),
+    [DB.now, store, key, value] as const,
   );
 }
 
@@ -407,14 +632,21 @@ export async function capture<T>(page: Page, take: () => Promise<T>): Promise<T>
 }
 
 /**
- * The months the cache holds for a player, once there are as many as expected. A page hands
- * each month to the cache as it arrives and does not wait for it to be written, so the last
- * one can land a moment after the report is on the screen. (A visitor who leaves in that
- * moment downloads that month again next time. That was so before step 2 as well.)
+ * The months a database holds for one account, once there are as many as expected. The page
+ * before step 3 handed each month to its cache as it arrived and did not wait for it to be
+ * written, so its last one could land a moment after the report was on the screen. The new page
+ * keeps each month before its report hears of it, so there the count is right at once.
+ * `account` is the key the database files it under: "chess.com:<name>" in the new page's,
+ * "<name>" in the old page's.
  */
-export async function storedFor(page: Page, user: string, count: number): Promise<string[]> {
+export async function storedFor(
+  page: Page,
+  account: string,
+  count: number,
+  db: string = DB.now,
+): Promise<string[]> {
   const mine = async (): Promise<string[]> =>
-    (await cachedMonths(page)).filter((k) => k.startsWith(`${user}|`));
+    (await storedMonths(page, db)).filter((k) => k.startsWith(`${account}|`));
   await expect.poll(async () => (await mine()).length).toBe(count);
   return mine();
 }

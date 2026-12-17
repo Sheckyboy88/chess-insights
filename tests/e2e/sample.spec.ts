@@ -3,10 +3,23 @@
 
 import type { Page } from '@playwright/test';
 import { FIXTURE_NOW } from '../../src/fixtures/standard.ts';
-import { cachedMonths, expect, NEW, note, openReport, runEngine, test, USERS } from './support/site.ts';
+import {
+  databases,
+  DB,
+  expect,
+  NEW,
+  note,
+  openReport,
+  reportDone,
+  runEngine,
+  storedMonths,
+  test,
+  USERS,
+} from './support/site.ts';
 
+/** The sample report, once it has been built: it is drawn as its months are written, as a real one is as they arrive. */
 const sampleShown = async (page: Page): Promise<void> => {
-  await expect(page.locator('#report')).toBeVisible({ timeout: 60_000 });
+  await reportDone(page, 60_000);
   await expect(page.locator('#sample-note')).toBeVisible();
 };
 /** Every address a page asks for, from the moment this is called. */
@@ -34,7 +47,7 @@ test('is one click from the home page', async ({ visitor }, info) => {
   await expect(page.locator('#who h2')).toHaveText('Sample Player');
   await expect(page.locator('#who p')).toContainText('3,000 games from May 2022 to Dec 2026');
   await expect(page.locator('#sample-note')).toHaveText(
-    "This is a sample report. Its 3,000 games are synthetic: a generator wrote them, and there is no real player or opponent behind any of them. They are analyzed exactly as a real account's games would be. Enter a chess.com username above to see your own.",
+    "This is a sample report. Its 3,000 games are synthetic: a generator wrote them, and there is no real player or opponent behind any of them. They are analyzed exactly as a real account's games would be. Enter a chess.com or Lichess username above to see your own.",
   );
   await expect(page.locator('#body .card')).toHaveCount(8);
   // A sample player has no profile on chess.com to link to.
@@ -44,9 +57,12 @@ test('is one click from the home page', async ({ visitor }, info) => {
   expect(net.api.log).toEqual([]);
   expect(asked.length).toBeGreaterThan(3);
   for (const url of asked) expect(url.startsWith(NEW) || url.startsWith('data:')).toBe(true);
-  // And nothing was kept: no name in the recent list, no month in the cache.
-  expect(await page.evaluate(() => localStorage.length)).toBe(0);
-  expect(await cachedMonths(page)).toEqual([]);
+  // And nothing was kept: no report in the recent list, no month in the browser's database, and
+  // no database of the old page's. The one thing in localStorage is the home page's note, as it
+  // went, that its worker had gone and holds no turn to ask a site ("ci-gone", src/ui/app.ts).
+  expect(await page.evaluate(() => Object.keys(localStorage))).toEqual(['ci-gone']);
+  expect(await storedMonths(page)).toEqual([]);
+  expect(await databases(page)).not.toContain(DB.before);
   await expect(page.locator('#recent')).toBeEmpty();
 });
 
@@ -74,8 +90,11 @@ test('always ends in the week before the visit', async ({ visitor }) => {
   await expect(page.locator('#who p')).toContainText(/3,000 games from (Nov|Dec) 2022 to (Jun|Jul) 2027/);
   // So "the last three months" is never empty, however long after the fixture was written.
   await page.locator('#f-per').selectOption('3m');
+  // The report is drawn again by the worker: wait for it, and not only for the old one to still be there.
+  const count = page.locator('#body .kpi b').first();
+  await expect(count).not.toHaveText('3,000');
   await expect(page.locator('#body')).not.toContainText('No games match these filters.');
-  const games = Number((await page.locator('#body .kpi b').first().innerText()).replace(/,/g, ''));
+  const games = Number((await count.innerText()).replace(/,/g, ''));
   expect(games).toBeGreaterThan(0);
   expect(games).toBeLessThan(3000);
 });
@@ -123,6 +142,7 @@ test('gives way to a real report, and a link to it opens it again', async ({ vis
   await page.locator('#user').fill(USERS[300]);
   await page.locator('#go button').click();
   await expect(page.locator('#who h2')).toHaveText(USERS[300]);
+  await reportDone(page);
   await expect(page.locator('#sample-note')).toHaveCount(0);
   expect(page.url()).toBe(`${NEW}?u=${USERS[300]}`);
   expect(net.api.log[0]).toBe(`/pub/player/${USERS[300]}`);
@@ -134,6 +154,9 @@ test('gives way to a real report, and a link to it opens it again', async ({ vis
   await sampleShown(page);
   await expect(page.locator('#who h2')).toHaveText('Sample Player');
   await expect(page.locator('.note.sample')).toBeHidden();
-  // The real player was remembered. The sample was not.
-  expect(await page.evaluate(() => localStorage.getItem('ci-users'))).toBe(JSON.stringify([USERS[300]]));
+  // The real player was remembered, by the address that opens the report. The sample was not.
+  expect(await page.evaluate(() => localStorage.getItem('ci-careers'))).toBe(
+    JSON.stringify([{ q: `u=${USERS[300]}`, label: USERS[300] }]),
+  );
+  expect(await page.evaluate(() => localStorage.getItem('ci-users'))).toBeNull();
 });

@@ -5,7 +5,7 @@
 // never wait for it for ever. Two of these run in every browser (smoke.spec.ts).
 
 import type { BrowserContext, Page } from '@playwright/test';
-import { expect, lose, NEW, PARTS, test, USERS } from './support/site.ts';
+import { expect, lose, NEW, PARTS, reportDone, test, USERS } from './support/site.ts';
 
 const MISSING = "Couldn't load games. Part of this page didn't download. Try again, or reload the page.";
 const BROKEN = "This page didn't finish loading. Part of it didn't download. Reload the page to try again.";
@@ -48,7 +48,7 @@ test('the connection drops as the worker that loads games is fetched', async ({ 
   await expect(page.locator('#status .err')).toHaveText(MISSING);
   expect(net.api.log).toEqual([]);
   await page.locator('#retry').click();
-  await expect(page.locator('#report')).toBeVisible({ timeout: 120_000 });
+  await reportDone(page, 120_000);
   await expect(page.locator('#who h2')).toHaveText(user);
   expect(lost.asked).toBe(3);
 });
@@ -63,7 +63,7 @@ test('the worker that loads games is missing on the home page: nothing is said u
   await expect(page.locator('#status')).toBeHidden();
   await page.locator('#user').fill(user);
   await page.locator('#go button').click();
-  await expect(page.locator('#report')).toBeVisible({ timeout: 120_000 });
+  await reportDone(page, 120_000);
   expect(lost.asked).toBe(2);
 });
 
@@ -74,7 +74,7 @@ test('the worker that writes the sample does not arrive', async ({ visitor }) =>
   await expect(page.locator('#status .err')).toHaveText(MISSING);
   await expect(page.locator('#sample-note')).toHaveCount(0);
   await page.locator('#retry').click();
-  await expect(page.locator('#report')).toBeVisible({ timeout: 120_000 });
+  await reportDone(page, 120_000);
   await expect(page.locator('#who h2')).toHaveText('Sample Player');
   await expect(page.locator('#sample-note')).toBeVisible();
   expect(page.url()).toBe(`${NEW}?sample`);
@@ -99,7 +99,7 @@ test('a worker that arrives and cannot start is reported in the browser’s own 
     "Couldn't load games. Uncaught Error: This worker cannot start.",
   );
   await page.locator('#retry').click();
-  await expect(page.locator('#report')).toBeVisible({ timeout: 120_000 });
+  await reportDone(page, 120_000);
   expect(asked).toBe(2);
 });
 
@@ -118,7 +118,7 @@ test('a name submitted before the script has arrived is kept, and looked up when
   expect(net.api.log).toEqual([]);
 
   arrive();
-  await expect(page.locator('#report')).toBeVisible({ timeout: 120_000 });
+  await reportDone(page, 120_000);
   await expect(page.locator('#who h2')).toHaveText(user);
   expect(page.url()).toBe(`${NEW}?u=${user}`);
   // The profile, the list of months and twelve months, each asked for once.
@@ -129,18 +129,21 @@ test('a name submitted before the script has arrived is kept, and looked up when
 test('a name pressed in the recent list before the script has arrived is looked up when it arrives', async ({
   visitor,
 }) => {
+  // The list as the page before step 3 kept it: the new page reads it while it has none of its own.
   const { page, context, net } = await visitor({
     stored: { 'ci-users': JSON.stringify(['someone-else', user]) },
   });
   const { arrive } = await late(context);
   await openEarly(page, NEW);
-  await page.locator(`#recent [data-u="${user}"]`).click();
+  await page.locator(`#recent [data-q="u=${user}"]`).click();
   await expect(page.locator('#status h2')).toHaveText(`Looking up ${user}…`);
-  await expect(page.locator('#user')).toHaveValue(user);
+  // The old page put the name into the username box. The new page leaves the box as it is,
+  // because a report on the list can be of several accounts.
+  await expect(page.locator('#user')).toHaveValue('');
   expect(net.api.log).toEqual([]);
 
   arrive();
-  await expect(page.locator('#report')).toBeVisible({ timeout: 120_000 });
+  await reportDone(page, 120_000);
   await expect(page.locator('#who h2')).toHaveText(user);
   expect(page.url()).toBe(`${NEW}?u=${user}`);
   expect(net.api.log).toHaveLength(14);
@@ -168,7 +171,7 @@ for (const [what, search] of [
     // The app is there all the same: a name is looked up when it is asked for.
     await page.locator('#user').fill(user);
     await page.locator('#go button').click();
-    await expect(page.locator('#report')).toBeVisible({ timeout: 120_000 });
+    await reportDone(page, 120_000);
     await expect(page.locator('#who h2')).toHaveText(user);
     expect(net.api.log).toHaveLength(14);
   });
@@ -189,30 +192,32 @@ test('a name was waiting when the script failed to arrive: the link loads the pa
   expect(page.url()).toBe(NEW);
   expect(net.api.log).toEqual([]);
   await page.locator('#status a').click();
-  await expect(page.locator('#report')).toBeVisible({ timeout: 120_000 });
+  await reportDone(page, 120_000);
   await expect(page.locator('#who h2')).toHaveText(user);
   expect(page.url()).toBe(`${NEW}?u=${user}`);
 });
 
-test('the lines in the page stop on what the browser has stored, and the page is held all the same', async ({
+test('the lines in the page read a stored list that is not a list as no list, and hold the page', async ({
   visitor,
 }) => {
-  // What is stored under "ci-users" is not a list, and painting the recent list stops on it,
-  // as the page always has (the roadmap lists it). The page is held before that. Were it not,
-  // the browser would send the form off to an address the site does not read, and a script
-  // that never came would never be said.
+  // What is stored under "ci-users" is not a list. Before step 3, painting the recent list
+  // stopped on it with a TypeError, a defect the roadmap listed, and the page was held only
+  // because it was held first. The new page reads it as an empty list. The page is still held
+  // first: were it not, the browser would send the form off to an address the site does not
+  // read, and a script that never came would never be said.
   const { page, context, net } = await visitor({ stored: { 'ci-users': 'null' } });
-  net.throws = true;
   await lose(context, PARTS.script, 9);
   await page.goto(NEW);
   await expect(page.locator('#status')).toHaveText(BROKEN);
+  await expect(page.locator('#recent')).toBeEmpty();
   await page.locator('#user').fill(user);
   await page.locator('#user').press('Enter');
   await expect(page.locator('#hero')).toHaveClass(/compact/);
   await expect(page.locator('#status a')).toHaveAttribute('href', `?u=${user}`);
   expect(page.url()).toBe(NEW);
-  expect(net.uncaught).toHaveLength(1);
-  expect(net.uncaught[0]).toContain('TypeError');
+  expect(net.uncaught).toEqual([]);
+  // The old list is left as it was found.
+  expect(await page.evaluate(() => localStorage.getItem('ci-users'))).toBe('null');
 });
 
 test('the script never arrives on the home page: the page says so, and says so under the form when a name is typed', async ({
@@ -224,7 +229,7 @@ test('the script never arrives on the home page: the page says so, and says so u
   await expect(page.locator('#status')).toHaveText(BROKEN);
   // The rest of the home page is there to read.
   await expect(page.locator('h1')).toBeVisible();
-  await expect(page.locator('.note.legal')).toContainText('Not affiliated with Chess.com.');
+  await expect(page.locator('.note.legal')).toContainText('Not affiliated with Chess.com or Lichess.');
   // On the home page the sentence is below everything else. A name that is submitted folds
   // the page away as a lookup does, and the sentence is then under the form, in sight.
   await expect(page.locator('#status')).not.toBeInViewport();

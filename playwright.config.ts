@@ -64,16 +64,26 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium',
-      testIgnore: /screenshots\.spec\.ts$/,
+      testIgnore: /(screenshots|speed)\.spec\.ts$/,
+      use: chromium,
+    },
+    {
+      // The speed tests time the page's thread, on a processor slowed four times among them, so
+      // they run on their own once the other tests have finished: run beside them, they timed
+      // the machine as much as the page (a test that runs Stockfish takes a processor whole).
+      name: 'speed',
+      testMatch: /speed\.spec\.ts$/,
+      dependencies: ['chromium'],
       use: chromium,
     },
     {
       // Writes the pictures in tests/screenshots/ that the pull request shows. It runs
-      // Stockfish itself eighteen times, so it waits for the comparisons to finish: the one
-      // that puts the old page's Stockfish beside the new page's needs the processor to itself.
+      // Stockfish itself eighteen times, so it waits for the comparisons and the speed tests to
+      // finish: the comparison that puts the old page's Stockfish beside the new page's needs the
+      // processor to itself, and so do the speed tests.
       name: 'screenshots',
       testMatch: /screenshots\.spec\.ts$/,
-      dependencies: ['chromium'],
+      dependencies: ['speed'],
       use: chromium,
     },
     ...(everyBrowser

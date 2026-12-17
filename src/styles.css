@@ -156,3 +156,24 @@ footer ul{padding-left:20px}
 .note.sample a{color:#fff;font-weight:600}
 .hero.compact .note.sample{display:none}
 .sample-note{margin:20px 0 0}
+/* Added in step 3: the site in the form, PGN files, the line above a report while games load, and a report of several accounts. */
+.go select{flex:0 0 auto;font-size:17px;padding:0 12px;min-height:52px;border-radius:12px;border:2px solid transparent;background:#fff;color:#0f1220}
+.go select~input{flex-basis:min(230px,calc(100% - 160px))}
+.note.file label{color:#fff;font-weight:600;text-decoration:underline;cursor:pointer}
+.note.file input:focus+label{outline:3px solid var(--focus);outline-offset:2px}
+.hero.compact .note.file{display:none}
+.strip{max-width:none;margin:24px 0 0;padding:0}
+.strip h2{font-size:20px}
+.strip .acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.strip #strip-sign{display:flex;gap:6px 12px;align-items:center;flex-wrap:wrap}
+.strip #strip-sign[hidden],.add[hidden]{display:none}
+.add{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:4px 0 12px}
+.add input:not([type=file]),.add select{min-height:44px;font-size:16px;border-radius:10px;border:1px solid var(--mute);background:var(--bg);color:var(--ink);padding:0 10px}
+.add input:not([type=file]){flex:1 1 180px}
+.add label.btn{display:inline-flex;align-items:center}
+.add input[type=file]:focus+label{outline:3px solid var(--focus);outline-offset:2px}
+#add-out{font-size:14px;color:var(--mute)}
+#add-out .err{padding:6px 10px}
+#add-out .err p{margin:0}
+.who .accts{list-style:none;padding:0;margin:6px 0 0;display:flex;flex-wrap:wrap;gap:4px 16px;font-size:14px;color:var(--mute)}
+.who .drop{background:none;border:0;padding:0 2px;color:var(--you);text-decoration:underline;cursor:pointer;min-height:32px;font-size:14px}

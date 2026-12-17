@@ -23,12 +23,32 @@ import type {
 type OpeningAcc = OpeningRow & { gs?: SessionGame[] };
 const COLORS: readonly Color[] = ['w', 'b'];
 
+/** Whose rating a game carries: ratings on two sites are on two scales, and are never drawn as one line. */
+export type RatingPool = 'chess.com' | 'Lichess' | 'file';
+
+/**
+ * The pool of a game from a PGN file, by its address: a file exported from chess.com or Lichess
+ * names the game's page there. A game from a file that does not say where it was played is in a
+ * pool of its own.
+ */
+export function filePool(u: string): RatingPool {
+  if (/^https?:\/\/(?:[a-z0-9-]+\.)*chess\.com\//i.test(u)) return 'chess.com';
+  if (/^https?:\/\/(?:[a-z0-9-]+\.)*lichess\.org\//i.test(u)) return 'Lichess';
+  return 'file';
+}
+
 /**
  * Aggregate the filtered games. `F` must be in the order the games ended, and must come from
  * `sessions`, which is where each game's place in a sitting is worked out.
  * `f` matters only for the clock (which time control) and the rating (which time class).
+ * `pool` says whose rating each game carries, for a career of accounts on more than one site.
+ * Without it every game's rating is one site's, as it was before careers could span sites.
  */
-export function stats(F: readonly SessionGame[], f?: Pick<Filters, 'cls' | 'tc'> | null): Stats {
+export function stats(
+  F: readonly SessionGame[],
+  f?: Pick<Filters, 'cls' | 'tc'> | null,
+  pool?: (g: SessionGame) => RatingPool,
+): Stats {
   const all = agg();
   const col: Record<Color, Agg> = { w: agg(), b: agg() };
   const len = [0, 1, 2, 3, 4].map(agg);
@@ -196,7 +216,21 @@ export function stats(F: readonly SessionGame[], f?: Pick<Filters, 'cls' | 'tc'>
   // Rating
   const cls = f && f.cls && f.cls !== 'all' ? f.cls : topKey(clsN);
   let rating: RatingStats | null = null;
-  const R = F.filter((g) => g.k === cls && g.me > 0);
+  let R = F.filter((g) => g.k === cls && g.me > 0);
+  // Games from more than one site: the rating is the one site's that has the most of these games.
+  // Plain object on purpose: a tie goes to the site listed first, the site of the oldest game.
+  let site: RatingPool | null = null;
+  if (pool) {
+    const pools: Record<string, number> = {};
+    for (const g of R) {
+      const p = pool(g);
+      pools[p] = (pools[p] || 0) + 1;
+    }
+    if (Object.keys(pools).length > 1) {
+      site = topKey(pools) as RatingPool;
+      R = R.filter((g) => pool(g) === site);
+    }
+  }
   if (R.length) {
     const months: RatingMonth[] = [];
     const years = new Map<number, number>();
@@ -223,6 +257,7 @@ export function stats(F: readonly SessionGame[], f?: Pick<Filters, 'cls' | 'tc'>
       n: R.length,
       years,
     };
+    if (site) rating.site = site;
   }
   return { all, col, len, ses, tilt, end, openings, clock, rating, clsN, tcN, nSess };
 }
