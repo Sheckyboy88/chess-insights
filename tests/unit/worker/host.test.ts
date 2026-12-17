@@ -1,285 +1,1429 @@
-// The worker's side of the conversation with the page: what it answers to each message.
+// The loader worker's host: what it says to each message from the page, and what it asks of the
+// sites. The stand-ins for chess.com and Lichess answer on a clock the test moves, so a test can
+// stop a lookup part-way, let time pass, or reload the page, and see what is asked again and what
+// is said.
 
 import { describe, expect, it } from 'vitest';
-import type { MonthCache } from '../../../src/data/cache.ts';
-import type { FromWorker, ToWorker } from '../../../src/data/protocol.ts';
-import { createHost } from '../../../src/worker/host.ts';
-import { API } from '../../support/archives.ts';
-import { account, game, memoryCache, PLAYER, USER, type MemoryCache } from '../../support/hand-account.ts';
-import { reply, scripted, type Answer, type Scripted } from '../../support/net.ts';
+import type { ArchiveGame } from '../../../src/core/types.ts';
+import type { Account } from '../../../src/data/accounts.ts';
+import { PAUSE_MS, pauseOn } from '../../../src/data/breaker.ts';
+import type { EngineGame } from '../../../src/data/protocol.ts';
+import { memoryStore, type Store } from '../../../src/data/store.ts';
+import { lichessPlayers, mockPlayers } from '../../../src/fixtures/dev-server.ts';
+import type { MockPlayer } from '../../../src/fixtures/mock-api.ts';
+import { pkceChallenge, type LichessReply } from '../../../src/fixtures/mock-lichess.ts';
+import { PARTIAL_HEADLINE } from '../../../src/ui/report-html.ts';
+import { FRESH_MS, REDRAW_MS, STRIP_MS } from '../../../src/worker/host.ts';
+import {
+  ALL,
+  API,
+  cardTitles,
+  headline,
+  LICHESS,
+  like300,
+  NOW,
+  onChessCom,
+  onLichess,
+  open,
+  paths,
+  plain,
+  reports,
+  strips,
+  warning,
+  world,
+  type Hosted,
+  type World,
+} from '../../support/worker-host.ts';
 
-const NOW = Date.UTC(2026, 11, 13, 12);
-const NOV = '2026/11';
-const OCT = '2026/10';
+const P300 = 'synthetic-player-300-games';
+const C300 = onChessCom(P300);
+const KEY = `chess.com:${P300}`;
+const L800 = onLichess('synthetic-lichess-800-games');
+const LKEY = 'lichess:synthetic-lichess-800-games';
+/** The 300-game fixture's months, newest first. At NOW, December is still being played. */
+const MONTHS = Array.from({ length: 12 }, (_, i) => `2026/${String(12 - i).padStart(2, '0')}`);
 
-/** Let everything that is already on its way finish. The test network answers without waiting. */
-const settle = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
+/** What chess.com is asked for a player: the profile, the list of months, then these months. */
+const askedFor = (player: string, yms: readonly string[]): string[] => [
+  `/player/${player}`,
+  `/player/${player}/games/archives`,
+  ...yms.map((ym) => `/player/${player}/games/${ym}`),
+];
 
-interface Hosted {
-  send: (m: ToWorker) => void;
-  posts: FromWorker[];
-  /** The clock each set of surroundings was made for. */
-  nows: number[];
-  cache: MemoryCache;
+/** How many games the store keeps for an account: in every month, or in these. */
+async function gamesIn(store: Store, key: string, yms?: readonly string[]): Promise<number> {
+  let n = 0;
+  for (const [ym, m] of await store.months(key)) if (!yms || yms.includes(ym)) n += m.g.length;
+  return n;
 }
 
-function hosted(s: Scripted, cache: MonthCache & MemoryCache = memoryCache()): Hosted {
-  const posts: FromWorker[] = [];
-  const nows: number[] = [];
-  const send = createHost(
-    (now) => {
-      nows.push(now);
-      return { net: s.net, cache, api: API, clock: () => 0 };
-    },
-    (m) => posts.push(m),
-  );
-  return { send, posts, nows, cache };
+/** Open a career and let everything that follows happen. */
+async function lookUp(w: World, h: Hosted, id: number, career: Account[], more = {}): Promise<void> {
+  h.send(open(id, career, w.clock.time, more));
+  await w.clock.runAll();
 }
 
-/** A request that waits until the test lets it go. */
-function gate(): { held: Promise<void>; open: () => void } {
-  let open = (): void => undefined;
-  const held = new Promise<void>((r) => (open = r));
-  return { held, open };
-}
+const idOf = (m: Hosted['posted'][number]['m']): number | undefined => ('id' in m ? m.id : undefined);
 
-const twoMonths = (): Scripted => account({ [OCT]: [game(1, OCT)], [NOV]: [game(2, NOV), game(3, NOV)] });
-const types = (posts: readonly FromWorker[]): string[] => posts.map((p) => p.type);
+/** A game of a chess.com archive, written by hand: the player won with White in four plies. */
+const archiveGame = (n: number, ym: string, over: Partial<ArchiveGame> = {}): ArchiveGame => ({
+  url: `https://www.chess.com/game/live/${n}`,
+  pgn: `[UTCDate "${ym.replace('/', '.')}.05"]\n[UTCTime "10:00:00"]\n\n1. e4 e5 2. Nf3 Nc6 1-0`,
+  tcn: 'mC0Kgv5Q',
+  end_time: Date.UTC(+ym.slice(0, 4), +ym.slice(5) - 1, 5, 10, 10) / 1000 + n,
+  time_class: 'blitz',
+  time_control: '300',
+  rated: true,
+  rules: 'chess',
+  white: { username: 'Variants-Only', rating: 1200, result: 'win' },
+  black: { username: `opponent-${n}`, rating: 1190, result: 'resigned' },
+  ...over,
+});
 
-describe('a load', () => {
-  it('is answered with progress and then the result, every message carrying its id', async () => {
-    const h = hosted(twoMonths());
-    h.send({ type: 'load', id: 7, user: USER, now: NOW });
-    await settle();
-    // One report before the months, and one as each of the two arrives.
-    expect(types(h.posts)).toEqual(['progress', 'progress', 'progress', 'done']);
-    expect(h.posts.every((p) => p.id === 7)).toBe(true);
-    expect(h.posts[0]).toEqual({
-      type: 'progress',
-      id: 7,
-      name: 'Someone',
-      games: 0,
-      done: 0,
-      total: 2,
-      label: undefined,
-      cached: 0,
+describe('a lookup', () => {
+  it('is answered with the line above the report and the report, every message carrying its id', async () => {
+    const w = world({ chessCom: mockPlayers(API) });
+    const h = w.host();
+    await lookUp(w, h, 7, [C300]);
+    expect(h.posted.every(({ m }) => idOf(m) === 7)).toBe(true);
+    expect(h.posted[0].m.type).toBe('strip');
+    expect(h.posted.slice(-2).map((p) => p.m.type)).toEqual(['report', 'strip']);
+    expect(reports(h.posted).at(-1)).toMatchObject({ final: true, games: 300 });
+    expect(strips(h.posted).at(-1)).toMatchObject({
+      phase: 'done',
+      title: 'All 12 months are in',
+      line: '300 games from 2026.',
+      note: '',
+      done: 12,
+      total: 12,
+      say: 'Report ready: 300 games.',
     });
-    // The newest month is asked for first, so it arrives first.
-    expect(h.posts[1]).toMatchObject({ games: 2, done: 1, total: 2, label: 'Nov 2026' });
-    expect(h.posts[2]).toMatchObject({ games: 3, done: 2, total: 2, label: 'Oct 2026' });
-    const done = h.posts[3] as Extract<FromWorker, { type: 'done' }>;
-    expect(done.profile).toEqual({ username: 'Someone' });
-    expect(done.games.map((g) => g.u.split('/').pop())).toEqual(['1', '2', '3']);
-    expect(done.variants).toBe(0);
-    expect(done.failed).toEqual([]);
-    expect(done.seconds).toBe(0);
   });
 
-  it("is given surroundings made for the visitor's clock, once", async () => {
-    const h = hosted(twoMonths());
-    h.send({ type: 'load', id: 1, user: USER, now: NOW });
-    await settle();
+  it("is given surroundings made for the visitor's clock, once for each lookup", async () => {
+    const w = world({ chessCom: mockPlayers(API) });
+    const h = w.host();
+    await lookUp(w, h, 1, [C300]);
     expect(h.nows).toEqual([NOW]);
-    h.send({ type: 'load', id: 2, user: USER, now: NOW + 5000 });
-    await settle();
+    h.send(open(2, [C300], NOW + 5000));
+    await w.clock.runAll();
     expect(h.nows).toEqual([NOW, NOW + 5000]);
   });
 
-  it('keeps the finished months, and reads them back on the next load', async () => {
-    const s = twoMonths();
-    const h = hosted(s);
-    h.send({ type: 'load', id: 1, user: USER, now: NOW });
-    await settle();
-    // December 2026 is the visitor's month, so both of these are finished.
-    expect(h.cache.puts.sort()).toEqual([`${USER}|${OCT}`, `${USER}|${NOV}`]);
-    s.asked.length = 0;
-    h.send({ type: 'load', id: 2, user: USER, now: NOW });
-    await settle();
-    expect(s.asked).toEqual([PLAYER, `${PLAYER}/games/archives`]);
-    expect(h.posts.at(-1)).toMatchObject({ type: 'done', id: 2 });
-    expect(h.posts.at(-2)).toMatchObject({ type: 'progress', id: 2, cached: 2, done: 2, total: 2 });
+  it('asks for the profile, the list of months, then each month newest first, one request at a time', async () => {
+    const w = world({ chessCom: mockPlayers(API), latency: 100 });
+    await lookUp(w, w.host(), 1, [C300]);
+    expect(paths(w.requests)).toEqual(askedFor(P300, MONTHS));
+    // Each is asked for once the one before has been answered.
+    expect(w.requests.map((r) => r.at - NOW)).toEqual(w.requests.map((_, i) => i * 100));
+    // The profile, the list and the month still being played are checked again; a finished month never is.
+    expect(w.requests.map((r) => r.init.cache)).toEqual([
+      'no-cache',
+      'no-cache',
+      'no-cache',
+      ...MONTHS.slice(1).map(() => 'default'),
+    ]);
   });
 
-  it('that fails is answered with the sentence the page will show', async () => {
-    const h = hosted(scripted(() => reply(404)));
-    h.send({ type: 'load', id: 3, user: 'nobody-here', now: NOW });
-    await settle();
-    expect(h.posts).toEqual([
-      {
-        type: 'error',
-        id: 3,
-        message: 'There\'s no chess.com player called "nobody-here". Check the spelling and try again.',
-      },
+  it('draws a first report as soon as the first month is in, with its numbers and no finding yet', async () => {
+    const w = world({ chessCom: mockPlayers(API), latency: 500 });
+    const h = w.host();
+    await lookUp(w, h, 1, [C300]);
+    const first = reports(h.posted)[0];
+    // The profile came at 500 ms, the list at 1,000 ms and December at 1,500 ms.
+    expect(first.at - NOW).toBe(1500);
+    expect(first.final).toBe(false);
+    expect(first.games).toBe(await gamesIn(w.store, KEY, ['2026/12']));
+    expect(headline(first)).toBe(PARTIAL_HEADLINE);
+    // Each card says what it shows, and nothing it would find in part of a career.
+    const { 'c-rating': rating, ...others } = cardTitles(first);
+    expect(rating).toMatch(/^Your [a-z]+ rating by month$/);
+    expect(others).toEqual({
+      'c-color': 'Results by color',
+      'c-end': 'How games end',
+      'c-clock': 'Clock: you vs your opponents',
+      'c-open': 'Openings',
+      'c-len': 'Score by game length',
+      'c-ses': 'Sessions and streaks',
+      'c-eng': 'Engine check',
+    });
+    expect(first.body).toContain('The engine check opens once every game is in.');
+    expect(first.body).not.toContain('id="eng-go"');
+    // The line above the report says it aloud, just after it.
+    const said = strips(h.posted).find((s) => s.say)!;
+    expect(said.say).toBe(`First report: ${first.games} games so far.`);
+    expect(said.at).toBe(first.at);
+    expect(h.posted.findIndex((p) => p.m.type === 'report')).toBeLessThan(
+      h.posted.findIndex((p) => p.m.type === 'strip' && p.m.strip.say),
+    );
+  });
+
+  it('draws the report again at most every two seconds while months arrive, and once more, in full, when the last is in', async () => {
+    const w = world({ chessCom: mockPlayers(API), latency: 500 });
+    const h = w.host();
+    await lookUp(w, h, 1, [C300]);
+    const all = reports(h.posted);
+    const partial = all.filter((r) => !r.final);
+    expect(all.filter((r) => r.final)).toEqual([all.at(-1)]);
+    expect(partial.length).toBeGreaterThan(2);
+    // A month comes every 500 ms, so each drawing is due exactly two seconds after the one before,
+    // and each covers more games.
+    for (let i = 1; i < partial.length; i++) {
+      expect(partial[i].at - partial[i - 1].at).toBe(REDRAW_MS);
+      expect(partial[i].games).toBeGreaterThan(partial[i - 1].games);
+    }
+    // The last month is in at 7,000 ms (two answers before the months, then twelve months, 500 ms
+    // each), and the report in full is drawn then, without waiting its turn.
+    expect(all.at(-1)!.at - NOW).toBe(7000);
+    expect(all.at(-1)!.at - partial.at(-1)!.at).toBeLessThan(REDRAW_MS);
+    expect(headline(all.at(-1)!)).not.toBe(PARTIAL_HEADLINE);
+    expect(all.at(-1)!.body).toContain('id="eng-go"');
+  });
+
+  it('sends the line above the report at most every 200 ms as months arrive, and at once what is worth saying', async () => {
+    const w = world({ chessCom: mockPlayers(API), latency: 50 });
+    const h = w.host();
+    await lookUp(w, h, 1, [C300]);
+    const all = strips(h.posted);
+    for (let i = 1; i < all.length; i++)
+      if (!all[i].say && all[i].phase === 'loading')
+        expect(all[i].at - all[i - 1].at).toBeGreaterThanOrEqual(STRIP_MS);
+    // Twelve months in 600 ms are not twelve lines.
+    expect(all.length).toBeLessThan(MONTHS.length);
+    // The first report and the end are said as they happen.
+    const said = all.filter((s) => s.say);
+    expect(said.map((s) => s.say)).toEqual([
+      `First report: ${reports(h.posted)[0].games} games so far.`,
+      'Report ready: 300 games.',
     ]);
+    expect(said.map((s) => s.at)).toEqual([reports(h.posted)[0].at, reports(h.posted).at(-1)!.at]);
+  });
+
+  it('keeps each month in this browser as it arrives, with the details of its games, and the list of months', async () => {
+    const w = world({ chessCom: mockPlayers(API) });
+    await lookUp(w, w.host(), 1, [C300]);
+    const kept = await w.store.months(KEY);
+    expect([...kept.keys()]).toEqual([...MONTHS].reverse());
+    expect([...kept].filter(([, m]) => !m.done).map(([ym]) => ym)).toEqual(['2026/12']);
+    expect((await w.store.account(KEY))?.plan).toEqual(MONTHS);
+    const details = (await w.store.details(KEY, ['2026/11'])).get('2026/11')!;
+    expect(details.map((d) => d.u)).toEqual(kept.get('2026/11')!.g.map((g) => g.u));
+  });
+
+  it('names no site in the rating of a career on one site', async () => {
+    const w = world({ chessCom: mockPlayers(API) });
+    const h = w.host();
+    await lookUp(w, h, 1, [C300]);
+    const last = reports(h.posted).at(-1)!;
+    expect(last.rating?.site).toBeUndefined();
+    expect(plain(last.body)).toContain(`${last.rating!.cls} rating now`);
+    expect(plain(last.body)).not.toMatch(/rating now on/);
+  });
+
+  it('is not held up by a store that cannot be read or written: every month is asked for, and the report drawn', async () => {
+    const broken = (): Promise<never> => Promise.reject(new Error('The database is closed.'));
+    const store: Store = {
+      ...memoryStore(),
+      months: broken,
+      details: broken,
+      put: broken,
+      account: broken,
+      putAccount: broken,
+      get: broken,
+      set: broken,
+    };
+    const w = world({ chessCom: mockPlayers(API), store });
+    const h = w.host();
+    await lookUp(w, h, 1, [C300]);
+    expect(paths(w.requests)).toEqual(askedFor(P300, MONTHS));
+    expect(reports(h.posted).at(-1)).toMatchObject({ final: true, games: 300 });
+    expect(strips(h.posted).at(-1)).toMatchObject({ phase: 'done', title: 'All 12 months are in' });
   });
 
   it.each([
     ['a string', 'the storage is gone', 'the storage is gone'],
     ['an error that says nothing', new Error(''), 'Error'],
     ['an error that says something', new RangeError('too many months'), 'too many months'],
-  ])('that fails with %s is answered with what there is to say', async (_what, thrown, message) => {
-    const cache = memoryCache();
-    // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
-    cache.getMany = () => Promise.reject(thrown);
-    const h = hosted(twoMonths(), cache);
-    h.send({ type: 'load', id: 4, user: USER, now: NOW });
-    await settle();
-    expect(h.posts).toEqual([{ type: 'error', id: 4, message }]);
+  ])(
+    'that fails for a reason nobody foresaw, %s, is answered with what there is to say',
+    async (_what, thrown, message) => {
+      const store: Store = {
+        ...memoryStore(),
+        months: () => {
+          // eslint-disable-next-line @typescript-eslint/only-throw-error
+          throw thrown;
+        },
+      };
+      const w = world({ chessCom: mockPlayers(API), store });
+      const h = w.host();
+      await lookUp(w, h, 4, [C300]);
+      expect(h.posted.at(-1)!.m).toEqual({ type: 'error', id: 4, message });
+      expect(w.requests).toEqual([]);
+    },
+  );
+});
+
+describe('a lookup with nothing to show', () => {
+  it.each([
+    [
+      'a name chess.com does not know',
+      [onChessCom('nobody-here')],
+      'There\'s no chess.com player called "nobody-here". Check the spelling and try again.',
+    ],
+    [
+      'a name Lichess does not know',
+      [onLichess('nobody-here')],
+      'There\'s no Lichess player called "nobody-here". Check the spelling and try again.',
+    ],
+    [
+      'a closed Lichess account',
+      [onLichess('synthetic-lichess-closed')],
+      "synthetic-lichess-closed's Lichess account has been closed.",
+    ],
+    [
+      'a chess.com account with no games',
+      [onChessCom('synthetic-no-games-yet')],
+      "synthetic-no-games-yet hasn't finished any games on chess.com yet.",
+    ],
+    [
+      'a file whose games are not in this browser',
+      [{ site: 'file', name: '0123456789abcdef' }],
+      "This file's games aren't in this browser. Add the file again to see them.",
+    ],
+    [
+      'two accounts, each with nothing',
+      [onChessCom('nobody-here'), onLichess('synthetic-lichess-closed')],
+      'There\'s no chess.com player called "nobody-here". Check the spelling and try again. synthetic-lichess-closed\'s Lichess account has been closed.',
+    ],
+  ] as [string, Account[], string][])(
+    'of %s ends in the sentence the page shows, and says nothing after it',
+    async (_what, career, message) => {
+      const w = world({ chessCom: mockPlayers(API), lichess: lichessPlayers() });
+      const h = w.host();
+      await lookUp(w, h, 3, career);
+      expect(h.posted.at(-1)!.m).toEqual({ type: 'error', id: 3, message });
+      expect(reports(h.posted)).toEqual([]);
+    },
+  );
+
+  it('of an account whose games are all variants says no standard games were found', async () => {
+    const variants: MockPlayer = {
+      user: 'variants-only',
+      username: 'Variants-Only',
+      naming: 'fixture',
+      written: {
+        profile: { username: 'Variants-Only' },
+        months: new Map([['2026/11', [archiveGame(1, '2026/11', { rules: 'chess960' })]]]),
+      },
+    };
+    const w = world({ chessCom: [variants] });
+    const h = w.host();
+    await lookUp(w, h, 1, [onChessCom('variants-only')]);
+    expect(h.posted.at(-1)!.m).toEqual({
+      type: 'error',
+      id: 1,
+      message: 'No standard chess games found for Variants-Only.',
+    });
   });
 });
 
 describe('stopping', () => {
-  /** An account whose months wait at a gate, so that a load can be caught in the middle. */
-  function slowMonths(): { s: Scripted; open: () => void } {
-    const g = gate();
-    const fast = twoMonths();
-    const s = scripted(async (url): Promise<Answer> => {
-      if (url.startsWith(`${PLAYER}/games/2`)) await g.held;
-      return fast.net.fetch(url, {});
+  it('stops asking at once, and draws the report for what has loaded, saying what is missing', async () => {
+    const w = world({ chessCom: mockPlayers(API), latency: 500 });
+    const h = w.host();
+    h.send(open(1, [C300], NOW));
+    // December to September are in at 3,000 ms, and August has just been asked for.
+    await w.clock.advanceTo(NOW + 3000);
+    expect(paths(w.requests).at(-1)).toBe(`/player/${P300}/games/2026/08`);
+    const asked = w.requests.length;
+    h.send({ type: 'stop', id: 1 });
+    await w.clock.runAll();
+    expect(w.requests).toHaveLength(asked);
+    const last = reports(h.posted).at(-1)!;
+    expect(last.final).toBe(true);
+    expect(last.games).toBe(await gamesIn(w.store, KEY, ['2026/12', '2026/11', '2026/10', '2026/09']));
+    expect(warning(last)).toContain(
+      "8 months of synthetic-player-300-games on chess.com haven't loaded, so their games are missing.",
+    );
+    expect(strips(h.posted).at(-1)).toMatchObject({
+      phase: 'stopped',
+      title: 'Stopped',
+      line: '4 of 12 months are in: the report covers 2026.',
+      note: '',
+      say: 'Stopped.',
     });
-    return { s, open: g.open };
-  }
-
-  it('a cancel stops the load in progress, which then says it was stopped', async () => {
-    const { s, open } = slowMonths();
-    const h = hosted(s);
-    h.send({ type: 'load', id: 1, user: USER, now: NOW });
-    await settle();
-    expect(types(h.posts)).toEqual(['progress']);
-    h.send({ type: 'cancel' });
-    open();
-    await settle();
-    expect(h.posts.at(-1)).toEqual({ type: 'stopped', id: 1 });
-    expect(types(h.posts)).not.toContain('done');
-    // A stopped load keeps nothing: what it had in hand may be half a month.
-    expect(h.cache.puts).toEqual([]);
   });
 
-  it('a new load stops the one before it', async () => {
-    const { s, open } = slowMonths();
-    const h = hosted(s);
-    h.send({ type: 'load', id: 1, user: USER, now: NOW });
-    await settle();
-    h.send({ type: 'load', id: 2, user: USER, now: NOW });
-    open();
-    await settle();
-    expect(h.posts.filter((p) => p.id === 1).at(-1)).toEqual({ type: 'stopped', id: 1 });
-    expect(h.posts.filter((p) => p.id === 2).at(-1)).toMatchObject({ type: 'done', id: 2 });
+  it('says one month that has not loaded in the singular', async () => {
+    const w = world({ chessCom: mockPlayers(API), latency: 500 });
+    const h = w.host();
+    h.send(open(1, [C300], NOW));
+    // Every month but January is in at 6,500 ms.
+    await w.clock.advanceTo(NOW + 6500);
+    h.send({ type: 'stop', id: 1 });
+    await w.clock.runAll();
+    expect(warning(reports(h.posted).at(-1)!)).toContain(
+      "1 month of synthetic-player-300-games on chess.com hasn't loaded, so its games are missing.",
+    );
+    expect(strips(h.posted).at(-1)!.line).toBe('11 of 12 months are in: the report covers 2026.');
   });
 
-  it('a cancel with nothing in progress does nothing', async () => {
-    const h = hosted(twoMonths());
-    h.send({ type: 'cancel' });
-    await settle();
-    expect(h.posts).toEqual([]);
+  it('keeps every month that came in before the stop, and nothing of the one on its way', async () => {
+    // Lichess sends a career as one stream, a game a line, newest first.
+    const w = world({ lichess: lichessPlayers(), every: 10 });
+    const h = w.host();
+    h.send(open(1, [L800], NOW));
+    await w.clock.advanceTo(NOW + 3000);
+    const kept = [...(await w.store.months(LKEY)).keys()];
+    expect(kept.length).toBeGreaterThan(1);
+    h.send({ type: 'stop', id: 1 });
+    await w.clock.runAll();
+    expect([...(await w.store.months(LKEY)).keys()]).toEqual(kept);
+    expect(reports(h.posted).at(-1)).toMatchObject({ final: true, games: await gamesIn(w.store, LKEY) });
+    expect(strips(h.posted).at(-1)).toMatchObject({ phase: 'stopped', say: 'Stopped.' });
+  });
+
+  it('with nothing in progress does nothing', async () => {
+    const w = world({ chessCom: mockPlayers(API) });
+    const h = w.host();
+    h.send({ type: 'stop', id: 1 });
+    await w.clock.runAll();
+    expect(h.posted).toEqual([]);
     expect(h.nows).toEqual([]);
   });
 
-  it('a cancel after a load has finished changes nothing that was said', async () => {
-    const h = hosted(twoMonths());
-    h.send({ type: 'load', id: 1, user: USER, now: NOW });
-    await settle();
-    const said = [...h.posts];
-    h.send({ type: 'cancel' });
-    await settle();
-    expect(h.posts).toEqual(said);
+  it('after the report is ready changes nothing that was said', async () => {
+    const w = world({ chessCom: mockPlayers(API) });
+    const h = w.host();
+    await lookUp(w, h, 1, [C300]);
+    const said = [...h.posted];
+    h.send({ type: 'stop', id: 1 });
+    await w.clock.runAll();
+    expect(h.posted).toEqual(said);
+  });
+
+  it('for another lookup leaves this one loading', async () => {
+    const w = world({ chessCom: mockPlayers(API) });
+    const h = w.host();
+    h.send(open(2, [C300], NOW));
+    await w.clock.advance(500);
+    h.send({ type: 'stop', id: 1 });
+    await w.clock.runAll();
+    expect(paths(w.requests)).toEqual(askedFor(P300, MONTHS));
+    expect(strips(h.posted).at(-1)).toMatchObject({ phase: 'done' });
+  });
+
+  it('is what a lookup of another career does to the one loading, which then says nothing more', async () => {
+    const w = world({ chessCom: [...mockPlayers(API), like300('another-player')], latency: 500 });
+    const h = w.host();
+    h.send(open(1, [C300], NOW));
+    await w.clock.advanceTo(NOW + 3000);
+    const said = h.posted.length;
+    h.send(open(2, [onChessCom('another-player')], w.clock.time));
+    await w.clock.runAll();
+    expect(h.posted.slice(said).every(({ m }) => idOf(m) === 2)).toBe(true);
+    // The first career's month on its way was dropped, and nothing more was asked for it.
+    expect(paths(w.requests).filter((p) => p.startsWith(`/player/${P300}`))).toEqual(
+      askedFor(P300, MONTHS.slice(0, 5)),
+    );
+    expect(strips(h.posted, 2).at(-1)).toMatchObject({ phase: 'done', title: 'All 12 months are in' });
+    expect(reports(h.posted, 2).at(-1)).toMatchObject({ final: true, games: 300 });
   });
 });
 
-describe('the moves of games, for the engine check', () => {
-  const wanted = [{ month: NOV, games: [{ u: 'https://www.chess.com/game/live/2', c: 'w' as const }] }];
+describe('resuming', () => {
+  it('carries on where it stopped: the months already in are not asked for again, the line above the report counts them, and the report covers them at once', async () => {
+    const w = world({ chessCom: mockPlayers(API), latency: 500 });
+    const h = w.host();
+    h.send(open(1, [C300], NOW));
+    await w.clock.advanceTo(NOW + 3000);
+    h.send({ type: 'stop', id: 1 });
+    await w.clock.runAll();
+    const asked = w.requests.length;
+    const happened = w.events.length;
+    const inSoFar = await gamesIn(w.store, KEY);
+    // "Resume".
+    h.send(open(2, [C300], w.clock.time));
+    await w.clock.runAll();
+    // The profile, the list and the month still being played are asked for again, then only the
+    // months not in yet.
+    expect(paths(w.requests, asked)).toEqual(askedFor(P300, ['2026/12', ...MONTHS.slice(4)]));
+    // The first line counts what is in.
+    expect(strips(h.posted, 2)[0]).toMatchObject({
+      phase: 'loading',
+      line: `4 of 12 months: covers 2026 so far · ${inSoFar} games`,
+      valuetext: '4 of 12 months',
+    });
+    // The report of it comes before anything is asked.
+    const after = w.events.slice(happened);
+    expect(after.indexOf('report 2')).toBeGreaterThan(0);
+    expect(after.indexOf('report 2')).toBeLessThan(after.findIndex((e) => e.startsWith('ask ')));
+    expect(reports(h.posted, 2)[0]).toMatchObject({ final: false, games: inSoFar });
+    expect(reports(h.posted, 2).at(-1)).toMatchObject({ final: true, games: 300 });
+    expect(strips(h.posted, 2).at(-1)).toMatchObject({ phase: 'done', title: 'All 12 months are in' });
+  });
 
-  it('are fetched and sent back whole, with the opponent', async () => {
-    const s = twoMonths();
-    const h = hosted(s);
-    h.send({ type: 'load', id: 1, user: USER, now: NOW });
-    await settle();
-    s.asked.length = 0;
-    h.send({ type: 'moves', id: 9, load: 1, user: USER, wanted });
-    await settle();
-    expect(s.asked).toEqual([`${PLAYER}/games/${NOV}`]);
-    expect(h.posts.at(-1)).toEqual({
-      type: 'moves',
-      id: 9,
-      games: [
-        {
-          u: 'https://www.chess.com/game/live/2',
-          san: ['e4', 'e5', 'Nf3', 'Nc6'],
-          clk: [],
-          uci: ['e2e4', 'e7e5', 'g1f3', 'b8c6'],
-          opp: { username: 'opponent-2', rating: 1190, result: 'resigned' },
-        },
+  it('asked for again while it loads, carries on under the new id, and asks for nothing twice', async () => {
+    const w = world({ chessCom: mockPlayers(API), latency: 500 });
+    const h = w.host();
+    h.send(open(1, [C300], NOW));
+    await w.clock.advanceTo(NOW + 3000);
+    const said = h.posted.length;
+    h.send(open(2, [C300], w.clock.time, { f: { ...ALL, cls: 'bullet' } }));
+    await w.clock.runAll();
+    expect(paths(w.requests)).toEqual(askedFor(P300, MONTHS));
+    expect(h.nows).toEqual([NOW]);
+    const later = h.posted.slice(said);
+    expect(later.every(({ m }) => idOf(m) === 2)).toBe(true);
+    // At once: the line, and the report for the filters the page now has.
+    expect(later.slice(0, 2).map((p) => [p.m.type, p.at])).toEqual([
+      ['strip', NOW + 3000],
+      ['report', NOW + 3000],
+    ]);
+    expect(reports(h.posted, 2)[0].rating?.cls).toBe('bullet');
+    expect(reports(h.posted, 2).at(-1)).toMatchObject({ final: true, games: 300 });
+  });
+
+  it('asked for just after a stop, before the stopped lookup has wound down, starts again', async () => {
+    const w = world({ chessCom: mockPlayers(API), latency: 500 });
+    const h = w.host();
+    h.send(open(1, [C300], NOW));
+    await w.clock.advanceTo(NOW + 3000);
+    // Both are heard before the stopped lookup has had a moment to end, as when the store keeps
+    // a month in IndexedDB and answers in a later task.
+    const asked = w.requests.length;
+    h.send({ type: 'stop', id: 1 });
+    h.send(open(2, [C300], w.clock.time));
+    await w.clock.runAll();
+    // August, which was on its way, is asked for again with the months not in yet.
+    expect(paths(w.requests, asked)).toEqual(askedFor(P300, ['2026/12', ...MONTHS.slice(4)]));
+    expect(strips(h.posted, 2).at(-1)).toMatchObject({ phase: 'done', title: 'All 12 months are in' });
+    expect(reports(h.posted, 2).at(-1)).toMatchObject({ final: true, games: 300 });
+  });
+
+  it('of a career brought up to date in the last five minutes asks nothing, unless the visitor asks', async () => {
+    const w = world({ chessCom: mockPlayers(API) });
+    const h = w.host();
+    await lookUp(w, h, 1, [C300]);
+    const upToDate = w.clock.time;
+    const asked = w.requests.length;
+    await w.clock.advanceTo(upToDate + FRESH_MS - 1);
+    await lookUp(w, h, 2, [C300]);
+    expect(w.requests).toHaveLength(asked);
+    expect(reports(h.posted, 2).at(-1)).toMatchObject({
+      final: true,
+      games: 300,
+      at: upToDate + FRESH_MS - 1,
+    });
+    expect(strips(h.posted, 2).at(-1)).toMatchObject({ phase: 'done', title: 'All 12 months are in' });
+    // "Try again" asks the site.
+    await lookUp(w, h, 3, [C300], { force: true });
+    expect(paths(w.requests, asked)).toEqual(askedFor(P300, ['2026/12']));
+  });
+
+  it('of a career brought up to date five minutes ago asks for the profile, the list and the month still being played', async () => {
+    const w = world({ chessCom: mockPlayers(API) });
+    const h = w.host();
+    await lookUp(w, h, 1, [C300]);
+    const asked = w.requests.length;
+    await w.clock.advance(FRESH_MS);
+    await lookUp(w, h, 2, [C300]);
+    expect(paths(w.requests, asked)).toEqual(askedFor(P300, ['2026/12']));
+  });
+});
+
+describe('a reload', () => {
+  /** A lookup run to the end, or stopped at `stopAt`, in one worker; then the worker of the reloaded page. */
+  async function reloaded(
+    stopAt?: number,
+  ): Promise<{ w: World; h: Hosted; asked: number; happened: number }> {
+    const w = world({ chessCom: mockPlayers(API), latency: 500 });
+    const before = w.host();
+    before.send(open(1, [C300], NOW));
+    if (stopAt !== undefined) {
+      await w.clock.advanceTo(NOW + stopAt);
+      before.send({ type: 'stop', id: 1 });
+    }
+    await w.clock.runAll();
+    const asked = w.requests.length;
+    const happened = w.events.length;
+    const h = w.host();
+    h.send(open(1, [C300], w.clock.time));
+    await w.clock.runAll();
+    return { w, h, asked, happened };
+  }
+
+  it('draws the first report from what this browser kept, before anything is asked of a site', async () => {
+    const { w, h, happened } = await reloaded();
+    const after = w.events.slice(happened);
+    expect(after.slice(0, 2)).toEqual(['strip 1', 'report 1']);
+    expect(after.indexOf('report 1')).toBeLessThan(after.findIndex((e) => e.startsWith('ask ')));
+    expect(reports(h.posted)[0]).toMatchObject({ final: false, games: 300 });
+    expect(reports(h.posted).at(-1)).toMatchObject({ final: true, games: 300 });
+  });
+
+  it('asks only for the profile, the list of months and the month still being played', async () => {
+    const { w, asked } = await reloaded();
+    expect(paths(w.requests, asked)).toEqual(askedFor(P300, ['2026/12']));
+  });
+
+  it('counts the months this browser kept, in the line above the report', async () => {
+    const { h } = await reloaded();
+    expect(strips(h.posted).find((s) => s.say)).toMatchObject({
+      say: 'First report: 300 games so far.',
+      line: '12 of 12 months: covers 2026 so far · 300 games',
+      note: '12 months were already in this browser.',
+    });
+  });
+
+  it('after a stop, asks for none of the finished months kept before it', async () => {
+    const { w, h, asked } = await reloaded(3000);
+    expect(paths(w.requests, asked)).toEqual(askedFor(P300, ['2026/12', ...MONTHS.slice(4)]));
+    expect(reports(h.posted)[0]).toMatchObject({
+      final: false,
+      games: await gamesIn(w.store, KEY, MONTHS.slice(0, 4)),
+    });
+    expect(strips(h.posted).find((s) => s.say)?.note).toBe('4 months were already in this browser.');
+  });
+});
+
+describe('a site that asks this browser to slow down', () => {
+  it('is waited for, while the line above the report says so and for how long, and the month then loads', async () => {
+    const w = world({ chessCom: mockPlayers(API), latency: 100 });
+    const h = w.host();
+    await lookUp(w, h, 1, [onChessCom('synthetic-rate-limited-once')]);
+    const december = w.requests.filter((r) => r.url.endsWith('/games/2026/12'));
+    // 429 came 100 ms after the first; the second was 2 seconds later.
+    expect(december.map((r) => r.at - december[0].at)).toEqual([0, 100 + 2000]);
+    const waiting = strips(h.posted).find((s) => s.note)!;
+    expect(waiting).toMatchObject({
+      phase: 'loading',
+      note: 'chess.com asked this browser to slow down. Asking again in 2 seconds.',
+      at: december[0].at + 100,
+    });
+    expect(strips(h.posted).at(-1)).toMatchObject({ phase: 'done', title: 'All 12 months are in', note: '' });
+    expect(await pauseOn(w.store, 'chess.com', w.clock.time)).toBeNull();
+  });
+
+  /** A chess.com account whose months from October back answer 429 for as long as the site is busy. */
+  function busySite(): { w: World; h: Hosted; quiet: () => void } {
+    const state = { busy: true };
+    const w = world({
+      chessCom: [
+        like300('busy-player', (what, m) => (state.busy && what === 'month' && m! <= '2026/10' ? 429 : null)),
       ],
     });
-    // The surroundings of the load are used again: nothing new is made for the moves.
-    expect(h.nows).toEqual([NOW]);
+    return { w, h: w.host(), quiet: () => (state.busy = false) };
+  }
+  const BUSY = onChessCom('busy-player');
+
+  it('that goes on saying so after every wait ends the lookup, pauses the site for ten minutes, and says when to try again', async () => {
+    const { w, h } = busySite();
+    await lookUp(w, h, 1, [BUSY]);
+    // October was asked for five times, after waits of 2, 4, 8 and 16 seconds, and nothing older was asked for.
+    expect(paths(w.requests).slice(2)).toEqual([
+      '/player/busy-player/games/2026/12',
+      '/player/busy-player/games/2026/11',
+      ...Array<string>(5).fill('/player/busy-player/games/2026/10'),
+    ]);
+    expect(strips(h.posted).flatMap((s) => (s.note ? [s.note.replace(/.*in /, '')] : []))).toEqual([
+      '2 seconds.',
+      '4 seconds.',
+      '8 seconds.',
+      '16 seconds.',
+      'about 10 minutes.',
+    ]);
+    const end = strips(h.posted).at(-1)!;
+    expect(end).toMatchObject({
+      phase: 'trouble',
+      title: 'chess.com asked this browser to slow down',
+      line: '2 of 12 months are in: the report covers 2026.',
+      note: 'It went on answering 429, too many requests, after every wait. Try again in about 10 minutes.',
+      say: 'chess.com asked this browser to slow down.',
+    });
+    expect(reports(h.posted).at(-1)).toMatchObject({
+      final: true,
+      games: await gamesIn(w.store, 'chess.com:busy-player', ['2026/12', '2026/11']),
+    });
+    expect(await pauseOn(w.store, 'chess.com', end.at)).toEqual({
+      until: end.at + PAUSE_MS['slow-down'],
+      why: 'slow-down',
+    });
   });
 
-  it('that cannot be fetched are answered with why', async () => {
-    const h = hosted(twoMonths());
-    h.send({ type: 'load', id: 1, user: USER, now: NOW });
-    await settle();
-    h.send({ type: 'moves', id: 10, load: 1, user: USER, wanted: [{ month: '2026/09', games: [] }] });
-    await settle();
-    expect(h.posts.at(-1)).toEqual({ type: 'moves-error', id: 10, message: 'Not found' });
+  it('is not asked again while the pause lasts, by this page or by one reloaded, and the trouble is said at once', async () => {
+    const { w, h } = busySite();
+    await lookUp(w, h, 1, [BUSY]);
+    const asked = w.requests.length;
+    const end = strips(h.posted).at(-1)!;
+    await w.clock.advance(PAUSE_MS['slow-down'] - 1000);
+    for (const again of [h, w.host()]) {
+      await lookUp(w, again, 2, [BUSY]);
+      expect(strips(again.posted, 2).at(-1)).toMatchObject({
+        phase: 'trouble',
+        title: end.title,
+        note: end.note,
+      });
+    }
+    expect(w.requests).toHaveLength(asked);
   });
 
-  it('are not fetched for a load that has been stopped', async () => {
-    const s = twoMonths();
-    const h = hosted(s);
-    h.send({ type: 'load', id: 1, user: USER, now: NOW });
-    await settle();
-    h.send({ type: 'cancel' });
-    s.asked.length = 0;
-    h.send({ type: 'moves', id: 11, load: 1, user: USER, wanted });
-    await settle();
-    expect(s.asked).toEqual([]);
-    expect(h.posts.at(-1)).toEqual({ type: 'moves-error', id: 11, message: 'The operation was aborted.' });
+  it('is asked again at once after "Try now", which ends the pause', async () => {
+    const { w, h, quiet } = busySite();
+    await lookUp(w, h, 1, [BUSY]);
+    const asked = w.requests.length;
+    quiet();
+    await lookUp(w, h, 2, [BUSY], { force: true });
+    expect(paths(w.requests, asked)).toEqual(askedFor('busy-player', ['2026/12', ...MONTHS.slice(2)]));
+    expect(strips(h.posted, 2).at(-1)).toMatchObject({ phase: 'done', title: 'All 12 months are in' });
+    expect(await pauseOn(w.store, 'chess.com', w.clock.time)).toBeNull();
   });
 
-  it('are not fetched for a load that another load has replaced', async () => {
-    const s = twoMonths();
-    const h = hosted(s);
-    h.send({ type: 'load', id: 1, user: USER, now: NOW });
-    await settle();
-    h.send({ type: 'load', id: 2, user: USER, now: NOW });
-    await settle();
-    s.asked.length = 0;
-    h.send({ type: 'moves', id: 12, load: 1, user: USER, wanted });
-    h.send({ type: 'moves', id: 13, load: 2, user: USER, wanted });
-    await settle();
-    expect(s.asked).toEqual([`${PLAYER}/games/${NOV}`]);
-    expect(h.posts.find((p) => p.id === 12)).toMatchObject({ type: 'moves-error' });
-    expect(h.posts.find((p) => p.id === 13)).toMatchObject({ type: 'moves' });
-  });
-
-  it('asked for before any load still go out, with surroundings made for no clock at all', async () => {
-    const s = twoMonths();
-    const h = hosted(s);
-    h.send({ type: 'moves', id: 14, load: 99, user: USER, wanted });
-    await settle();
-    expect(h.nows).toEqual([0]);
-    expect(h.posts).toHaveLength(1);
-    expect(h.posts[0]).toMatchObject({ type: 'moves', id: 14 });
+  it('is asked again once the pause has run out', async () => {
+    const { w, h, quiet } = busySite();
+    await lookUp(w, h, 1, [BUSY]);
+    const asked = w.requests.length;
+    quiet();
+    await w.clock.advance(PAUSE_MS['slow-down']);
+    await lookUp(w, h, 2, [BUSY]);
+    expect(paths(w.requests, asked)).toEqual(askedFor('busy-player', ['2026/12', ...MONTHS.slice(2)]));
+    expect(strips(h.posted, 2).at(-1)).toMatchObject({ phase: 'done' });
   });
 });
 
-describe('usernames that dropped off the recent list', () => {
-  it('have their cached months deleted, each of them', async () => {
-    const h = hosted(twoMonths());
-    h.send({ type: 'load', id: 1, user: USER, now: NOW });
-    await settle();
-    h.send({ type: 'drop', users: ['first-gone', 'second-gone'] });
-    await settle();
-    expect(h.cache.drops).toEqual(['first-gone', 'second-gone']);
-    expect(types(h.posts).filter((t) => t !== 'progress')).toEqual(['done']);
+describe('chess.com blocking this browser', () => {
+  it("stops at once on 'Archive crawl was too heavy for this API', draws the report for what has loaded, and says what happened and when to try again", async () => {
+    const w = world({
+      chessCom: [
+        like300('blocked-player', (what, m) => (what === 'month' && m! <= '2026/09' ? 'blocked' : null)),
+      ],
+    });
+    const h = w.host();
+    await lookUp(w, h, 1, [onChessCom('blocked-player')]);
+    // September was refused, once: nothing older was asked for, and nothing again.
+    expect(paths(w.requests)).toEqual(askedFor('blocked-player', MONTHS.slice(0, 4)));
+    const last = reports(h.posted).at(-1)!;
+    expect(last).toMatchObject({ final: true, games: await gamesIn(w.store, 'chess.com:blocked-player') });
+    expect(warning(last)).toContain(
+      "9 months of blocked-player on chess.com haven't loaded, so their games are missing.",
+    );
+    const end = strips(h.posted).at(-1)!;
+    expect(end).toMatchObject({
+      phase: 'trouble',
+      title: 'chess.com has stopped serving this browser for now',
+      line: '3 of 12 months are in: the report covers 2026.',
+      note: 'chess.com said the archive crawl was too heavy for its API, which is how it blocks a client for a while. Try again in about an hour.',
+      say: 'chess.com has stopped serving this browser for now.',
+    });
+    expect(await pauseOn(w.store, 'chess.com', end.at)).toEqual({
+      until: end.at + PAUSE_MS.blocked,
+      why: 'blocked',
+    });
   });
 
-  it('are deleted even when no load came first', async () => {
-    const h = hosted(twoMonths());
-    h.send({ type: 'drop', users: ['gone'] });
-    await settle();
-    expect(h.cache.drops).toEqual(['gone']);
-    expect(h.posts).toEqual([]);
+  it('with nothing loaded yet says so above no report, and ends in no error', async () => {
+    const w = world({ chessCom: mockPlayers(API) });
+    const h = w.host();
+    await lookUp(w, h, 1, [onChessCom('synthetic-archives-refused')]);
+    expect(paths(w.requests)).toEqual(askedFor('synthetic-archives-refused', ['2026/12']));
+    expect(reports(h.posted)).toEqual([]);
+    expect(h.posted.map((p) => p.m.type)).not.toContain('error');
+    expect(strips(h.posted).at(-1)).toMatchObject({
+      phase: 'trouble',
+      title: 'chess.com has stopped serving this browser for now',
+      line: 'Nothing has loaded yet.',
+    });
+  });
+
+  it("is a refusal, with words of its own, when a 403 does not carry chess.com's words", async () => {
+    const w = world({ chessCom: [like300('refused-player', (what) => (what === 'month' ? 403 : null))] });
+    const h = w.host();
+    await lookUp(w, h, 1, [onChessCom('refused-player')]);
+    const end = strips(h.posted).at(-1)!;
+    expect(end).toMatchObject({
+      phase: 'trouble',
+      title: "chess.com refused this browser's requests",
+      note: 'It answered 403, which means no. Try again in about an hour.',
+    });
+    expect(await pauseOn(w.store, 'chess.com', end.at)).toEqual({
+      until: end.at + PAUSE_MS.refused,
+      why: 'refused',
+    });
+  });
+});
+
+describe('months that fail', () => {
+  it('two in a row end the lookup and pause the site for a few minutes', async () => {
+    const w = world({
+      chessCom: [
+        like300('flaky-player', (what, m) =>
+          what === 'month' && (m === '2026/10' || m === '2026/09') ? 500 : null,
+        ),
+      ],
+    });
+    const h = w.host();
+    await lookUp(w, h, 1, [onChessCom('flaky-player')]);
+    // Each was asked for four times, after waits of 1, 2 and 4 seconds, and nothing older was asked for.
+    expect(paths(w.requests).slice(4)).toEqual([
+      ...Array<string>(4).fill('/player/flaky-player/games/2026/10'),
+      ...Array<string>(4).fill('/player/flaky-player/games/2026/09'),
+    ]);
+    const last = reports(h.posted).at(-1)!;
+    expect(warning(last)).toContain("Couldn't load 2 months (2026/09, 2026/10), so those games are missing.");
+    expect(warning(last)).toContain(
+      "8 months of flaky-player on chess.com haven't loaded, so their games are missing.",
+    );
+    const end = strips(h.posted).at(-1)!;
+    expect(end).toMatchObject({
+      phase: 'trouble',
+      title: 'chess.com stopped answering',
+      note: 'Two months in a row failed to load. Try again in a few minutes.',
+    });
+    expect(await pauseOn(w.store, 'chess.com', end.at)).toEqual({
+      until: end.at + PAUSE_MS.twice,
+      why: 'twice',
+    });
+  });
+
+  it('one at a time are named in the report, the rest load, and the line above it does not say every month is in', async () => {
+    const w = world({ chessCom: mockPlayers(API) });
+    const h = w.host();
+    await lookUp(w, h, 1, [onChessCom('synthetic-two-months-fail')]);
+    const last = reports(h.posted).at(-1)!;
+    expect(last.final).toBe(true);
+    expect(warning(last)).toContain("Couldn't load 2 months (2026/06, 2026/09), so those games are missing.");
+    expect(strips(h.posted).at(-1)).toMatchObject({ phase: 'done', title: '10 of 12 months are in' });
+    expect(await pauseOn(w.store, 'chess.com', w.clock.time)).toBeNull();
+  });
+
+  it('because a connection dropped are asked for again a second later, and then load', async () => {
+    const w = world({ chessCom: mockPlayers(API) });
+    const h = w.host();
+    await lookUp(w, h, 1, [onChessCom('synthetic-connection-drops')]);
+    expect(strips(h.posted).find((s) => s.note)?.note).toBe(
+      "chess.com didn't answer. Asking again in 1 second.",
+    );
+    expect(strips(h.posted).at(-1)).toMatchObject({ phase: 'done', title: 'All 12 months are in' });
+  });
+
+  it("because nothing answers, not even the page's own server, say this browser seems to be offline, and pause no site", async () => {
+    const w = world({
+      chessCom: [like300('silent-player', () => 'network')],
+      probe: () => Promise.resolve(false),
+    });
+    const h = w.host();
+    await lookUp(w, h, 1, [onChessCom('silent-player')]);
+    expect(strips(h.posted).at(-1)).toMatchObject({
+      phase: 'trouble',
+      title: 'This browser seems to be offline',
+      line: 'Nothing has loaded yet.',
+      note: 'Try again once it is back online.',
+    });
+    expect(await pauseOn(w.store, 'chess.com', w.clock.time)).toBeNull();
+  });
+
+  it("because chess.com alone does not answer, while the page's own server does, pause chess.com for a few minutes", async () => {
+    const w = world({
+      chessCom: [like300('silent-player', () => 'network')],
+      probe: () => Promise.resolve(true),
+    });
+    const h = w.host();
+    await lookUp(w, h, 1, [onChessCom('silent-player')]);
+    const end = strips(h.posted).at(-1)!;
+    expect(end).toMatchObject({
+      phase: 'trouble',
+      title: 'chess.com stopped answering',
+      note: 'Try again in a few minutes.',
+    });
+    expect(await pauseOn(w.store, 'chess.com', end.at)).toEqual({
+      until: end.at + PAUSE_MS['no-answer'],
+      why: 'no-answer',
+    });
+  });
+});
+
+describe('a career of two accounts', () => {
+  it('asks chess.com and Lichess side by side, one request at a time on each', async () => {
+    const w = world({ chessCom: mockPlayers(API), lichess: lichessPlayers(), latency: 100 });
+    await lookUp(w, w.host(), 1, [C300, L800]);
+    const on = (site: string): number[] => w.requests.filter((r) => r.url.startsWith(site)).map((r) => r.at);
+    // Both sites are asked at once,
+    expect(on(API)[0]).toBe(NOW);
+    expect(on(LICHESS)[0]).toBe(NOW);
+    // and each site is asked once its last answer is in.
+    for (const times of [on(API), on(LICHESS)])
+      for (let i = 1; i < times.length; i++) expect(times[i] - times[i - 1]).toBeGreaterThanOrEqual(100);
+  });
+
+  it('draws one report of every game, takes the rating from the site with more rated games of its kind, and names that site', async () => {
+    const w = world({ chessCom: mockPlayers(API), lichess: lichessPlayers() });
+    const h = w.host();
+    await lookUp(w, h, 1, [C300, L800]);
+    const last = reports(h.posted).at(-1)!;
+    expect(last).toMatchObject({ final: true, games: 300 + 800 });
+    const cls = last.rating!.cls;
+    const rated = async (key: string): Promise<number> =>
+      [...(await w.store.months(key)).values()].flatMap((m) => m.g).filter((g) => g.k === cls && g.me > 0)
+        .length;
+    expect(await rated(LKEY)).toBeGreaterThan(await rated(KEY));
+    expect(last.rating!.site).toBe('Lichess');
+    expect(plain(last.body)).toContain(`${cls} rating now on Lichess`);
+    expect(plain(last.body)).toContain(
+      `Each site rates on a scale of its own, so this is the one with the most ${cls} games here.`,
+    );
+    // The line at the top names both accounts, each with a way to take it out.
+    expect(last.who).toContain('data-drop="chess.com:synthetic-player-300-games"');
+    expect(last.who).toContain('data-drop="lichess:synthetic-lichess-800-games"');
+    expect(plain(last.who)).toContain('from 2 accounts');
+    expect(strips(h.posted).at(-1)).toMatchObject({ phase: 'done', title: 'All 51 months are in' });
+  });
+
+  it('goes on loading Lichess when chess.com blocks this browser, and says at the end what chess.com said', async () => {
+    const w = world({ chessCom: mockPlayers(API), lichess: lichessPlayers() });
+    const h = w.host();
+    await lookUp(w, h, 1, [onChessCom('synthetic-archives-refused'), L800]);
+    const last = reports(h.posted).at(-1)!;
+    expect(last).toMatchObject({ final: true, games: 800 });
+    expect(warning(last)).toContain(
+      "12 months of synthetic-archives-refused on chess.com haven't loaded, so their games are missing.",
+    );
+    expect(strips(h.posted).at(-1)).toMatchObject({
+      phase: 'trouble',
+      title: 'chess.com has stopped serving this browser for now',
+    });
+    expect(await pauseOn(w.store, 'lichess', w.clock.time)).toBeNull();
+  });
+
+  it('goes on loading chess.com when Lichess goes on asking it to slow down', async () => {
+    const w = world({ chessCom: mockPlayers(API), lichess: lichessPlayers() });
+    const h = w.host();
+    await lookUp(w, h, 1, [C300, onLichess('synthetic-lichess-rate-limited')]);
+    expect(reports(h.posted).at(-1)).toMatchObject({ final: true, games: 300 });
+    expect(paths(w.requests).filter((p) => p.startsWith(`/player/${P300}`))).toEqual(askedFor(P300, MONTHS));
+    expect(strips(h.posted).at(-1)).toMatchObject({
+      phase: 'trouble',
+      title: 'Lichess asked this browser to slow down',
+    });
+    expect(await pauseOn(w.store, 'chess.com', w.clock.time)).toBeNull();
+    expect((await pauseOn(w.store, 'lichess', w.clock.time))?.why).toBe('slow-down');
+  });
+
+  it('stops every account on a site once that site blocks this browser', async () => {
+    const w = world({
+      chessCom: [
+        like300('first-player'),
+        like300('second-player', (what, m) => (what === 'month' && m! <= '2026/10' ? 'blocked' : null)),
+      ],
+      latency: 100,
+    });
+    const h = w.host();
+    await lookUp(w, h, 1, [onChessCom('first-player'), onChessCom('second-player')]);
+    const blockedAt = w.requests.find((r) => r.url.endsWith('second-player/games/2026/10'))!.at + 100;
+    expect(w.requests.filter((r) => r.at > blockedAt)).toEqual([]);
+    const last = reports(h.posted).at(-1)!;
+    expect(warning(last)).toContain("months of first-player on chess.com haven't loaded");
+    expect(warning(last)).toContain("months of second-player on chess.com haven't loaded");
+    expect(strips(h.posted).at(-1)).toMatchObject({ phase: 'trouble' });
+  });
+
+  it('names an account that does not exist beside the report of the other', async () => {
+    const w = world({ chessCom: mockPlayers(API), lichess: lichessPlayers() });
+    const h = w.host();
+    await lookUp(w, h, 1, [C300, onLichess('nobody-here')]);
+    expect(h.posted.map((p) => p.m.type)).not.toContain('error');
+    const last = reports(h.posted).at(-1)!;
+    expect(last).toMatchObject({ final: true, games: 300 });
+    expect(warning(last)).toContain('There\'s no Lichess player called "nobody-here".');
+    expect(strips(h.posted).at(-1)!.note).toBe('There\'s no Lichess player called "nobody-here".');
+  });
+});
+
+describe('signing in to Lichess', () => {
+  const REDIRECT = 'http://localhost:8000/';
+  const VERIFIER = 'a-verifier-of-forty-three-characters-or-more-0123';
+
+  /** A code from the stand-in's consent screen, as Lichess sends one back to the page. */
+  function codeFrom(w: World): string {
+    const q = new URLSearchParams({
+      response_type: 'code',
+      client_id: 'chess-insights',
+      redirect_uri: REDIRECT,
+      code_challenge_method: 'S256',
+      code_challenge: pkceChallenge(VERIFIER),
+      username: 'synthetic-lichess-800-games',
+    });
+    const r = w.lichess({ method: 'GET', url: `${LICHESS}/oauth?${q.toString()}` }) as LichessReply;
+    return new URL(r.headers.location).searchParams.get('code')!;
+  }
+
+  async function signedIn(
+    w: World,
+    h: Hosted,
+    code = codeFrom(w),
+  ): Promise<{ token: string; message: string }> {
+    h.send({
+      type: 'sign-in',
+      req: 5,
+      code,
+      verifier: VERIFIER,
+      redirect: REDIRECT,
+      client: 'chess-insights',
+    });
+    await w.clock.runAll();
+    const m = h.posted.at(-1)!.m;
+    if (m.type !== 'signed-in') throw new Error(`The worker said ${m.type}.`);
+    expect(m.req).toBe(5);
+    return m;
+  }
+
+  it('exchanges the code Lichess sent back for a token, in one request', async () => {
+    const w = world({ lichess: lichessPlayers() });
+    const h = w.host();
+    const { token, message } = await signedIn(w, h);
+    expect(token).toMatch(/^lio_/);
+    expect(message).toBe('');
+    expect(w.requests.map((r) => [r.init.method, r.url])).toEqual([['POST', `${LICHESS}/api/token`]]);
+    expect(new URLSearchParams(w.requests[0].init.body).get('code_verifier')).toBe(VERIFIER);
+  });
+
+  it("says Lichess didn't accept a code it does not know, and that the games load without it", async () => {
+    const w = world({ lichess: lichessPlayers() });
+    const h = w.host();
+    expect(await signedIn(w, h, 'liu_not-a-code')).toEqual({
+      type: 'signed-in',
+      req: 5,
+      token: '',
+      message: "Lichess didn't accept the sign-in. The games still load without it, more slowly.",
+    });
+  });
+
+  it('gives the token back in one request, after which it works no more', async () => {
+    const w = world({ lichess: lichessPlayers() });
+    const h = w.host();
+    const { token } = await signedIn(w, h);
+    const asked = w.requests.length;
+    h.send({ type: 'sign-out', token });
+    await w.clock.runAll();
+    expect(w.requests.slice(asked).map((r) => [r.init.method, r.url, r.init.headers.Authorization])).toEqual([
+      ['DELETE', `${LICHESS}/api/token`, `Bearer ${token}`],
+    ]);
+    const after = w.lichess({
+      method: 'GET',
+      url: `${LICHESS}/api/account`,
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(after).toMatchObject({ status: 401 });
+  });
+
+  it('is offered while a Lichess account loads without one, and the token goes with every request to Lichess and none to chess.com', async () => {
+    const w = world({ chessCom: mockPlayers(API), lichess: lichessPlayers() });
+    const h = w.host();
+    await lookUp(w, h, 1, [C300, L800]);
+    expect(strips(h.posted, 1).some((s) => s.signIn === 'synthetic-lichess-800-games')).toBe(true);
+    expect(strips(h.posted, 1).at(-1)!.signIn).toBe('');
+    const { token } = await signedIn(w, h);
+    const asked = w.requests.length;
+    await lookUp(w, h, 2, [C300, L800], { force: true, token });
+    expect(strips(h.posted, 2).every((s) => s.signIn === '')).toBe(true);
+    const later = w.requests.slice(asked);
+    expect(later.filter((r) => r.url.startsWith(LICHESS)).map((r) => r.init.headers.Authorization)).toEqual([
+      `Bearer ${token}`,
+      `Bearer ${token}`,
+    ]);
+    expect(later.filter((r) => r.url.startsWith(API)).some((r) => 'Authorization' in r.init.headers)).toBe(
+      false,
+    );
+  });
+});
+
+describe('a change of filters', () => {
+  async function shown(): Promise<{ w: World; h: Hosted }> {
+    const w = world({ chessCom: mockPlayers(API) });
+    const h = w.host();
+    await lookUp(w, h, 1, [C300]);
+    return { w, h };
+  }
+
+  it('draws the report again for the games that pass them, and keeps the whole career beside it', async () => {
+    const { w, h } = await shown();
+    const said = h.posted.length;
+    h.send({ type: 'view', id: 1, f: { ...ALL, cls: 'bullet', tc: '60' }, now: w.clock.time });
+    await w.clock.runAll();
+    const now = reports(h.posted.slice(said));
+    expect(now).toHaveLength(1);
+    expect(now[0]).toMatchObject({ final: true, games: 300, tc: '60' });
+    expect(now[0].rating?.cls).toBe('bullet');
+    expect(now[0].filters).toContain('data-cls="bullet" aria-checked="true"');
+    const bullet60 = [...(await w.store.months(KEY)).values()]
+      .flatMap((m) => m.g)
+      .filter((g) => g.k === 'bullet' && g.tc === '60').length;
+    expect(plain(now[0].body)).toContain(`${bullet60}games`);
+  });
+
+  it('sets back a time control that the kind of game chosen does not have', async () => {
+    const { w, h } = await shown();
+    h.send({ type: 'view', id: 1, f: { ...ALL, cls: 'rapid', tc: '60' }, now: w.clock.time });
+    await w.clock.runAll();
+    expect(reports(h.posted).at(-1)).toMatchObject({ tc: 'all' });
+  });
+
+  it('counts its periods back from the clock it was asked with', async () => {
+    const { w, h } = await shown();
+    h.send({ type: 'view', id: 1, f: { ...ALL, per: '12m' }, now: Date.UTC(2029, 0, 1) });
+    await w.clock.runAll();
+    expect(plain(reports(h.posted).at(-1)!.body)).toBe('No games match these filters.');
+  });
+
+  it('for a lookup that is not the one showing draws nothing', async () => {
+    const { w, h } = await shown();
+    const said = h.posted.length;
+    h.send({ type: 'view', id: 2, f: { ...ALL, cls: 'bullet' }, now: w.clock.time });
+    await w.clock.runAll();
+    expect(h.posted).toHaveLength(said);
+  });
+
+  it('chosen while games still arrive are drawn at once, as a report in part', async () => {
+    const w = world({ chessCom: mockPlayers(API), latency: 500 });
+    const h = w.host();
+    h.send(open(1, [C300], NOW));
+    await w.clock.advanceTo(NOW + 3000);
+    h.send({ type: 'view', id: 1, f: { ...ALL, cls: 'bullet' }, now: w.clock.time });
+    const r = reports(h.posted).at(-1)!;
+    expect(r).toMatchObject({ final: false, at: NOW + 3000 });
+    expect(r.rating?.cls).toBe('bullet');
+    await w.clock.runAll();
+    expect(reports(h.posted).at(-1)!.rating?.cls).toBe('bullet');
+  });
+});
+
+describe('the moves of losses, for the engine check', () => {
+  /** The newest losses of at least eight moves that pass `pass`, newest first, as the store keeps them. */
+  async function newestLosses(
+    store: Store,
+    key: string,
+    n: number,
+    pass = (_k: string) => true,
+  ): Promise<string[]> {
+    const games = [...(await store.months(key)).values()].flatMap((m) => m.g).sort((a, b) => a.t - b.t);
+    return games
+      .filter((g) => g.r === 0 && g.n >= 16 && pass(g.k))
+      .slice(-n)
+      .reverse()
+      .map((g) => g.u);
+  }
+
+  async function asked(w: World, h: Hosted, want: number, f = ALL): Promise<EngineGame[]> {
+    h.send({ type: 'moves', id: 1, req: 9, want, f, now: w.clock.time });
+    await w.clock.runAll();
+    const m = h.posted.at(-1)!.m;
+    if (m.type !== 'moves') throw new Error(`The worker said ${m.type}: ${JSON.stringify(m)}`);
+    expect(m.req).toBe(9);
+    return m.games;
+  }
+
+  it('are the newest losses that pass the filters, newest first, with every move and clock, read from what this browser kept', async () => {
+    const w = world({ chessCom: mockPlayers(API) });
+    const h = w.host();
+    await lookUp(w, h, 1, [C300]);
+    const before = w.requests.length;
+    const games = await asked(w, h, 3, { ...ALL, cls: 'blitz' });
+    expect(w.requests).toHaveLength(before);
+    expect(games.map((x) => x.g.u)).toEqual(await newestLosses(w.store, KEY, 3, (k) => k === 'blitz'));
+    for (const x of games) {
+      const ym = new Date(x.g.t * 1000).toISOString().slice(0, 7).replace('-', '/');
+      const kept = (await w.store.months(KEY)).get(ym)!.g.findIndex((g) => g.u === x.g.u);
+      const detail = (await w.store.details(KEY, [ym])).get(ym)![kept];
+      expect(x.san).toHaveLength(x.g.n);
+      expect(x.uci).toHaveLength(x.g.n);
+      expect(x.san.slice(0, 8).join(' ')).toBe(x.g.p);
+      expect(x.clk).toEqual(x.san.map((_, i) => (detail.cl[i] >= 0 ? detail.cl[i] / 10 : undefined)));
+      expect(x.clk.some((c) => c !== undefined)).toBe(true);
+      expect(x.opp).toEqual({ username: detail.o, rating: x.g.op });
+    }
+  });
+
+  it('are read for a lookup that was stopped, from what it loaded', async () => {
+    const w = world({ chessCom: mockPlayers(API), latency: 500 });
+    const h = w.host();
+    h.send(open(1, [C300], NOW));
+    await w.clock.advanceTo(NOW + 3000);
+    h.send({ type: 'stop', id: 1 });
+    await w.clock.runAll();
+    const before = w.requests.length;
+    const games = await asked(w, h, 5);
+    expect(w.requests).toHaveLength(before);
+    expect(games.map((x) => x.g.u)).toEqual(await newestLosses(w.store, KEY, 5));
+  });
+
+  it('leave out a game whose moves this browser did not keep', async () => {
+    const base = memoryStore();
+    // The details of November could not be kept.
+    const store: Store = {
+      ...base,
+      put: (account, ym, m, d) => base.put(account, ym, m, ym === '2026/11' ? [] : d),
+    };
+    const w = world({ chessCom: mockPlayers(API), store });
+    const h = w.host();
+    await lookUp(w, h, 1, [C300]);
+    const all = await newestLosses(w.store, KEY, 100);
+    const games = await asked(w, h, 100);
+    const november = new Set((await w.store.months(KEY)).get('2026/11')!.g.map((g) => g.u));
+    expect(games.map((x) => x.g.u)).toEqual(all.filter((u) => !november.has(u)));
+    expect(all.some((u) => november.has(u))).toBe(true);
+  });
+
+  it('asked for before any lookup are answered with why', async () => {
+    const w = world({ chessCom: mockPlayers(API) });
+    const h = w.host();
+    h.send({ type: 'moves', id: 1, req: 3, want: 5, f: ALL, now: NOW });
+    await w.clock.runAll();
+    expect(h.posted).toEqual([
+      { at: NOW, m: { type: 'moves-error', req: 3, message: 'There is no report to check.' } },
+    ]);
+    expect(h.nows).toEqual([]);
+  });
+
+  it('that this browser cannot read are answered with why', async () => {
+    const store: Store = {
+      ...memoryStore(),
+      details: () => Promise.reject(new Error('The database is closed.')),
+    };
+    const w = world({ chessCom: mockPlayers(API), store });
+    const h = w.host();
+    await lookUp(w, h, 1, [C300]);
+    h.send({ type: 'moves', id: 1, req: 4, want: 5, f: ALL, now: w.clock.time });
+    await w.clock.runAll();
+    expect(h.posted.at(-1)!.m).toEqual({ type: 'moves-error', req: 4, message: 'The database is closed.' });
+  });
+});
+
+describe('a PGN file', () => {
+  /** A game between two players, ended on `day` ("YYYY.MM.DD"), in 16 plies. */
+  const pgnGame = (n: number, white: string, black: string, result: string, day: string): string =>
+    [
+      '[Event "Live Chess"]',
+      '[Site "Chess.com"]',
+      `[Date "${day}"]`,
+      `[White "${white}"]`,
+      `[Black "${black}"]`,
+      `[Result "${result}"]`,
+      `[UTCDate "${day}"]`,
+      '[UTCTime "10:00:00"]',
+      '[TimeControl "300"]',
+      `[EndDate "${day}"]`,
+      '[EndTime "10:10:00"]',
+      `[Link "https://www.chess.com/game/live/${n}"]`,
+      '',
+      `1. e4 e5 2. Nf3 Nc6 3. Bc4 Nf6 4. Ng5 d5 5. exd5 Nxd5 6. Nxf7 Kxf7 7. Qf3+ Ke6 8. Nc3 Nb4 ${result}`,
+      '',
+      '',
+    ].join('\n');
+  const TWO =
+    pgnGame(1, 'Someone', 'Other', '1-0', '2026.11.05') + pgnGame(2, 'Other', 'Someone', '1-0', '2026.11.06');
+
+  async function read(w: World, h: Hosted, text: string, name: string, id = 1): Promise<Account | null> {
+    h.send({ type: 'file', id, file: w.file(text, name), now: w.clock.time });
+    await w.clock.runAll();
+    const m = h.posted.at(-1)!.m;
+    if (m.type !== 'file') throw new Error(`The worker said ${m.type}.`);
+    return m.account;
+  }
+
+  it('is read in the worker, saying how far it has got, and the account its games are kept under is given back', async () => {
+    const w = world();
+    const h = w.host();
+    const account = await read(w, h, TWO, 'games.pgn');
+    expect(account).toEqual({ site: 'file', name: expect.stringMatching(/^[0-9a-f]{16}$/) as unknown });
+    expect(strips(h.posted).map((s) => [s.title, s.line, s.say])).toEqual([
+      ['Reading games.pgn', '0% read', 'Reading games.pgn.'],
+      ['Reading games.pgn', '50% read', ''],
+      ['Reading games.pgn', '100% read', ''],
+    ]);
+    expect(strips(h.posted)[0].note).toBe(
+      'The file is read in this browser. Nothing in it is sent anywhere.',
+    );
+    expect(h.posted.at(-1)!.m).toEqual({ type: 'file', id: 1, account, message: '' });
+    expect(await gamesIn(w.store, `file:${account!.name}`)).toBe(2);
+    expect(w.requests).toEqual([]);
+  });
+
+  it('opened as a career is drawn from this browser at once, and no site is asked', async () => {
+    const w = world();
+    const h = w.host();
+    const account = (await read(w, h, TWO, 'games.pgn'))!;
+    await lookUp(w, h, 2, [account]);
+    expect(w.requests).toEqual([]);
+    expect(strips(h.posted, 2)[0].line).toBe('Reading the games…');
+    expect(reports(h.posted, 2).at(-1)).toMatchObject({ final: true, games: 2, at: NOW });
+    expect(plain(reports(h.posted, 2).at(-1)!.who)).toContain('From games.pgn');
+    expect(strips(h.posted, 2).at(-1)).toMatchObject({
+      phase: 'done',
+      title: 'All games are in',
+      line: '2 games from 2026.',
+      say: 'Report ready: 2 games.',
+    });
+  });
+
+  it('of a single game says "1 game", not "1 games"', async () => {
+    const w = world();
+    const h = w.host();
+    const account = (await read(w, h, pgnGame(1, 'Someone', 'Other', '1-0', '2026.11.05'), 'one.pgn'))!;
+    await lookUp(w, h, 2, [account]);
+    expect(strips(h.posted, 2).flatMap((s) => (s.say ? [s.say] : []))).toEqual([
+      'First report: 1 game so far.',
+      'Report ready: 1 game.',
+    ]);
+    expect(strips(h.posted, 2).at(-1)).toMatchObject({
+      title: 'All games are in',
+      line: '1 game from 2026.',
+    });
+  });
+
+  it.each([
+    ['one game', 1, '1 game in games.pgn was played by others, so it is left out.'],
+    ['two games', 2, '2 games in games.pgn were played by others, so they are left out.'],
+  ])('says how many of its games were played by others: %s', async (_n, others, said) => {
+    // Someone plays in three games, more than anyone else, so the file is theirs.
+    let text = TWO + pgnGame(3, 'Someone', 'Third', '0-1', '2026.11.07');
+    for (let i = 0; i < others; i++) text += pgnGame(10 + i, 'Fourth', 'Fifth', '1-0', '2026.11.08');
+    const w = world();
+    const h = w.host();
+    const account = (await read(w, h, text, 'games.pgn'))!;
+    await lookUp(w, h, 2, [account]);
+    expect(warning(reports(h.posted, 2).at(-1)!)).toBe(said);
+  });
+
+  it.each([
+    ['nothing at all', '', 'That file is empty.'],
+    [
+      'no names',
+      '1. e4 e5 1-0\n',
+      "The games in that file don't name their players, so there is no telling whose they are.",
+    ],
+  ])('with %s in it is answered with why', async (_what, text, message) => {
+    const w = world();
+    const h = w.host();
+    expect(await read(w, h, text, 'odd.pgn')).toBeNull();
+    expect(h.posted.at(-1)!.m).toEqual({ type: 'file', id: 1, account: null, message });
+  });
+
+  it('is stopped by a stop, which it says', async () => {
+    // Over two megabytes, read a megabyte at a time.
+    let text = '';
+    for (let i = 0; text.length < 2.5 * 2 ** 20; i++)
+      text += pgnGame(i, 'Someone', `Other${i}`, '1-0', '2026.11.05');
+    const w = world();
+    const h = w.host();
+    h.send({ type: 'file', id: 1, file: w.file(text, 'big.pgn'), now: NOW });
+    await w.clock.step();
+    h.send({ type: 'stop', id: 1 });
+    await w.clock.runAll();
+    expect(h.posted.at(-1)!.m).toEqual({ type: 'file', id: 1, account: null, message: 'Stopped.' });
+    expect(strips(h.posted).at(-1)!.line).not.toBe('100% read');
+  });
+
+  it('beside a chess.com account is one career, and only chess.com is asked', async () => {
+    const w = world({ chessCom: mockPlayers(API) });
+    const h = w.host();
+    const account = (await read(w, h, TWO, 'games.pgn'))!;
+    await lookUp(w, h, 2, [account, C300]);
+    expect(paths(w.requests)).toEqual(askedFor(P300, MONTHS));
+    expect(reports(h.posted, 2).at(-1)).toMatchObject({ final: true, games: 302 });
+    expect(strips(h.posted, 2)[0].title).toBe('Loading games for a PGN file and synthetic-player-300-games');
+  });
+});
+
+describe('accounts dropped from the recent list', () => {
+  /** Keep a month and the account's entry, as an earlier lookup would have. */
+  async function keep(store: Store, account: string): Promise<void> {
+    await store.put(account, '2026/11', { g: [], v: 0, x: 0, done: true, at: NOW }, []);
+    await store.putAccount(account, { profile: { username: account }, at: NOW, plan: ['2026/11'] });
+  }
+
+  /** Whether the store still keeps anything for an account. */
+  const kept = async (store: Store, account: string): Promise<boolean> =>
+    (await store.months(account)).size > 0 ||
+    (await store.details(account, ['2026/11'])).size > 0 ||
+    (await store.account(account)) !== undefined;
+
+  it('have everything this browser kept for them deleted', async () => {
+    const w = world({ chessCom: mockPlayers(API) });
+    const h = w.host();
+    await lookUp(w, h, 1, [C300]);
+    for (const k of ['chess.com:first-gone', 'lichess:second-gone']) await keep(w.store, k);
+    expect(await kept(w.store, 'chess.com:first-gone')).toBe(true);
+    const said = h.posted.length;
+    h.send({ type: 'drop', keys: ['chess.com:first-gone', 'lichess:second-gone'] });
+    await w.clock.runAll();
+    expect(await kept(w.store, 'chess.com:first-gone')).toBe(false);
+    expect(await kept(w.store, 'lichess:second-gone')).toBe(false);
+    expect(h.posted).toHaveLength(said);
+  });
+
+  it('are deleted even when no lookup came first', async () => {
+    const w = world();
+    const h = w.host();
+    await keep(w.store, 'chess.com:gone');
+    h.send({ type: 'drop', keys: ['chess.com:gone'] });
+    await w.clock.runAll();
+    expect(await kept(w.store, 'chess.com:gone')).toBe(false);
+    expect(h.posted).toEqual([]);
+  });
+
+  it('never include the career showing, whose report can still be drawn in full', async () => {
+    const w = world({ chessCom: mockPlayers(API) });
+    const h = w.host();
+    await lookUp(w, h, 1, [C300]);
+    await keep(w.store, 'chess.com:gone');
+    h.send({ type: 'drop', keys: [KEY, 'chess.com:gone'] });
+    await w.clock.runAll();
+    expect((await w.store.months(KEY)).size).toBe(12);
+    expect(await w.store.account(KEY)).toBeDefined();
+    expect(await kept(w.store, 'chess.com:gone')).toBe(false);
+    h.send({ type: 'view', id: 1, f: ALL, now: w.clock.time });
+    expect(reports(h.posted).at(-1)).toMatchObject({ final: true, games: 300 });
+  });
+});
+
+describe('the sample report', () => {
+  it('is written on the spot through the chess.com source, says so while it builds, and offers no way to add an account', async () => {
+    const w = world();
+    const h = w.sampleHost();
+    await lookUp(w, h, 1, [onChessCom('sample player')]);
+    const loading = strips(h.posted).filter((s) => s.phase === 'loading');
+    expect(loading[0]).toMatchObject({ title: 'Building the sample report', line: 'Writing the games…' });
+    expect(loading.every((s) => s.note.endsWith('Nothing is downloaded from chess.com.'))).toBe(true);
+    expect(w.requests.every((r) => r.url.startsWith(`${API}/player/sample%20player`))).toBe(true);
+    const last = reports(h.posted).at(-1)!;
+    expect(last.final).toBe(true);
+    expect(last.who).not.toContain('id="add-open"');
+    expect(strips(h.posted).at(-1)).toMatchObject({ phase: 'done' });
+    // A real career's report offers one.
+    const real = world({ chessCom: mockPlayers(API) });
+    const mine = real.host();
+    await lookUp(real, mine, 1, [C300]);
+    expect(reports(mine.posted).at(-1)!.who).toContain('id="add-open"');
+  });
+
+  it('is written afresh for the clock of each lookup', async () => {
+    const w = world();
+    const h = w.sampleHost();
+    await lookUp(w, h, 1, [onChessCom('sample player')]);
+    await w.clock.advance(7 * 86400 * 1000);
+    await lookUp(w, h, 2, [onChessCom('sample player')]);
+    expect(h.nows).toEqual([NOW, NOW + 7 * 86400 * 1000]);
+    const [a, b] = [reports(h.posted, 1).at(-1)!, reports(h.posted, 2).at(-1)!];
+    expect(b.games).toBe(a.games);
+  });
+});
+
+describe('a message that is not for the host', () => {
+  it('"gone", which the loader worker answers itself, changes nothing here', async () => {
+    const w = world();
+    const h = w.host();
+    h.send({ type: 'gone', tabs: ['a-tab'] });
+    await w.clock.runAll();
+    expect(h.posted).toEqual([]);
+    expect(h.nows).toEqual([]);
   });
 });
