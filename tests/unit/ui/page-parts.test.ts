@@ -317,3 +317,20 @@ describe("the app's script never arrives", () => {
     expect(page.errors).toEqual([]);
   });
 });
+
+describe("the engine's worker fails after it has loaded", () => {
+  it('ends the check with "Try again", which starts the engine afresh and checks the losses', async () => {
+    const page = await opened({ url: `${SITE}?u=${U300}`, engine: 'crashes' });
+    await act(page, (p) => ui.choose(p, '#eng-n', '5'));
+    await act(page, (p) => ui.click(p, '#eng-go'));
+    expect(text(page, '#eng')).toBe('Engine check stopped. The engine crashed in this browser.Try again');
+    expect(page.engine.started).toHaveLength(1);
+    expect(page.engine.stopped).toBe(1);
+    // The next worker answers.
+    page.engine.mode = 'ok';
+    await act(page, (p) => ui.click(p, '#eng-go'));
+    expect(page.engine.started).toHaveLength(2);
+    expect(text(page, '#eng .facts li')).toMatch(/in 10 losses\)$/);
+    expect(page.errors).toEqual([]);
+  });
+});

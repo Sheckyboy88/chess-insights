@@ -4,11 +4,13 @@
 import { describe, expect, it } from 'vitest';
 import {
   createEngine,
+  ENGINE_CRASHED,
   ENGINE_FILE,
   ENGINE_LOAD_MS,
   type Engine,
   type EngineWorker,
 } from '../../../src/engine/engine.ts';
+import { settle } from '../../support/clock.ts';
 
 interface FakeWorker extends EngineWorker {
   sent: string[];
@@ -316,5 +318,75 @@ describe('asking about a position', () => {
     const p = b.engine.evalPos([], 12);
     w.say('bestmove e2e4');
     expect(await p).toBe(0);
+  });
+});
+
+describe('an engine whose worker fails after it has loaded', () => {
+  /** What became of an answer so far: 'waiting', 'answered', or the words it failed with. */
+  const watch = (p: Promise<unknown>): (() => string) => {
+    let now = 'waiting';
+    p.then(
+      () => (now = 'answered'),
+      (e: unknown) => (now = e instanceof Error ? e.message : `not an error: ${String(e)}`),
+    );
+    return () => now;
+  };
+
+  it('fails the position it was asked about, stops the worker, and keeps the browser from reporting the error twice', async () => {
+    const { b, w } = await loaded();
+    const answer = watch(b.engine.evalPos(['e2e4'], 12));
+    let prevented = 0;
+    w.onerror!({ preventDefault: () => prevented++ });
+    await settle();
+    expect(answer()).toBe(ENGINE_CRASHED);
+    expect(ENGINE_CRASHED).toBe('The engine crashed in this browser.');
+    expect(prevented).toBe(1);
+    expect(w.dead).toBe(true);
+    expect(b.engine.loaded).toBe(false);
+  });
+
+  it('says so to whatever it is asked next, until it is loaded again', async () => {
+    const { b, w } = await loaded();
+    w.onerror!({});
+    expect(() => b.engine.newGame()).toThrow(ENGINE_CRASHED);
+    const answer = watch(b.engine.evalPos([], 12));
+    await settle();
+    expect(answer()).toBe(ENGINE_CRASHED);
+    expect(w.sent).toEqual([]);
+  });
+
+  it('starts a new worker the next time it is loaded, which answers as the first did', async () => {
+    const { b, w } = await loaded();
+    w.onerror!({});
+    const again = b.engine.load();
+    expect(b.workers).toHaveLength(2);
+    const fresh = b.workers[1];
+    expect(fresh.sent).toEqual(['uci']);
+    fresh.say('uciok');
+    fresh.say('readyok');
+    await again;
+    expect(b.engine.loaded).toBe(true);
+    b.engine.newGame();
+    const p = b.engine.evalPos(['e2e4'], 12);
+    fresh.say('info depth 12 score cp -40 pv e7e5');
+    fresh.say('bestmove e7e5');
+    expect(await p).toBe(40);
+    expect(w.sent).toEqual([]);
+    // An error that the first worker raises late is not taken for the new worker's.
+    w.onerror!({});
+    expect(b.engine.loaded).toBe(true);
+    expect(fresh.dead).toBe(false);
+  });
+
+  it('copes with a failed worker that cannot be stopped', async () => {
+    const { b, w } = await loaded();
+    w.terminate = () => {
+      throw new Error('already gone');
+    };
+    const answer = watch(b.engine.evalPos([], 12));
+    w.onerror!({});
+    await settle();
+    expect(answer()).toBe(ENGINE_CRASHED);
+    expect(b.engine.loaded).toBe(false);
   });
 });

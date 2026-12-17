@@ -241,8 +241,9 @@ export class Network {
 /**
  * ok: every worker answers. silent: none ever does. error: each fails as it starts.
  * throws: a worker cannot even be made. first-fails: the first worker fails and later ones answer.
+ * crashes: each starts, and fails when it is asked to search a position.
  */
-export type EngineMode = 'ok' | 'silent' | 'error' | 'throws' | 'first-fails';
+export type EngineMode = 'ok' | 'silent' | 'error' | 'throws' | 'first-fails' | 'crashes';
 
 export interface FakeWorker {
   onmessage: ((e: { data: unknown }) => void) | null;
@@ -318,6 +319,10 @@ export class EngineRoom {
           say(['Stockfish 18 lite (fake)', 'id name Fake', 'option name Hash', 'uciok'], 30);
         else if (line === 'isready') say(['readyok'], 5);
         else if (line.startsWith('position')) position = line;
+        else if (line.startsWith('go') && mode === 'crashes')
+          later(() => {
+            if (alive) worker.onerror?.({ preventDefault: () => undefined });
+          }, 3);
         else if (line.startsWith('go')) {
           const score = fakeScore(position);
           say(
