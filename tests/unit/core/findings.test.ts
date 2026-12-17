@@ -259,6 +259,18 @@ describe('the rating', () => {
     );
   });
 
+  it('names no kind of game when the games have none, as a file from over the board, and leaves no blank where one goes', () => {
+    expect(said(plain({ rating: rating({ cls: '' }) }))).toContain(
+      "Your peak was 1540 in Jun 2026; you're at 1493 now.",
+    );
+    expect(said(plain({ rating: rating({ cls: '', now: 1540 }) }))).toContain(
+      "You're at your peak right now: 1540.",
+    );
+    expect(said(plain({ rating: rating({ cls: '', site: 'file', now: 1540 }) }))).toContain(
+      "In the PGN files, you're at your peak right now: 1540.",
+    );
+  });
+
   it('weighs and places a rating that names its site as it does any other', () => {
     expect(kinds(plain({ rating: rating({ site: 'Lichess' }) }))).toEqual(['base', 'rating']);
     expect(kinds(plain({ rating: rating({ site: 'Lichess', n: 19 }) }))).toEqual(['base']);
