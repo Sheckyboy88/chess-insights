@@ -907,20 +907,32 @@ describe('a browser that will not keep anything', () => {
     );
   });
 
-  it('gives a store in memory when indexedDB throws as it is touched or opened', async () => {
+  it('gives a store in memory when indexedDB throws as it is touched or opened, and asks it once only', async () => {
+    // A browser that refuses is asked once: every read and write after it goes to memory.
+    let touched = 0;
     const refusing = {
       get indexedDB(): IDBFactory {
+        touched++;
         throw new DOMException('The operation is insecure.', 'SecurityError');
       },
       IDBKeyRange,
     };
-    await inMemory(await openStore(refusing));
+    const first = await openStore(refusing);
+    await inMemory(first);
+    await first.set('breaker|chess.com', { until: 9, why: 'server' });
+    expect(await first.get('breaker|chess.com')).toEqual({ until: 9, why: 'server' });
+    expect(touched).toBe(1);
+    let opened = 0;
     const throwing = {
       open: () => {
+        opened++;
         throw new DOMException('The operation is insecure.', 'SecurityError');
       },
     } as unknown as IDBFactory;
-    await inMemory(await openStore({ indexedDB: throwing, IDBKeyRange }));
+    const second = await openStore({ indexedDB: throwing, IDBKeyRange });
+    await inMemory(second);
+    expect(await keys(second, ME)).toEqual(['2024/03']);
+    expect(opened).toBe(1);
   });
 
   it('gives a store in memory when the database fails to open, as in a private window', async () => {

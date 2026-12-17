@@ -129,6 +129,37 @@ describe('a lookup', () => {
     });
   });
 
+  it('names an account by the name that was typed when its profile gives none', async () => {
+    // The profile has no username, so the line above the report names the account as the visitor
+    // typed it, while its games load and once they are in, and so does the report's heading.
+    const nameless: MockPlayer = {
+      user: 'no-name-given',
+      username: 'No-Name-Given',
+      naming: 'fixture',
+      written: {
+        profile: { joined: 1_600_000_000 },
+        months: new Map([
+          [
+            '2026/11',
+            [
+              archiveGame(1, '2026/11', {
+                white: { username: 'No-Name-Given', rating: 1200, result: 'win' },
+              }),
+            ],
+          ],
+        ]),
+      },
+    };
+    const w = world({ chessCom: [nameless] });
+    const h = w.host();
+    await lookUp(w, h, 1, [onChessCom('no-name-given')]);
+    const seen = strips(h.posted);
+    expect(seen[0].title).toBe('Loading games for no-name-given');
+    expect(seen.at(-1)).toMatchObject({ phase: 'done', line: '1 game from 2026.' });
+    expect(reports(h.posted).at(-1)).toMatchObject({ final: true, games: 1 });
+    expect(reports(h.posted).at(-1)!.who).toContain('no-name-given');
+  });
+
   it("is given surroundings made for the visitor's clock, once for each lookup", async () => {
     const w = world({ chessCom: mockPlayers(API) });
     const h = w.host();
