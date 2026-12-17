@@ -98,6 +98,27 @@ function mockApiServer(): Plugin {
 }
 
 /**
+ * Vite wraps every import() in a helper, `__vitePreload`, that first fetches the stylesheets and
+ * shared scripts the imported file needs. The career section needs neither: it carries its
+ * stylesheet inside its script and shares only the page's own script, which is already there.
+ * Given nothing to fetch, the helper only imports, and its 3 KB (about 1 KB compressed) would be
+ * part of every first visit. So the build gives it one line that only imports. Vite's own
+ * helper is a module with this name, and a plugin that runs before Vite's may answer for it.
+ * `tests/build/dist.test.ts` checks that the list of files to fetch first is still empty,
+ * which is what makes one line enough, and that the line is what the page carries.
+ */
+function importWithoutHelper(): Plugin {
+  const HELPER = '\0vite/preload-helper.js';
+  return {
+    name: 'chess-insights:import-without-helper',
+    apply: 'build',
+    enforce: 'pre',
+    resolveId: (id) => (id === HELPER ? id : null),
+    load: (id) => (id === HELPER ? 'export const __vitePreload = (load) => load();' : null),
+  };
+}
+
+/**
  * The browsers the old page ran in. It needs ResizeObserver (Chrome 64, Firefox 69,
  * Safari 13.1), AbortController (Chrome 66) and object spread, which gives these versions.
  * Vite's default would raise that floor.
@@ -116,7 +137,7 @@ export default defineConfig(({ command }) => ({
   // The site lives under /chess-insights/ on GitHub Pages, and may move: relative addresses work anywhere.
   base: './',
   publicDir: 'public',
-  plugins: [page(), versionStamp(), mockApiServer()],
+  plugins: [importWithoutHelper(), page(), versionStamp(), mockApiServer()],
   define: {
     // `npm run dev` talks to the mock API. LIVE_API=1 points it at chess.com, for use on a personal machine only.
     'import.meta.env.VITE_API_BASE': JSON.stringify(apiBase(command, process.env.LIVE_API)),

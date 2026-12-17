@@ -182,7 +182,7 @@ Left by step 2. Delete each note once it is dealt with.
 
 ## Notes for step 3, from the career section
 
-- **The first visit has about 0.5 KB left.** The page, its stylesheet, its script and the loading worker came to 31,528 bytes compressed of the 32,000 that `tests/build/dist.test.ts` allows, after the career section added its wiring to `src/ui/app.ts`. A change to the page's own script that needs more has to move something out of it or ask the owner to raise the limit.
+- **The first visit has about 1.4 KB left.** The page, its stylesheet, its script and the loading worker came to 30,540 bytes compressed of the 32,000 that `tests/build/dist.test.ts` allows, after the career section added its wiring to `src/ui/app.ts` (30,048 before it). Vite's helper around `import()` would have added another 983 bytes, so the build gives it one line (`importWithoutHelper` in `vite.config.ts`); a second `import()` keeps that line as long as it too is given nothing to fetch first. A change to the page's own script that needs more has to move something out of it or ask the owner to raise the limit.
 - **The career section is drawn from `renderBody()`**, with the games the filters keep and all the player's games, and its script is fetched in `start()`. A new loader that hands the page its games another way should keep both calls.
 
 ## Notes for step 4

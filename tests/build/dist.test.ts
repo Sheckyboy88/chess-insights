@@ -203,6 +203,11 @@ describe('what the scripts can reach', () => {
     expect(read(MAIN)).toContain(
       `__vitePreload(()=>import(\`./${CAREER.replace('assets/', '')}\`),[],import.meta.url)`,
     );
+    // Given nothing to fetch, the helper only imports, so the build gives it one line that
+    // does only that (vite.config.ts). Vite's own helper is about 1 KB compressed.
+    expect(read(MAIN).match(/__vitePreload=/g)).toEqual(['__vitePreload=']);
+    expect(read(MAIN)).toContain('__vitePreload=load=>load()');
+    expect(read(MAIN)).not.toMatch(/modulepreload|relList|preloadError|csp-nonce/);
     // The section's script asks for the page's script and for nothing else.
     const asks = [...read(CAREER).matchAll(/(?:\bfrom|\bimport)\s*\(?\s*["'`]([^"'`]+)["'`]/g)].map(
       (m) => m[1],
