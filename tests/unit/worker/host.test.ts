@@ -484,6 +484,34 @@ describe('resuming', () => {
     expect(reports(h.posted, 2).at(-1)).toMatchObject({ final: true, games: 300 });
   });
 
+  it('asked for again while it loads, by "Try again", starts again and asks a site that said to wait', async () => {
+    // chess.com refuses at once; Lichess goes on sending games for eight seconds.
+    const w = world({
+      chessCom: [like300('refused-player', (what) => (what === 'month' ? 403 : null))],
+      lichess: lichessPlayers(),
+      every: 10,
+    });
+    const h = w.host();
+    const career = [onChessCom('refused-player'), L800];
+    h.send(open(1, career, NOW));
+    await w.clock.advanceTo(NOW + 3000);
+    expect(paths(w.requests).filter((p) => p.startsWith('/player/'))).toEqual(
+      askedFor('refused-player', ['2026/12']),
+    );
+    expect(strips(h.posted).at(-1)!.phase).toBe('loading');
+    const asked = w.requests.length;
+    h.send(open(2, career, w.clock.time, { force: true }));
+    await w.clock.runAll();
+    expect(h.nows).toEqual([NOW, NOW + 3000]);
+    expect(paths(w.requests, asked).filter((p) => p.startsWith('/player/'))).toEqual(
+      askedFor('refused-player', ['2026/12']),
+    );
+    expect(strips(h.posted, 2).at(-1)).toMatchObject({
+      phase: 'trouble',
+      title: "chess.com refused this browser's requests",
+    });
+  });
+
   it('asked for just after a stop, before the stopped lookup has wound down, starts again', async () => {
     const w = world({ chessCom: mockPlayers(API), latency: 500 });
     const h = w.host();
