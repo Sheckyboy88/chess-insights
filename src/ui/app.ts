@@ -226,6 +226,12 @@ export function startApp(env: AppEnv): void {
    * above the report while lookup `id` loads.
    */
   let signNote: { id: number; text: string } | null = null;
+  /**
+   * The worker that loads games has said it is ready. Until then its connection holds what is
+   * sent to it, and takes back a lookup that is stopped meanwhile (src/worker/connect.ts), which
+   * the worker then never hears of. A worker that fails is started afresh by the next message.
+   */
+  let ready = false;
 
   // ---------- the worker ----------
   const onMessage =
@@ -252,7 +258,10 @@ export function startApp(env: AppEnv): void {
         return;
       }
       if (m.type === 'ready') {
-        if (!sample && m.tab) mine.push(m.tab);
+        if (!sample) {
+          ready = true;
+          if (m.tab) mine.push(m.tab);
+        }
         return;
       }
       // A file being read to add to the report says only what became of it, next to the form.
@@ -295,6 +304,7 @@ export function startApp(env: AppEnv): void {
   const onFailure =
     (sample: boolean) =>
     (why: string): void => {
+      if (!sample) ready = false;
       const message = why || PART_MISSING;
       for (const [id, w] of waiting)
         if (w.sample === sample) {
@@ -1084,11 +1094,18 @@ export function startApp(env: AppEnv): void {
     if (!t) return;
     if ((t.id === 'cancel' || t.id === 'strip-cancel') && look && !look.ended) {
       look.send({ type: 'stop', id: look.id });
-      if (!look.strip) showStatus(doc, stoppedHtml());
+      if (!look.strip) {
+        showStatus(doc, stoppedHtml());
+        // A lookup the worker has not heard of is taken back, and no line with "Resume" will come:
+        // nothing on the page can use a Lichess sign-in.
+        if (!ready) giveBack();
+      }
     } else if (t.id === 'cancel' && !look && signingIn.size) {
       // Stopped while the Lichess sign-in is being finished: the report it was for is not opened,
-      // and a token that arrives after this is given back to Lichess (see signedIn).
+      // and a token that arrives after this is given back to Lichess (see signedIn), as is one the
+      // tab held from before.
       signingIn.clear();
+      giveBack();
       showStatus(doc, stoppedHtml());
     } else if (t.id === 'strip-resume' && look) start(look.career, look.sample, { keep: true });
     else if (t.id === 'strip-try' && look) start(look.career, look.sample, { keep: true, force: true });
@@ -1201,6 +1218,8 @@ export function startApp(env: AppEnv): void {
       session.set(PKCE_KEY, null);
       if (returned(env.location.search)) setAddress('');
     }
+    // "Cancel" was pressed: the page says "Stopped", and nothing on it can use a Lichess sign-in.
+    if (!look) giveBack();
     return;
   }
   if (back && finishSignIn(back)) return;
