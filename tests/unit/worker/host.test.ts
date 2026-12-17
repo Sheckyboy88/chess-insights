@@ -3,12 +3,20 @@
 // stop a lookup part-way, let time pass, or reload the page, and see what is asked again and what
 // is said.
 
+import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
 import { describe, expect, it } from 'vitest';
 import type { ArchiveGame } from '../../../src/core/types.ts';
 import type { Account } from '../../../src/data/accounts.ts';
 import { PAUSE_MS, pauseOn } from '../../../src/data/breaker.ts';
 import type { EngineGame, FromWorker } from '../../../src/data/protocol.ts';
-import { memoryStore, type Store } from '../../../src/data/store.ts';
+import {
+  DB_NAME,
+  DB_VERSION,
+  lazyStore,
+  memoryStore,
+  openStore,
+  type Store,
+} from '../../../src/data/store.ts';
 import { lichessPlayers, mockPlayers } from '../../../src/fixtures/dev-server.ts';
 import type { MockPlayer } from '../../../src/fixtures/mock-api.ts';
 import { pkceChallenge, type LichessReply } from '../../../src/fixtures/mock-lichess.ts';
@@ -19,6 +27,7 @@ import {
   API,
   cardTitles,
   headline,
+  keptStore,
   LICHESS,
   like300,
   NOW,
@@ -722,6 +731,103 @@ describe('a reload', () => {
       games: await gamesIn(w.store, KEY, MONTHS.slice(0, 4)),
     });
     expect(strips(h.posted).find((s) => s.say)?.note).toBe('4 months were already in this browser.');
+  });
+});
+
+describe('a browser that keeps nothing', () => {
+  // Where the database cannot be used (a private window, site data turned off, a newer release
+  // that has it), the loader worker's store keeps everything in memory, and says so (`kept`). The
+  // footer says that the games looked up are kept in the browser, so the report says they are not.
+  const SAID = "This browser isn't keeping these games, so the next visit downloads them again.";
+  /** The note under a report that says so, as text: '' when there is none. Throws when it is there twice. */
+  const notKept = (r: { body: string }): string => {
+    const found = [...r.body.matchAll(/<p class="warn" id="not-kept">(.*?)<\/p>/g)];
+    if (found.length > 1) throw new Error('The report says it twice.');
+    return plain(found[0]?.[1] ?? '');
+  };
+
+  it('says once, under every report, while games arrive and once they are in, that it is not keeping them, so the next visit downloads them again', async () => {
+    const w = world({ chessCom: mockPlayers(API), store: memoryStore() });
+    const h = w.host();
+    await lookUp(w, h, 1, [C300]);
+    const all = reports(h.posted);
+    expect(all[0].final).toBe(false);
+    expect(all.at(-1)!.final).toBe(true);
+    expect(all.map(notKept)).toEqual(all.map(() => SAID));
+    // Under the headline, the tiles and what is missing, above the cards.
+    const body = all.at(-1)!.body;
+    expect(body.indexOf('id="not-kept"')).toBeGreaterThan(body.indexOf('<div class="kpis">'));
+    expect(body.indexOf('id="not-kept"')).toBeLessThan(body.indexOf('<div class="grid">'));
+    // And when the filters change.
+    h.send({ type: 'view', id: 1, f: { ...ALL, rated: true }, now: w.clock.time });
+    await w.clock.runAll();
+    expect(reports(h.posted)).toHaveLength(all.length + 1);
+    expect(notKept(reports(h.posted).at(-1)!)).toBe(SAID);
+  });
+
+  it('says nothing of it where the browser keeps the games', async () => {
+    const w = world({ chessCom: mockPlayers(API), store: keptStore() });
+    const h = w.host();
+    await lookUp(w, h, 1, [C300]);
+    expect(w.store.kept).toBe(true);
+    const all = reports(h.posted);
+    expect(all.at(-1)!.final).toBe(true);
+    expect(all.map(notKept)).toEqual(all.map(() => ''));
+  });
+
+  it('says nothing of it in the sample report, which keeps nothing by design', async () => {
+    const w = world();
+    const h = w.sampleHost();
+    await lookUp(w, h, 1, [onChessCom('sample player')]);
+    const all = reports(h.posted);
+    expect(all.at(-1)!.final).toBe(true);
+    expect(all.map(notKept)).toEqual(all.map(() => ''));
+  });
+
+  it('says it from the next drawing on when the database is lost part-way, as when a newer release takes it over', async () => {
+    let kept = true;
+    const store: Store = {
+      ...memoryStore(),
+      get kept() {
+        return kept;
+      },
+    };
+    const w = world({ chessCom: mockPlayers(API), store, latency: 500 });
+    const h = w.host();
+    h.send(open(1, [C300], NOW));
+    for (let i = 0; i < 1000 && !reports(h.posted).length; i++) await w.clock.step();
+    // The store has turned to memory: a newer release asked for the database, or the browser closed it.
+    kept = false;
+    await w.clock.runAll();
+    const all = reports(h.posted);
+    expect(notKept(all[0])).toBe('');
+    expect(notKept(all.at(-1)!)).toBe(SAID);
+  });
+
+  it('is said as the loader worker opens its database: not at all where it opens, and under the report where a newer release has it', async () => {
+    /** The notes of a lookup, with the store made as src/worker/loader.worker.ts makes it: handed out before the database has answered. */
+    const notes = async (idb: IDBFactory): Promise<string[]> => {
+      const store = lazyStore(openStore({ indexedDB: idb, IDBKeyRange }));
+      // Until the database answers, the store says it keeps.
+      expect(store.kept).toBe(true);
+      const w = world({ chessCom: mockPlayers(API), store });
+      const h = w.host();
+      await lookUp(w, h, 1, [C300]);
+      expect(reports(h.posted).at(-1)!.final).toBe(true);
+      return [...new Set(reports(h.posted).map(notKept))];
+    };
+    expect(await notes(new IDBFactory())).toEqual(['']);
+    // A newer release has upgraded the database, which this one then cannot open.
+    const taken = new IDBFactory();
+    await new Promise<void>((res, rej) => {
+      const rq = taken.open(DB_NAME, DB_VERSION + 1);
+      rq.onsuccess = () => {
+        rq.result.close();
+        res();
+      };
+      rq.onerror = () => rej(rq.error ?? new Error('The database did not open.'));
+    });
+    expect(await notes(taken)).toEqual([SAID]);
   });
 });
 
@@ -1784,6 +1890,26 @@ describe('a PGN file', () => {
     expect(paths(w.requests)).toEqual(askedFor(P300, MONTHS));
     expect(reports(h.posted, 2).at(-1)).toMatchObject({ final: true, games: 302 });
     expect(strips(h.posted, 2)[0].title).toBe('Loading games for a PGN file and synthetic-player-300-games');
+  });
+
+  it('alone, in a browser that keeps nothing, says nothing of downloading its games again: they were never downloaded', async () => {
+    const w = world({ store: memoryStore() });
+    const h = w.host();
+    const account = (await read(w, h, TWO, 'games.pgn'))!;
+    await lookUp(w, h, 2, [account]);
+    const all = reports(h.posted, 2);
+    expect(all.at(-1)).toMatchObject({ final: true, games: 2 });
+    expect(all.filter((r) => r.body.includes('id="not-kept"'))).toEqual([]);
+  });
+
+  it('beside a chess.com account, in a browser that keeps nothing, says that the next visit downloads the games again', async () => {
+    const w = world({ chessCom: mockPlayers(API), store: memoryStore() });
+    const h = w.host();
+    const account = (await read(w, h, TWO, 'games.pgn'))!;
+    await lookUp(w, h, 2, [account, C300]);
+    expect(reports(h.posted, 2).at(-1)!.body).toContain(
+      `<p class="warn" id="not-kept">This browser isn't keeping these games, so the next visit downloads them again.</p>`,
+    );
   });
 
   /** Move the clock on until the host has said what became of the file read under `id`. */

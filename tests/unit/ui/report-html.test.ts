@@ -927,6 +927,21 @@ describe('the whole report', () => {
     );
   });
 
+  it('says in a note of its own, under the note of what is missing and above the cards, that this browser is not keeping the games, only when it is not', () => {
+    const said =
+      '<p class="warn" id="not-kept">This browser isn\'t keeping these games, so the next visit downloads them again.</p>';
+    expect(view().html).not.toContain('not-kept');
+    expect(view({ notKept: false, variants: 2 }).html).not.toContain('not-kept');
+    expect(view({ notKept: true }).html).toContain(`</div>${said}<div class="grid">`);
+    expect(view({ notKept: true, variants: 2 }).html).toContain(
+      `<p class="warn">2 variant games (like Chess960) are left out. </p>${said}<div class="grid">`,
+    );
+    // While games arrive too: it is true of the whole visit.
+    expect(view({ notKept: true, partial: true }).html).toContain(`</div>${said}<div class="grid">`);
+    // With no game to show there is no report, and no note under it.
+    expect(view({ notKept: true, F: [] }).html).toBe(noGamesHtml());
+  });
+
   it('leads, while games are still arriving, with a headline that draws no conclusion, and lists no finding', () => {
     expect(PARTIAL_HEADLINE).toBe('Findings come once every game is in.');
     const partial = view({ partial: true }).html;
