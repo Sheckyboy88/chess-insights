@@ -1252,6 +1252,18 @@ describe('signing in to Lichess', () => {
     );
   });
 
+  it('is offered for one Lichess account at a time, by its name: in a report of two, the first while it loads, and then the next', async () => {
+    // The page shows the name, so that a visitor whose own account is the second is not asked,
+    // in words that name no one, to sign in for the other player.
+    const w = world({ lichess: lichessPlayers(), every: 40 });
+    const h = w.host();
+    const other = onLichess('synthetic-lichess-two-playing');
+    h.send(open(1, [other, L800], w.clock.time));
+    await w.clock.runAll();
+    const offers = strips(h.posted, 1).map((s) => s.signIn);
+    expect(offers.filter((name, i) => name !== offers[i - 1])).toEqual(['', other.name, L800.name, '']);
+  });
+
   it('goes with the requests for the account it was signed in for, and with no other player’s', async () => {
     const w = world({ lichess: lichessPlayers() });
     const h = w.host();

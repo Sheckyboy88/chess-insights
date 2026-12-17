@@ -890,6 +890,20 @@ describe('the line above the report', () => {
     expect(p.strip().sign).toBeNull();
   });
 
+  it('names the account the sign-in is for, in the offer and in the name of its button, written as text', () => {
+    const p = started('?l=ben&l=carol');
+    p.loader.say(strip(1, { title: 'Loading games for ben and carol', signIn: 'carol' }));
+    expect(p.el('#strip-sign').textContent).toBe(
+      'Is carol your Lichess account? Lichess sends a player their own games faster once they sign in. Sign in with Lichess',
+    );
+    // A screen reader that goes from button to button hears whose sign-in it is, after the words shown.
+    expect(p.el('#sign-in').getAttribute('aria-label')).toBe('Sign in with Lichess as carol');
+    p.loader.say(strip(1, { title: 'Loading games for ben and carol', signIn: '<i>ben</i>' }));
+    expect(p.el('#strip-sign').querySelector('i')).toBeNull();
+    expect(p.el('#strip-sign').textContent).toContain('Is <i>ben</i> your Lichess account?');
+    expect(p.el('#sign-in').getAttribute('aria-label')).toBe('Sign in with Lichess as <i>ben</i>');
+  });
+
   it('is put away when a new lookup starts, and the status says what is being looked up', () => {
     const p = started('?u=anna');
     p.loader.say(strip(1, { done: 3, total: 12 }));
@@ -2357,6 +2371,22 @@ describe('signing in with Lichess', () => {
     expect(kept.verifier).toMatch(/^[A-Za-z0-9_-]{64}$/);
     expect(kept.state).toMatch(/^[A-Za-z0-9_-]{24}$/);
     expect(kept.state).not.toBe(kept.verifier.slice(0, 24));
+  });
+
+  it('signs in for the account the offer names, which in a report of two Lichess accounts may be either', async () => {
+    // The worker offers one account at a time, the first of the two while it loads: a visitor
+    // whose own account is the second reads whose sign-in it is before pressing.
+    const p = started('?l=ben&l=carol');
+    for (const name of ['ben', 'carol']) {
+      p.loader.say(strip(1, { title: 'Loading games for ben and carol', signIn: name }));
+      expect(p.el('#strip-sign').textContent).toContain(`Is ${name} your Lichess account?`);
+      expect(p.el('#sign-in').getAttribute('aria-label')).toBe(`Sign in with Lichess as ${name}`);
+    }
+    p.click('#sign-in');
+    await settle();
+    await settle();
+    expect(new URL(p.navigated[0]).searchParams.get('username')).toBe('carol');
+    expect((JSON.parse(p.window.sessionStorage.getItem(PKCE_KEY)!) as Pending).name).toBe('carol');
   });
 
   it('back from Lichess, asks the worker for a token, and opens the report with it', () => {

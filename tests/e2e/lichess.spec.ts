@@ -236,10 +236,11 @@ test.describe('signing in with Lichess', () => {
     const name = LICHESS_USERS[800];
     const release = holdExport(net);
     await page.goto(`${NEW}?l=${name}`);
+    // The offer names the account its button signs in for, and so does the button's name.
     await expect(page.locator('#strip-sign')).toContainText(
-      'Is this your Lichess account? Lichess sends a player their own games faster once they sign in.',
+      `Is ${name} your Lichess account? Lichess sends a player their own games faster once they sign in.`,
     );
-    await page.locator('#sign-in').click();
+    await page.getByRole('button', { name: `Sign in with Lichess as ${name}`, exact: true }).click();
     // The page went to Lichess's consent screen, and the stand-in said yes and sent it back.
     await page.waitForURL(/[?&]code=/);
     release();

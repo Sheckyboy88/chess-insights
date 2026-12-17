@@ -584,6 +584,10 @@ export function startApp(env: AppEnv): void {
     const signHad = doc.activeElement?.id === 'sign-in';
     sign.hidden = !s.signIn;
     sign.dataset.name = s.signIn;
+    // The offer names the account its button signs in for, which in a report of two Lichess
+    // accounts may be the other player's: in its words, and in the button's name.
+    $('#sign-name')!.textContent = s.signIn;
+    $('#sign-in')!.setAttribute('aria-label', `Sign in with Lichess as ${s.signIn}`);
     // The offer goes with the keyboard on its button: the keyboard goes to the line's own button.
     // When the whole line goes, it goes to the top of the report, below.
     if (sign.hidden && signHad && !box.hidden)
