@@ -395,7 +395,8 @@ export function startApp(env: AppEnv): void {
     state.rating = m.rating;
     state.final = m.final;
     if (m.rating) drawRating();
-    if (m.final) {
+    // The first final report ends the lookup. Drawn again for a filter, it is the same lookup.
+    if (m.final && !look!.ended) {
       look!.ended = true;
       env.log(`[CI] ${m.games} games in ${((env.now() - look!.asked) / 1000).toFixed(1)}s`);
       if (!state.sample) rememberCareer(state.career);
