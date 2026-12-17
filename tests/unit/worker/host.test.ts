@@ -184,6 +184,8 @@ describe('a lookup', () => {
   });
 
   it('draws the report again at most every two seconds while months arrive, and once more, in full, when the last is in', async () => {
+    // Two seconds, as this title says: the spacing below is measured in REDRAW_MS.
+    expect(REDRAW_MS).toBe(2000);
     const w = world({ chessCom: mockPlayers(API), latency: 500 });
     const h = w.host();
     await lookUp(w, h, 1, [C300]);
