@@ -16,6 +16,7 @@ import {
   LOOK_MS,
   Paused,
   type Answer,
+  type Client,
   type ClientDeps,
   type Fetch,
   type FetchInit,
@@ -1181,6 +1182,53 @@ describe('the lease, between two tabs of one browser', () => {
       [PROFILE, 40_000 + LOOK_MS],
     ]);
     expect(asked.value).toBe(PROFILE);
+  });
+
+  it('renews before it asks again when a renewal is overdue, as in a tab the browser held still during a wait, so that it never asks while another tab does', async () => {
+    const { clock, a, b } = await tabs();
+    // The browser holds tab A still from 5.5 s to 30 s: its timers due in that time fire at 30 s,
+    // in the order they were set.
+    const still: ClientDeps['sleep'] = (ms, signal) =>
+      clockSleep(clock)(clock.time + ms > 5500 ? Math.max(ms, 30_000 - clock.time) : ms, signal);
+    const asking: { tab: string; from: number; to?: number }[] = [];
+    const tab = (store: Store, name: string, sleep: ClientDeps['sleep'], latency: number): Client => {
+      let n = 0;
+      return createClient({
+        fetch: (url, init) =>
+          new Promise((res, rej: (e: Error) => void) => {
+            const r: { tab: string; from: number; to?: number } = { tab: name, from: clock.time };
+            asking.push(r);
+            // Tab A's first answer is a 503.
+            const status = name === 'tab-a' && ++n === 1 ? 503 : 200;
+            const id = clock.setTimeout(() => {
+              r.to = clock.time;
+              res(status === 200 ? ok(url) : answer(status));
+            }, latency);
+            init.signal.addEventListener('abort', () => {
+              if (r.to !== undefined) return;
+              clock.clearTimeout(id);
+              r.to = clock.time;
+              rej(new DOMException('The request was stopped.', 'AbortError'));
+            });
+          }),
+        sleep,
+        policy: () => CHESS_COM_POLICY,
+        turn: leaseTurn(store, name, clock.now, sleep),
+      });
+    };
+    // Tab A's 503 comes at 4.9 s, and it waits a second before it asks again: until 30 s.
+    const asked = [watch(tab(a, 'tab-a', still, 4900).json(PROFILE, { signal: live() }), clock)];
+    await clock.advance(1000);
+    // Tab B takes the site once tab A's lease has run out unrenewed, at 20 s, and is answered at 40 s.
+    asked.push(watch(tab(b, 'tab-b', clockSleep(clock), 20_000).json(ARCHIVES, { signal: live() }), clock));
+    await clock.runAll();
+    expect(asked.map((w) => w.value)).toEqual([PROFILE, ARCHIVES]);
+    // At 30 s tab A renews before it asks again, finds that the lease is tab B's, and waits its turn.
+    expect(asking).toEqual([
+      { tab: 'tab-a', from: 0, to: 4900 },
+      { tab: 'tab-b', from: 20_000, to: 40_000 },
+      { tab: 'tab-a', from: 40_000, to: 44_900 },
+    ]);
   });
 
   it('lets the other tab take a lease that has run out, when the tab that held it went quiet', async () => {
