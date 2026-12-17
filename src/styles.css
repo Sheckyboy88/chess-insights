@@ -158,6 +158,7 @@ footer ul{padding-left:20px}
 .sample-note{margin:20px 0 0}
 /* Added in step 3: the site in the form, PGN files, the line above a report while games load, and a report of several accounts. */
 .go select{flex:0 0 auto;font-size:17px;padding:0 12px;min-height:52px;border-radius:12px;border:2px solid transparent;background:#fff;color:#0f1220}
+.go select~input{flex-basis:min(230px,calc(100% - 160px))}
 .note.file label{color:#fff;font-weight:600;text-decoration:underline;cursor:pointer}
 .note.file input:focus+label{outline:3px solid var(--focus);outline-offset:2px}
 .hero.compact .note.file{display:none}
@@ -167,7 +168,7 @@ footer ul{padding-left:20px}
 .strip #strip-sign{display:flex;gap:6px 12px;align-items:center;flex-wrap:wrap}
 .strip #strip-sign[hidden],.add[hidden]{display:none}
 .add{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:4px 0 12px}
-.add input:not([type=file]),.add select{min-height:44px;font-size:16px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:0 10px}
+.add input:not([type=file]),.add select{min-height:44px;font-size:16px;border-radius:10px;border:1px solid var(--mute);background:var(--bg);color:var(--ink);padding:0 10px}
 .add input:not([type=file]){flex:1 1 180px}
 .add label.btn{display:inline-flex;align-items:center}
 .add input[type=file]:focus+label{outline:3px solid var(--focus);outline-offset:2px}

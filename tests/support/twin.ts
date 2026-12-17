@@ -455,9 +455,9 @@ const CHANGED_WORDS: readonly (readonly [now: string, before: string, why: strin
     'The privacy sentence names Lichess, and the statement that the site is not affiliated names it too.',
   ],
   [
-    ' and <a href="https://lichess.org/api" rel="noopener">Lichess\'s API</a>, and is fetched directly by your browser. Every game is kept in your browser, so repeat visits load fast and a finished month is never downloaded twice. A PGN file you read never leaves your browser.',
+    ' and <a href="https://lichess.org/api" rel="noopener">Lichess\'s API</a>, and is fetched directly by your browser. The games you look up are kept in your browser, so repeat visits load fast. A PGN file you read never leaves your browser.',
     ' and is fetched directly by your browser. Finished months are cached in your browser so repeat visits load fast.',
-    'The footer names Lichess, says what the browser now keeps (every game), and that a PGN file stays in the browser.',
+    'The footer names Lichess, says what the browser now keeps (the games looked up, where it kept finished months), and that a PGN file stays in the browser.',
   ],
   [
     'is not affiliated with or endorsed by Chess.com or Lichess.',

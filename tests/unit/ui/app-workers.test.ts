@@ -843,6 +843,15 @@ describe('the line above the report', () => {
     expect(p.el('#say').getAttribute('aria-live')).toBe('polite');
   });
 
+  it('empties what it said when another lookup starts, so that the same words said again are heard again', () => {
+    const p = started('?u=anna');
+    p.loader.say(strip(1, { say: 'First report: 120 games so far.' }));
+    p.submit('ben');
+    expect(p.said()).toBe('');
+    p.loader.say(strip(2, { say: 'First report: 120 games so far.' }));
+    expect(p.said()).toBe('First report: 120 games so far.');
+  });
+
   it('puts what the worker says in as text, never as markup', () => {
     const p = started('?u=anna');
     p.loader.say(
@@ -1308,6 +1317,17 @@ describe('the address', () => {
     await settle();
     expect(p.copied).toEqual([`${SITE}?l=ben&u=anna&x=1#part`]);
     expect(p.el('#copy').textContent).toBe('Link copied');
+    expect(p.said()).toBe('Link copied');
+  });
+
+  it('says, when the report has a PGN file in it, that the link opens the file’s games in this browser only', async () => {
+    const p = started('?u=anna&p=' + FILE);
+    p.loader.say(report(1, [chess('anna'), file()]));
+    p.click('#copy');
+    await settle();
+    expect(p.copied).toEqual([`${SITE}?u=anna&p=${FILE}`]);
+    const words = "Link copied. The file's games open only in this browser.";
+    expect([p.el('#copy').textContent, p.said()]).toEqual([words, words]);
   });
 
   it('is copied as "?sample" for the sample, whatever else it says', async () => {
@@ -1469,12 +1489,39 @@ describe('taking an account out of the report', () => {
     const p = started('?u=anna&l=ben');
     p.loader.say(report(1, [chess('anna'), lichess('ben')]));
     const remove = p.el('button.drop[data-drop="lichess:ben"]');
-    expect(remove.getAttribute('aria-label')).toBe('Take ben on Lichess out of this report');
+    expect(remove.getAttribute('aria-label')).toBe('Remove ben on Lichess from this report');
     remove.click();
     expect(p.loader.sent[1]).toEqual(opening(2, [chess('anna')]));
     expect(p.window.location.search).toBe('?u=anna');
     expect(p.who()).toBe('anna');
     expect(p.status()).toBe('');
+  });
+
+  it('puts the report away when what is left has nothing to draw yet, and the keyboard goes to the line above it', () => {
+    const p = started('?u=anna&l=ben');
+    p.loader.say(strip(1));
+    p.loader.say(report(1, [chess('anna'), lichess('ben')], { final: false }));
+    const remove = p.el('button.drop[data-drop="chess.com:anna"]');
+    remove.focus();
+    remove.click();
+    expect(p.loader.sent[1]).toEqual(opening(2, [lichess('ben')]));
+    p.loader.say(strip(2, { title: 'Loading games for ben' }));
+    // The worker has read what this browser kept of ben, and there is nothing.
+    p.loader.say({ type: 'no-report', id: 2 });
+    expect(p.who()).toBe('');
+    expect(p.focused()).toBe('strip-title');
+    expect(p.strip()).toMatchObject({ shown: true, title: 'Loading games for ben' });
+    // ben's first games bring a report back: ben's.
+    p.loader.say(report(2, [lichess('ben')], { final: false }));
+    expect(p.who()).toBe('ben');
+  });
+
+  it('drops a word that there is nothing to draw about a lookup that another has replaced', () => {
+    const p = started('?u=anna&l=ben');
+    p.loader.say(report(1, [chess('anna'), lichess('ben')]));
+    p.click('button.drop[data-drop="chess.com:anna"]');
+    p.loader.say({ type: 'no-report', id: 1 });
+    expect(p.who()).toBe('anna');
   });
 });
 
@@ -1521,28 +1568,112 @@ describe('reading a PGN file', () => {
     expect(types(p.loader)).toEqual(['file']);
   });
 
-  it('adds a file to the report showing, which stays until the bigger one comes', () => {
+  it('adds a file to the report showing, which stays until the bigger one comes, the form saying meanwhile that the file is being read', () => {
     const p = started('?u=anna');
     p.loader.say(report(1, 'Anna'));
     p.click('#add-open');
-    const blob = games();
+    const blob = new File(['[White "Anna"]\n\n1. e4 1-0\n'], 'games.pgn');
     choose(p, '#add-pgn', blob);
-    expect(p.el('#add').hidden).toBe(true);
+    expect(p.el('#add').hidden).toBe(false);
+    expect(p.el('#add-out').textContent).toBe('Reading games.pgn…');
     expect(p.loader.sent[1]).toEqual({ type: 'file', id: 2, file: blob, now: NOW });
     expect(p.who()).toBe('Anna');
+    // How far the reading has got is not drawn in the line above the report, which is the report's.
+    p.loader.say(strip(2, { title: 'Reading games.pgn', line: '40% read', done: 40, total: 100 }));
+    expect(p.strip().shown).toBe(false);
     p.loader.say({ type: 'file', id: 2, account: file(), message: '' });
     expect(p.loader.sent[2]).toEqual(opening(3, [chess('anna'), file()]));
     expect(p.window.location.search).toBe(`?u=anna&p=${FILE}`);
     expect(p.who()).toBe('Anna');
+    expect(p.el('#add').hidden).toBe(true);
+    expect(p.el('#add-out').textContent).toBe('');
   });
 
-  it('keeps the report showing when a file to add cannot be read', () => {
+  it('leaves the report showing its own while a file to add is read: its filters, its lookup and its "Cancel"', () => {
+    const p = started('?u=anna');
+    p.loader.say(strip(1));
+    p.loader.say(report(1, 'Anna', { final: false }));
+    choose(p, '#add-pgn', games());
+    expect(p.loader.sent[1]).toMatchObject({ type: 'file', id: 2 });
+    // A filter is drawn for the report's own lookup.
+    p.click('[data-cls="blitz"]');
+    expect(p.loader.sent[2]).toMatchObject({ type: 'view', id: 1, f: { cls: 'blitz' } });
+    // What the report's lookup says is still drawn.
+    p.loader.say(strip(1, { line: '3 of 12 months' }));
+    expect(p.strip()).toMatchObject({ shown: true, line: '3 of 12 months', buttons: ['strip-cancel'] });
+    // Its "Cancel" stops the report's lookup, and not the reading of the file.
+    p.click('#strip-cancel');
+    expect(p.loader.sent[3]).toEqual({ type: 'stop', id: 1 });
+    p.loader.say(report(1, 'Anna'));
+    expect(p.recent()).toEqual(['u=anna']);
+    expect(p.logs).toHaveLength(1);
+  });
+
+  it('says why a file to add could not be read next to the form, and leaves the report as it was', () => {
     const p = started('?u=anna');
     p.loader.say(report(1, 'Anna'));
+    p.click('#add-open');
     choose(p, '#add-pgn', games());
-    p.loader.say({ type: 'file', id: 2, account: null, message: 'That file is empty.' });
-    expect(p.status()).toBe("Couldn't read that file. That file is empty.");
+    p.loader.say({ type: 'file', id: 2, account: null, message: 'That file is empty.<b>' });
+    expect(p.el('#add-out').textContent).toBe("Couldn't read that file. That file is empty.<b>");
+    expect(p.doc.querySelector('#add-out b b')).toBeNull();
+    expect(p.el('#add').hidden).toBe(false);
+    expect(p.status()).toBe('');
     expect(p.who()).toBe('Anna');
+    expect(p.window.location.search).toBe('?u=anna');
+    // The report's filters still ask for its own lookup.
+    p.click('[data-cls="blitz"]');
+    expect(p.loader.sent.at(-1)).toMatchObject({ type: 'view', id: 1 });
+  });
+
+  it('refuses a file as a fifth account, in the words it refuses a name, and reads nothing', () => {
+    const four = [chess('a1'), chess('a2'), lichess('a3'), lichess('a4')];
+    const p = started('?u=a1&u=a2&l=a3&l=a4');
+    p.loader.say(report(1, four));
+    p.el('#add').hidden = false;
+    choose(p, '#add-pgn', games());
+    expect(p.el('#add-out').textContent).toBe('A report takes up to 4 accounts.');
+    expect(types(p.loader)).toEqual(['open']);
+    expect(p.window.location.search).toBe('?u=a1&u=a2&l=a3&l=a4');
+  });
+
+  it('stops reading a file to add when the form is closed, and says nothing more of it', () => {
+    const p = started('?u=anna');
+    p.loader.say(report(1, 'Anna'));
+    p.click('#add-open');
+    choose(p, '#add-pgn', games());
+    p.click('#add-close');
+    expect(p.loader.sent.slice(1)).toEqual([
+      { type: 'file', id: 2, file: expect.any(Blob) as unknown, now: NOW },
+      { type: 'stop', id: 2 },
+    ]);
+    expect(p.el('#add-out').textContent).toBe('');
+    // What the worker says of it afterwards is dropped.
+    p.loader.say({ type: 'file', id: 2, account: null, message: 'Stopped.' });
+    p.loader.say({ type: 'file', id: 2, account: file(), message: '' });
+    expect(p.el('#add-out').textContent).toBe('');
+    expect(types(p.loader)).toEqual(['open', 'file', 'stop']);
+  });
+
+  it('stops reading a file to add when another lookup starts, whether the report stays meanwhile or not', () => {
+    const p = started('?u=anna&l=ben');
+    p.loader.say(report(1, [chess('anna'), lichess('ben')]));
+    p.click('#add-open');
+    choose(p, '#add-pgn', games());
+    // An account taken out: the report stays while the rest is looked up, and so does the form.
+    p.click('button.drop[data-drop="lichess:ben"]');
+    expect(p.loader.sent.slice(2)).toEqual([{ type: 'stop', id: 2 }, opening(3, [chess('anna')])]);
+    expect(p.el('#add-out').textContent).toBe('');
+    p.loader.say({ type: 'file', id: 2, account: file(), message: '' });
+    expect(p.window.location.search).toBe('?u=anna');
+    // A name looked up: the report goes.
+    choose(p, '#add-pgn', games());
+    p.submit('cara');
+    expect(p.loader.sent.slice(5)).toEqual([{ type: 'stop', id: 4 }, opening(5, [chess('cara')])]);
+    expect(p.el('#add-out').textContent).toBe('');
+    p.loader.say({ type: 'file', id: 4, account: file(), message: '' });
+    expect(types(p.loader)).toEqual(['open', 'file', 'stop', 'open', 'file', 'stop', 'open']);
+    expect(p.window.location.search).toBe('?u=cara');
   });
 
   it('stops the sample that was building, which has a worker of its own', () => {
@@ -1574,21 +1705,25 @@ describe('reading a PGN file', () => {
     expect(p.status()).toBe('Looking up your file…\u00a0Cancel');
   });
 
-  it('adds the same file again when "Try again" is pressed after its worker failed', () => {
+  it('says next to the form that a file to add was not read when its worker failed, and reads it when it is chosen again', () => {
     const p = started('?u=anna');
     p.loader.say(report(1, 'Anna'));
+    p.click('#add-open');
     const blob = games();
     choose(p, '#add-pgn', blob);
     p.loader.fail();
-    expect(p.status()).toBe(MISSING);
-    p.click('#retry');
+    expect(p.el('#add-out').textContent).toBe(
+      "Couldn't read that file. Part of this page didn't download. Try again, or reload the page.",
+    );
+    // The report had finished loading: nothing is said of it, and it stays.
+    expect(p.status()).toBe('');
+    expect(p.who()).toBe('Anna');
+    choose(p, '#add-pgn', blob);
+    expect(p.el('#add-out').textContent).toBe('Reading the file…');
     expect(p.loader.sent.slice(1)).toEqual([
       { type: 'file', id: 2, file: blob, now: NOW },
       { type: 'file', id: 3, file: blob, now: NOW },
     ]);
-    // What went wrong the first time is not left up while the file is read again.
-    expect(p.status()).toBe('');
-    expect(p.who()).toBe('Anna');
     p.loader.say({ type: 'file', id: 3, account: file(), message: '' });
     expect(p.loader.sent[3]).toEqual(opening(4, [chess('anna'), file()]));
   });
@@ -2224,8 +2359,10 @@ describe('signing in with Lichess', () => {
     const box = f.el<HTMLInputElement>('#pgn');
     Object.defineProperty(box, 'files', { configurable: true, value: [new Blob(['1. e4 1-0\n'])] });
     box.dispatchEvent(new f.window.Event('change', { bubbles: true }));
-    expect(f.loader.sent[1]).toEqual(SIGN_OUT);
-    expect(types(f.loader)).toEqual(['open', 'sign-out', 'file']);
+    // The lookup showing is stopped as the file takes its place, and the token goes with it.
+    expect(f.loader.sent[1]).toEqual({ type: 'stop', id: 1 });
+    expect(f.loader.sent[2]).toEqual(SIGN_OUT);
+    expect(types(f.loader)).toEqual(['open', 'stop', 'sign-out', 'file']);
     expect(f.window.sessionStorage.getItem(TOKEN_KEY)).toBeNull();
     // The page opens on no report: its home page, or an address with a name it cannot read.
     for (const search of ['', '?u=a']) {

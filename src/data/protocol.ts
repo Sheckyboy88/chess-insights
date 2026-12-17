@@ -25,7 +25,7 @@ export type ToWorker =
    * asks a site that said to wait (the visitor pressed "Try now"). `signedIn` is the visitor's
    * Lichess sign-in, sent only with a career that has the account it was signed in for. Its token
    * goes with that account's requests and no other's, for this lookup only, and the worker never
-   * keeps it.
+   * keeps it. A file still being read is stopped.
    */
   | {
       type: 'open';
@@ -36,7 +36,10 @@ export type ToWorker =
       force?: boolean;
       signedIn?: LichessSignIn;
     }
-  /** Stop asking the sites. What has loaded stays, and the report is drawn from it. */
+  /**
+   * Stop the lookup with this id: ask the sites nothing more. What has loaded stays, and the
+   * report is drawn from it. Or stop the file being read under this id.
+   */
   | { type: 'stop'; id: number }
   /** Draw the report again, for these filters. */
   | { type: 'view'; id: number; f: Filters; now: number }
@@ -118,6 +121,12 @@ export type FromWorker =
   | { type: 'ready'; tab?: string }
   | { type: 'strip'; id: number; strip: Strip }
   | ({ type: 'report'; id: number } & ReportParts)
+  /**
+   * The lookup has no games to draw yet, once what this browser kept has been read: the page shows
+   * no report for it, and the report of another career that is still there goes. Not sent when
+   * the lookup carries on the career of the one before it.
+   */
+  | { type: 'no-report'; id: number }
   /** Nothing can be shown: no account could be loaded, or none has a game. */
   | { type: 'error'; id: number; message: string }
   | { type: 'moves'; req: number; games: EngineGame[] }

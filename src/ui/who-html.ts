@@ -9,6 +9,13 @@ const PROFILE_LINKS: [RegExp, string][] = [
   [/^https:\/\/lichess\.org\//, 'Profile on Lichess'],
 ];
 
+/**
+ * Where a player's picture may come from: chess.com's image host, which is where its profiles
+ * point. A profile's picture is drawn from that host or not at all, so the page asks nothing of a
+ * host that `docs/DATA.md` does not name. (Lichess profiles have no picture.)
+ */
+export const AVATAR_HOST = /^https:\/\/images\.chesscomfiles\.com\//;
+
 /** A link to the player's profile, on the site that profile is on and no other. */
 const profileLink = (url: string | undefined): string => {
   const hit = url ? PROFILE_LINKS.find(([re]) => re.test(url)) : undefined;
@@ -38,7 +45,7 @@ export function whoHtml(
   const first = games[0];
   const last = games[games.length - 1];
   const av =
-    p.avatar && /^https:\/\//.test(p.avatar)
+    p.avatar && AVATAR_HOST.test(p.avatar)
       ? `<img src="${esc(p.avatar)}" alt="" referrerpolicy="no-referrer">`
       : `<div class="ph" aria-hidden="true">${esc(name[0].toUpperCase())}</div>`;
   return `${av}<div><h2>${p.title ? `<span class="tt">${esc(p.title)}</span>` : ''}${esc(name)}</h2><p>${from ? esc(from) + ' · ' : p.name ? esc(p.name) + ' · ' : ''}${N(games.length)} games from ${monthTxt(first.t)} to ${monthTxt(last.t)}${joined ? ` · member since ${joined}` : ''}</p></div>
@@ -55,6 +62,12 @@ export interface WhoAccount {
   profile: Profile | null;
   /** A file's name. */
   file?: string;
+  /**
+   * It has no games in the report, yet or at all: still loading its first month, no such player,
+   * a closed account, or one whose loading ended before any arrived. It is listed with the rest,
+   * so that it can be taken out, but the report is named after one that has games.
+   */
+  noGames?: boolean;
 }
 
 const where = (a: WhoAccount): string =>
@@ -64,8 +77,9 @@ const where = (a: WhoAccount): string =>
 
 /**
  * A career's report. One account looks as one account's report always has, with the button that
- * adds another; several list each, with a button that takes it out. `addable` is false for the
- * sample, which is no one's career.
+ * adds another; several list each, whatever became of it, with a button that takes it out, and
+ * the report is named after the first that has games, on a site before a file. `addable` is false
+ * for the sample, which is no one's career.
  */
 export function careerWhoHtml(
   list: readonly WhoAccount[],
@@ -77,19 +91,20 @@ export function careerWhoHtml(
     const a = list[0];
     return whoHtml(a.profile, a.name, games, more, a.site === 'file' ? `From ${a.file || 'a PGN file'}` : '');
   }
-  const lead = list.find((a) => a.site !== 'file') || list[0];
+  const lead = list.find((a) => a.site !== 'file' && !a.noGames) || list.find((a) => !a.noGames) || list[0];
   const p = lead.profile || {};
   const name = p.username || lead.name;
   const first = games[0];
   const last = games[games.length - 1];
   const av =
-    p.avatar && /^https:\/\//.test(p.avatar)
+    p.avatar && AVATAR_HOST.test(p.avatar)
       ? `<img src="${esc(p.avatar)}" alt="" referrerpolicy="no-referrer">`
       : `<div class="ph" aria-hidden="true">${esc(name[0].toUpperCase())}</div>`;
+  // The button's name begins with the word it shows, so that speech input can press it by that word.
   const items = list
     .map(
       (a) =>
-        `<li>${where(a)} <button type="button" class="drop" data-drop="${esc(a.key)}" aria-label="Take ${where(a)} out of this report">Remove</button></li>`,
+        `<li>${where(a)} <button type="button" class="drop" data-drop="${esc(a.key)}" aria-label="Remove ${where(a)} from this report">Remove</button></li>`,
     )
     .join('');
   return `${av}<div><h2>${p.title ? `<span class="tt">${esc(p.title)}</span>` : ''}${esc(name)}</h2><p>${N(games.length)} games from ${monthTxt(first.t)} to ${monthTxt(last.t)}, from ${list.length} accounts</p><ul class="accts">${items}</ul></div>
