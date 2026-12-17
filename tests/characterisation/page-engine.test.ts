@@ -2,15 +2,17 @@
 //
 // The engine here is a stand-in that speaks UCI and gives every position a fixed, made-up
 // score (tests/support/browser.ts). What is compared is everything around it, once both pages
-// have finished: which losses are chosen, every line sent to the engine and in what order, and
-// the result.
+// have finished: which losses are chosen, every line sent to the engine and in what order, every
+// line of progress, and the result.
 //
-// Two things changed on purpose. How the engine is started: the last group of tests says
-// exactly what changed. And where the moves come from: the old page asked chess.com again for
-// the month of every loss it checked, and the new page reads the moves of each loss from what it
+// Three things changed on purpose. How the engine is started: the last group of tests says
+// exactly what changed. Where the moves come from: the old page asked chess.com again for the
+// month of every loss it checked, and the new page reads the moves of each loss from what it
 // loaded (step 3), so it asks for nothing, says "Reading the games…" where the old page said
-// "Fetching the games…", and neither a month that has changed or gone since nor another name
-// typed while the old page would still have been asking can stop its check.
+// "Fetching the games…", and a month that has changed or gone since cannot stop its check. And
+// where a check writes: the old page wrote into whatever card was on the page, and the new page
+// writes only into the card the check was started in, and only while the report around it is the
+// one it was started on ("doing something else while the engine check runs").
 
 import { describe, expect, it } from 'vitest';
 import type { ArchiveGame } from '../../src/core/types.ts';
@@ -72,7 +74,7 @@ const phases = (s: Side, from = 0): string[] =>
     .map((w) => w.html.replace(/<[^>]+>/g, ''));
 
 describe('the engine check', () => {
-  it('checks the last five losses: the same words to the engine and the same result', async () => {
+  it('checks the last five losses: the same words to the engine, the same progress but for where the moves come from, and the same result', async () => {
     const t = await loaded();
     expect(t.text('#c-eng h3')).toBe('Where your losses turn: engine check');
     const before = { old: t.old.net.log.length, neu: t.neu.net.log.length };
@@ -107,11 +109,12 @@ describe('the engine check', () => {
     expect(progress[0]).toContain('Downloading the engine');
     expect(progress[1]).toContain('Fetching the games…');
     expect(progress.filter((h) => h.includes('Analyzing game 3 of 5')).length).toBeGreaterThan(1);
-    expect(phases(t.neu).slice(0, 2)).toEqual([
-      'Downloading the engine (7 MB, first time only)…',
-      'Reading the games…',
-    ]);
-    expect(phases(t.neu).filter((h) => h.includes('Analyzing game 3 of 5')).length).toBeGreaterThan(1);
+    // The new page wrote every line the old page wrote, in the same order, but the one that says
+    // where the moves come from: it reads them from what it loaded, and asks for nothing.
+    expect(phases(t.neu)).toEqual(
+      progress.map((h) => (h === 'Fetching the games…' ? 'Reading the games…' : h)),
+    );
+    expect(progress.filter((h) => h === 'Fetching the games…')).toHaveLength(1);
     // The stand-in engine's scores swing wildly, so its games are full of "blunders".
     expect(t.text('#eng .facts li')).toMatch(/^\d+\.\dblunders per game \(\d+ in 5 losses\)$/);
     expect(t.old.doc.querySelectorAll('.eg')).toHaveLength(5);
@@ -432,7 +435,17 @@ describe('doing something else while the engine check runs', () => {
     expect(engineText(t)).toMatch(text);
   };
 
-  it('paints the result into the card of the new selection when the filters change, as it always has', async () => {
+  // A check belongs to the card it was started in and to the report around it. The old page
+  // painted its progress and its result into whatever card was on the page as it went. The new
+  // page stops a check once its card has been drawn again or its report replaced, and leaves the
+  // card on the page as it was drawn (tests/unit/ui/app-workers.test.ts, "the engine check").
+
+  it("stops the check when the filters change, and leaves the new selection's card waiting to be started, where the old page painted the old selection's losses into it", async () => {
+    const fixed: LeaveOut = {
+      engine:
+        'The old page painted the check of every game type into the card of the rapid games. The new page stopped the check when its card was drawn again, and the card of the rapid games waits to be started.',
+      heard: "The new page told the engine nothing more once the check's card had gone.",
+    };
     const t = await loaded();
     await run(t, 5);
     await until(t, /^Analyzing game 2 of 5/);
@@ -440,22 +453,27 @@ describe('doing something else while the engine check runs', () => {
     // The card was drawn again, and waits to be started.
     expect(t.text('#eng-go')).toBe('Run engine check');
     expect(textOf(t.neu, '#eng-go')).toBe('Run engine check');
-    await t.finish();
-    // The losses of all game types, shown under a selection of rapid games. Recorded in the roadmap.
+    const drawn = t.neu.doc.querySelector('#eng')!.innerHTML;
+    const heard = t.neu.engine.heard.length;
+    await t.finish('once both have finished', fixed);
+    // The old page: the losses of all game types, shown under a selection of rapid games.
     expect(t.old.doc.querySelector('[data-cls="rapid"]')!.getAttribute('aria-checked')).toBe('true');
     expect(t.old.doc.querySelectorAll('.eg')).toHaveLength(5);
-    await t.close();
+    // The new page: the card of the rapid games, as it was drawn, and once the check's card had
+    // gone, nothing more told to the engine.
+    expect(t.neu.doc.querySelector('#eng')!.innerHTML).toBe(drawn);
+    expect(t.neu.engine.heard).toHaveLength(heard);
+    await t.close({ leaveOut: fixed });
   });
 
-  it('stops asking for months when another name is typed, where the new page asks for none and its check goes on', async () => {
+  it('stops the check when another name is typed: the old page while it asks for months, the new page, which asks for none, at the loss it has got to', async () => {
     // The old page's check asked for the months of its losses first, and typing a name stopped
     // that. The new page's check asks for nothing, so at the same moment it is already checking
-    // the first loss, and typing a name does not stop it: its result is painted into the next
-    // player's report, as both pages paint it once the old page has its months (the next test).
-    const goesOn: LeaveOut = {
-      engine:
-        "The old page's check was stopped while it asked for months, and the next report has a card of its own. The new page's check asks for none, goes on, and paints the first player's losses into the next report, as the next test pins for both pages.",
-      heard: "The new page's check went on, and told the engine about all five losses.",
+    // the first loss. Typing a name replaces the report it was started on, so it stops after the
+    // position the engine is on. Both pages then draw the next report with a card of its own.
+    const told: LeaveOut = {
+      heard:
+        "The new page's check had told the engine about the first loss before the name was typed, where the old page's was still asking for months.",
     };
     const t = await loaded(U300, { net: { latency: () => 50 } });
     await run(t, 5);
@@ -464,44 +482,65 @@ describe('doing something else while the engine check runs', () => {
     await t.wait(60);
     expect(engineText(t)).toBe('Fetching the games…');
     expect(textOf(t.neu, '#eng')).toMatch(/^Analyzing game 1 of 5/);
+    const heard = t.neu.engine.heard.length;
     await t.both('typing another name', (s) => ui.submit(s, AWKWARD));
     expect(engineText(t)).toBe(`${STOPPED}The operation was aborted.Try again`);
-    expect(textOf(t.neu, '#eng')).toMatch(/^Analyzing game 1 of 5/);
-    await t.finish('once both have finished', goesOn);
+    await t.finish('once both have finished', told);
     expect(t.text('#who h2')).toBe(`NM${AWKWARD}`);
     expect(t.text('#eng-go')).toBe('Run engine check');
-    expect(textOf(t.neu, '#eng .facts li')).toMatch(/in 5 losses\)$/);
-    await t.close({ leaveOut: goesOn });
+    // Once the name was typed, the new page told the engine nothing more.
+    expect(t.neu.engine.heard).toHaveLength(heard);
+    await t.close({ leaveOut: told });
   });
 
-  it("paints one player's losses into the next player's report when the next arrives first, as it always has", async () => {
+  it("leaves the next player's report alone when it arrives before the check ends, where the old page painted the first player's losses into it", async () => {
+    const fixed: LeaveOut = {
+      engine:
+        "The old page painted the first player's losses into the next player's card. The new page stopped the check when the name was typed, and the next player's card waits to be started.",
+      heard:
+        'The new page told the engine nothing more once the report the check was started on had been replaced.',
+    };
     const t = await loaded();
     await run(t, 5);
     await until(t, /^Analyzing game 1 of 5/);
     await t.both('typing another name', (s) => ui.submit(s, AWKWARD));
-    await t.finish();
-    // Recorded in the roadmap.
+    await t.finish('once both have finished', fixed);
     expect(t.text('#who h2')).toBe(`NM${AWKWARD}`);
     expect(t.old.doc.querySelectorAll('.eg')).toHaveLength(5);
-    await t.close();
+    expect(textOf(t.neu, '#eng-go')).toBe('Run engine check');
+    expect(t.neu.doc.querySelectorAll('.eg')).toHaveLength(0);
+    await t.close({ leaveOut: fixed });
   });
 
-  it('does the same when a second check is started while the first runs', async () => {
-    // Drawing the card again brings the button back. The two checks then share one engine.
+  it('gives a second check started while the first runs the engine to itself, where the old page let the two share it', async () => {
+    // Drawing the card again brings the button back. On the old page the two checks then shared
+    // the engine: the second took the first's answer for its own first position, and each answer
+    // after it one position late. The new page stops the first check once its card has gone, and
+    // the second waits for the engine to answer the first's last position before it asks its own.
+    const alone = await loaded();
+    await alone.act('choosing blitz', (s) => ui.click(s, '[data-cls="blitz"]'));
+    await run(alone, 5);
+    await alone.finish();
+    const checked = snapshot(alone.old).engine;
+    expect(snapshot(alone.neu).engine).toEqual(checked);
+    await alone.close();
+
+    const shared: LeaveOut = {
+      engine:
+        "The old page's second check shared the engine with the first, and took each answer one position late. The new page's second check had the engine to itself, and says what a check of the same losses says when it is made alone.",
+      heard:
+        'The new page told the engine nothing more for the first check once its card had gone, and the old page went on with it until the second check took the engine over.',
+    };
     const t = await loaded();
     await run(t, 5);
     await until(t, /^Analyzing game 2 of 5/);
     await t.both('changing the selection', (s) => ui.click(s, '[data-cls="blitz"]'));
     await t.both('choosing 5 losses', (s) => ui.choose(s, '#eng-n', '5'));
     await t.both('pressing the engine button again', (s) => ui.click(s, '#eng-go'));
-    // The new page, which waited for no months, had got further with the first check when the
-    // second began, so the two checks' lines to the engine come in another order.
-    const shared: LeaveOut = {
-      heard:
-        'Two checks share the engine, and the first had got further on the new page when the second began.',
-    };
     await t.finish('once both have finished', shared);
     expect(games(t.old)).toHaveLength(5);
+    expect(snapshot(t.neu).engine).toEqual(checked);
+    expect(snapshot(t.old).engine).not.toEqual(checked);
     await t.close({ leaveOut: shared });
   });
 });
