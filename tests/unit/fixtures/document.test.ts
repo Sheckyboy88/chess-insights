@@ -17,13 +17,16 @@ import {
   type Agg,
   type SessionGame,
 } from '../../../src/core/index.ts';
-import { getJSON } from '../../../src/data/api.ts';
+import { syncChessCom } from '../../../src/data/chesscom.ts';
 import { BOOK } from '../../../src/fixtures/book.ts';
+import { mockPlayers } from '../../../src/fixtures/dev-server.ts';
+import { createMockApi } from '../../../src/fixtures/mock-api.ts';
 import { TIMEOUT_RATE, simulate, type SimGame } from '../../../src/fixtures/career.ts';
 import { loadPool } from '../../../src/fixtures/pool.ts';
-import { FIXTURES, PLANTED, careerOf, nullFixture } from '../../../src/fixtures/standard.ts';
+import { FIXTURE_NOW, FIXTURES, PLANTED, careerOf, nullFixture } from '../../../src/fixtures/standard.ts';
 import { lastClocks, timeUsed } from '../../support/archive-clocks.ts';
 import { download, fixturePlayer, loadNew, standardPlayer, type Download } from '../../support/archives.ts';
+import { CHESS_COM, ended, standIns, told } from '../../support/stand-ins.ts';
 
 const README = readFileSync(
   fileURLToPath(new URL('../../../src/fixtures/README.md', import.meta.url)),
@@ -348,27 +351,24 @@ describe('what the document says beside its tables', () => {
   });
 
   it('how long the account with two months that fail takes to load', async () => {
-    // A month that answers 500 every time is asked for until the site gives up, and the waits
-    // between are what the loading takes. The two months wait side by side, so the time is
-    // that of one.
-    let waited = 0;
-    let asked = 0;
-    await expect(
-      getJSON(
-        {
-          fetch: () => {
-            asked++;
-            return Promise.resolve({ ok: false, status: 500, json: () => Promise.resolve(null) });
-          },
-          sleep: (ms) => {
-            waited += ms;
-            return Promise.resolve();
-          },
-        },
-        'https://api.chess.com/pub/player/synthetic-two-months-fail/games/2026/06',
+    // A month that answers 500 every time is asked for again after each of the client's waits,
+    // and then left out. The site asks for one month at a time, so the two months' waits follow
+    // one another, and the loading takes the sum of them. Here an answer takes no time at all.
+    const s = standIns({ chessCom: createMockApi(CHESS_COM, mockPlayers(CHESS_COM)), latency: 0 });
+    const { value, at } = await ended(
+      s.clock,
+      syncChessCom(
+        'synthetic-two-months-fail',
+        CHESS_COM,
+        new Map(),
+        s.env(),
+        new AbortController().signal,
+        told(),
       ),
-    ).rejects.toThrow('HTTP 500');
-    expect(asked).toBe(7);
+    );
+    expect(value).toEqual({ end: 'done' });
+    const waited = at! - FIXTURE_NOW;
+    expect(waited).toBe(s.waits.reduce((a, b) => a + b, 0));
     expect(README).toContain(
       `| \`synthetic-two-months-fail\` | Two months answer 500 every time, so the report says games are missing. Loading takes ${Math.round(waited / 1000)} seconds of retries. |`,
     );

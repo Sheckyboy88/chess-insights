@@ -6,10 +6,10 @@ import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { GameDetail } from '../../../src/core/types.ts';
-import { idbCache } from '../../../src/data/cache.ts';
 import {
   DB_NAME,
   DB_VERSION,
+  lazyStore,
   MIGRATIONS,
   memoryStore,
   openStore,
@@ -387,11 +387,16 @@ describe('the database', () => {
 
   it('never touches the database of the site from before', async () => {
     const idb = new IDBFactory();
-    const before = idbCache(() => ({ indexedDB: idb, IDBKeyRange }));
+    // The database the site kept before step 3, made as that site made it: "chess-insights" at
+    // version 1, with one store, "months", of values filed under "username|YYYY/MM".
+    const rq = idb.open('chess-insights', 1);
+    rq.onupgradeneeded = () => rq.result.createObjectStore('months');
+    const before = await opened(rq);
     const was = { s: 3, g: [record()], v: 1 };
-    await before.put('someone|2024/03', was);
-    // The old cache does not wait for its writes. A read is queued behind them.
-    await before.getMany(['someone|2024/03']);
+    const t = before.transaction('months', 'readwrite');
+    t.objectStore('months').put(was, 'someone|2024/03');
+    await finished(t);
+    before.close();
     const asked: string[] = [];
     const watching = {
       open: (name: string, version?: number) => {
@@ -407,7 +412,6 @@ describe('the database', () => {
     const all = await idb.databases();
     expect(all).toContainEqual({ name: 'chess-insights', version: 1 });
     expect(await dump(idb, 'chess-insights', 'months')).toEqual([['someone|2024/03', was]]);
-    expect((await before.getMany(['someone|2024/03'])).get('someone|2024/03')).toEqual(was);
   });
 
   it('resolves a put only once its transaction has completed', async () => {
@@ -749,5 +753,31 @@ describe('a browser that will not keep anything', () => {
       { migrations: [...MIGRATIONS, () => undefined], blockedMs: 60_000 },
     );
     expect(s.kept).toBe(true);
+  });
+});
+
+describe('the store a worker hands out before its database has opened', () => {
+  it('passes every call on to the one store that comes, a call made before it came included', async () => {
+    let give: (s: Store) => void = () => undefined;
+    const lazy = lazyStore(new Promise<Store>((res) => (give = res)));
+    const { m, d } = month(1);
+    const put = lazy.put(ME, '2024/03', m, d);
+    const set = lazy.set('breaker|chess.com', { until: 9, why: 'server' });
+    const inner = memoryStore();
+    give(inner);
+    await Promise.all([put, set]);
+    expect(await keys(inner, ME)).toEqual(['2024/03']);
+    expect(await inner.get('breaker|chess.com')).toEqual({ until: 9, why: 'server' });
+    expect(await keys(lazy, ME)).toEqual(['2024/03']);
+    expect((await lazy.details(ME, ['2024/03'])).get('2024/03')).toEqual(d);
+  });
+
+  it('says that it keeps things until the store comes, and then what that store says', async () => {
+    let give: (s: Store) => void = () => undefined;
+    const lazy = lazyStore(new Promise<Store>((res) => (give = res)));
+    expect(lazy.kept).toBe(true);
+    give(memoryStore());
+    await Promise.resolve();
+    expect(lazy.kept).toBe(false);
   });
 });
