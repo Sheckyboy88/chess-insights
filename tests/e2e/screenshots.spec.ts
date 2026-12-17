@@ -3,9 +3,10 @@
 // wide and in the dark, each report with its engine card after a check of five losses. Then
 // what is new since and has no picture from before: from step 2, the sample report, and what
 // the page says when a part of it does not arrive; from step 3, a report while its months
-// arrive, a report of a chess.com account and a Lichess account together, the form that adds an
-// account, a Lichess account that was told to slow down, the report of a PGN file, and the home
-// page with Lichess chosen. `npm run screenshots` writes them again.
+// arrive, a report of a chess.com account and a Lichess account together, the same report while
+// Lichess's games load with the offer to sign in, the form that adds an account, a Lichess account
+// that was told to slow down, the report of a PGN file, and the home page with Lichess chosen.
+// `npm run screenshots` writes them again.
 // They are a record for people to look at. What holds the two pages to the same pixels is
 // tests/e2e/parity.spec.ts, which compares them on every run.
 
@@ -122,6 +123,22 @@ for (const look of Object.keys(NAMES) as Look[]) {
     await page.goto(`${NEW}?u=${USERS[300]}&l=${LICHESS_USERS[800]}`);
     await reportShown(page);
     await save(page, `career-${NAMES[look]}-after`);
+  });
+
+  test(`the offer to sign in with Lichess while its games load, ${NAMES[look]}`, async ({ visitor }) => {
+    const { page, net } = await visitor({ look, scale: scale(look) });
+    // Lichess's games are held back, so the picture is of the chess.com account's report, drawn
+    // while games arrive, with the line above it waiting for Lichess and offering the sign-in
+    // that makes Lichess send a player's own games faster.
+    let release = (): void => undefined;
+    const held = new Promise<void>((r) => (release = r));
+    net.before = (path) => (path.startsWith('/api/games/user/') ? held : undefined);
+    await page.goto(`${NEW}?u=${USERS[300]}&l=${LICHESS_USERS[800]}`);
+    await expect(page.locator('#strip-sign')).toBeVisible({ timeout: 60_000 });
+    // The report is drawn again at most every two seconds: wait for the drawing of all 300 games.
+    await expect(page.locator('.kpi b').first()).toHaveText('300', { timeout: 60_000 });
+    await save(page, `lichess-sign-in-${NAMES[look]}-after`);
+    release();
   });
 
   test(`the form that adds an account, ${NAMES[look]}`, async ({ visitor }) => {

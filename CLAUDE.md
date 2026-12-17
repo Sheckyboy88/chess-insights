@@ -101,7 +101,7 @@ What is in the fixtures, what is planted in them, and what each account of the t
 | `npm run test:build` | Tests of what `npm run build` wrote into `dist/`. Build first. |
 | `npm run e2e` | Builds, then runs Playwright: the build in Chromium, beside the page as it was before step 2, and development mode. Then the speed tests, alone on the machine, and then it writes the pictures, as `npm run screenshots` does. The speed tests and the pictures run only when every Chromium test has passed: run them alone with `npx playwright test --project=speed --no-deps`. About ten minutes: four for the tests, then the pictures. |
 | `npm run check` | All of the above, in the order CI runs them. |
-| `npm run screenshots` | Builds, then writes the before and after pictures for a pull request into `tests/screenshots/`, one at a time: 69 pictures in about six minutes. |
+| `npm run screenshots` | Builds, then writes the before and after pictures for a pull request into `tests/screenshots/`, one at a time: 72 pictures in about six minutes. |
 | `npm run audit:mutations` | Makes small deliberate mistakes in the analysis, one at a time, and lists any that no test notices. Over an hour on four cores. Not part of CI. The last result is in `tests/README.md`. |
 | `npm run goldens` | Rewrites the golden files from the old code. Run it only when a fixture changes. |
 | `npm run fixtures:pool` | Rebuilds the pool of legal games the fixtures are cut from. |
