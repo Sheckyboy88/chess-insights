@@ -34,7 +34,7 @@ export type Fetch = (url: string, init: FetchInit) => Promise<Answer>;
 
 /** Why a request gave nothing the site can use. */
 export type Trouble =
-  /** 404 or 410. Never asked again in this load. */
+  /** 404 or 410, not tried again. A source tells the two apart by `Failed.status`: chess.com keeps a month answered 410 as gone. */
   | 'not-found'
   /** 429, still so after every wait. */
   | 'slow-down'

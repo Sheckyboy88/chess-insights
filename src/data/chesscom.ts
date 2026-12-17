@@ -5,11 +5,12 @@
 // progress is asked for again on each visit. Another tab may be loading the same account: before a
 // month is asked for, this tab takes its turn at the site and looks in the store again, and a month
 // the other tab has finished since is used as it is. A month is kept before the turn is given
-// back, so a tab that looks once it has its turn finds every month that was finished before it. Every request is asked for conditionally: `fresh`
-// makes the browser revalidate the copy it has (If-None-Match, from its own cache), which
-// chess.com answers with a 304 and no body when nothing has changed. A hand-set If-None-Match
-// header would make the browser ask chess.com's permission first (a CORS preflight), which
-// chess.com may not answer.
+// back, so a tab that looks once it has its turn finds every month that was finished before it.
+//
+// Every request is asked for conditionally: `fresh` makes the browser revalidate the copy it has
+// (If-None-Match, from its own cache), which chess.com answers with a 304 and no body when nothing
+// has changed. A hand-set If-None-Match header would make the browser ask chess.com's permission
+// first (a CORS preflight), which chess.com may not answer.
 //
 // A finished month is asked for the same way, though it never changes: the copy the browser holds
 // may be one it kept while the month was still being played, and that copy, handed back without
