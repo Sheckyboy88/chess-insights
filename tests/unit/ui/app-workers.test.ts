@@ -2312,6 +2312,26 @@ describe('the engine check', () => {
     expect(p.el('#eng').innerHTML).toBe(idle);
   });
 
+  it('moves the keyboard from the list of losses beside "Run again" to the list of the same name in the card drawn for another selection', async () => {
+    const p = started('?u=anna');
+    p.loader.say(report(1, 'Anna'));
+    p.click('#eng-go');
+    await settle();
+    p.loader.say({ type: 'moves', req: 1, games: [loss()] });
+    await settle();
+    const list = p.el('#eng-n');
+    list.focus();
+    // Blitz is chosen with the mouse, which leaves the keyboard where it was. The card drawn for
+    // it puts its list and its button in a line of their own, so neither of the old two is kept.
+    p.click('[data-cls="blitz"]');
+    p.loader.say(report(1, 'Anna', { games: GAMES.slice(0, 2), f: { ...F0, cls: 'blitz' } }));
+    expect(list.isConnected).toBe(false);
+    expect(p.el('#eng-go').textContent).toBe('Run engine check');
+    // The keyboard is on the new list, which has the old one's name, and not on the button beside it.
+    expect(p.focused()).toBe('eng-n');
+    expect(p.doc.activeElement).toBe(p.el('#eng-n'));
+  });
+
   it('waits for the engine to answer the position an earlier check asked about before it asks about its own', async () => {
     const e = slow();
     const p = started('?u=anna', { engine: e.engine });
