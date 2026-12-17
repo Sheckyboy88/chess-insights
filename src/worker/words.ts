@@ -1,0 +1,207 @@
+// What the line above the report says, from where each account has got to. Plain sentences,
+// numbers first, and always what happens next: what is being waited for, or when to try again.
+
+import { N } from '../core/format.ts';
+import type { Site } from '../core/types.ts';
+import type { Breaker } from '../data/breaker.ts';
+import type { Waiting } from '../data/client.ts';
+import type { Strip } from '../data/protocol.ts';
+
+/** Where an account has got to. */
+export type HeldState =
+  /** Not asked yet. */
+  | 'new'
+  | 'loading'
+  /** Up to date. */
+  | 'done'
+  /** The visitor stopped it. */
+  | 'stopped'
+  /** The site refused, said to slow down, or stopped answering. */
+  | 'trouble'
+  /** No such player. */
+  | 'missing'
+  | 'closed'
+  /** No games. */
+  | 'empty';
+
+export interface AccountLine {
+  site: Site;
+  /** The name to show: the profile's spelling, or what was asked for. */
+  name: string;
+  state: HeldState;
+  /** Months in, and months in all (0 while not known). */
+  months: number;
+  total: number;
+  /** How many of the months in came from this browser. */
+  stored: number;
+  wait: Waiting | null;
+  /** The pause on the site, for an account in trouble. */
+  pause: Breaker | null;
+  /** In trouble because nothing answered, the site's own address included: the browser is offline. */
+  offline: boolean;
+}
+
+export interface StripInput {
+  sample: boolean;
+  /** Some account is still being asked. */
+  running: boolean;
+  accounts: readonly AccountLine[];
+  /** The first and last game's end, in seconds; 0 with no games. */
+  first: number;
+  last: number;
+  games: number;
+  say: string;
+  signIn: string;
+}
+
+const SITE: Readonly<Record<Site, string>> = {
+  'chess.com': 'chess.com',
+  lichess: 'Lichess',
+  file: 'The file',
+};
+
+/** "Hikaru", "Hikaru and DrNykterstein", "A, B and C". */
+export const names = (list: readonly string[]): string =>
+  list.length < 2 ? list.join('') : `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}`;
+
+/** "2025 to 2026", or "2026" for one year. */
+export function years(first: number, last: number): string {
+  const a = new Date(first * 1000).getUTCFullYear();
+  const b = new Date(last * 1000).getUTCFullYear();
+  return a === b ? String(a) : `${a} to ${b}`;
+}
+
+/** "8 seconds", "1 minute", "2 minutes". */
+export function duration(ms: number): string {
+  const s = Math.max(1, Math.round(ms / 1000));
+  if (s < 60) return `${s} second${s > 1 ? 's' : ''}`;
+  const m = Math.round(s / 60);
+  return `${m} minute${m > 1 ? 's' : ''}`;
+}
+
+/** What a wait is for, and how long it is. */
+export function waitNote(site: Site, w: Waiting): string {
+  const s = SITE[site];
+  const why =
+    w.trouble === 'slow-down'
+      ? `${s} asked this browser to slow down.`
+      : w.trouble === 'server'
+        ? `${s} answered with an error.`
+        : w.trouble === 'unreadable'
+          ? `${s} sent something this page can't read.`
+          : `${s} didn't answer.`;
+  return `${why} Asking again in ${duration(w.ms)}.`;
+}
+
+/** Why an account in trouble stopped being asked, as a title. */
+export function troubleTitle(a: AccountLine): string {
+  const s = SITE[a.site];
+  if (a.offline) return 'This browser seems to be offline';
+  switch (a.pause?.why) {
+    case 'blocked':
+      return `${s} has stopped serving this browser for now`;
+    case 'refused':
+      return `${s} refused this browser's requests`;
+    case 'slow-down':
+      return `${s} asked this browser to slow down`;
+    default:
+      return `${s} stopped answering`;
+  }
+}
+
+/** When to try again, after trouble. */
+export function troubleNote(a: AccountLine): string {
+  const s = SITE[a.site];
+  if (a.offline) return 'Try again once it is back online.';
+  switch (a.pause?.why) {
+    case 'blocked':
+      return `${s} said the archive crawl was too heavy for its API, which is how it blocks a client for a while. Try again in about an hour.`;
+    case 'refused':
+      return `It answered 403, which means no. Try again in about an hour.`;
+    case 'slow-down':
+      return `It went on answering 429, too many requests, after every wait. Try again in about 10 minutes.`;
+    case 'twice':
+      return 'Two months in a row failed to load. Try again in a few minutes.';
+    default:
+      return 'Try again in a few minutes.';
+  }
+}
+
+/** What is wrong with an account that has nothing to load. */
+export function absentNote(a: AccountLine): string {
+  const s = SITE[a.site];
+  if (a.state === 'missing') return `There's no ${s} player called "${a.name}".`;
+  if (a.state === 'closed') return `${a.name}'s ${s} account has been closed.`;
+  if (a.state === 'empty') return `${a.name} hasn't finished any games on ${s} yet.`;
+  return '';
+}
+
+export function stripOf(x: StripInput): Strip {
+  const online = x.accounts.filter((a) => a.site !== 'file');
+  const known = online.every(
+    (a) => a.total || a.state === 'missing' || a.state === 'closed' || a.state === 'empty',
+  );
+  const done = online.reduce((s, a) => s + a.months, 0);
+  const total = known ? online.reduce((s, a) => s + a.total, 0) : 0;
+  const span = x.games ? years(x.first, x.last) : '';
+  const troubled = x.accounts.find((a) => a.state === 'trouble');
+  const phase: Strip['phase'] = x.running
+    ? 'loading'
+    : troubled
+      ? 'trouble'
+      : x.accounts.some((a) => a.state === 'stopped')
+        ? 'stopped'
+        : 'done';
+  const notes: string[] = [];
+  for (const a of x.accounts) {
+    if (a.wait && a.state === 'loading') notes.push(waitNote(a.site, a.wait));
+    const absent = absentNote(a);
+    if (absent && x.accounts.length > 1) notes.push(absent);
+  }
+  const count = total ? `${done} of ${total} months` : '';
+  let title: string;
+  let line: string;
+  if (phase === 'loading') {
+    title = x.sample
+      ? 'Building the sample report'
+      : `Loading games for ${names(x.accounts.map((a) => a.name))}`;
+    line = count
+      ? `${count}${span ? `: covers ${span} so far` : ''}${x.games ? ` · ${N(x.games)} games` : ''}`
+      : x.sample
+        ? 'Writing the games…'
+        : `Asking ${names([...new Set(online.map((a) => SITE[a.site]))])} for the games…`;
+    if (x.sample)
+      notes.push(
+        'These games are synthetic and are written in your browser. Nothing is downloaded from chess.com.',
+      );
+    const stored = online.reduce((s, a) => s + a.stored, 0);
+    if (stored) notes.push(`${stored} month${stored > 1 ? 's were' : ' was'} already in this browser.`);
+  } else {
+    const all = !troubled && x.accounts.every((a) => a.state !== 'stopped');
+    title =
+      phase === 'trouble'
+        ? troubleTitle(troubled!)
+        : phase === 'stopped'
+          ? 'Stopped'
+          : total
+            ? `All ${total} months are in`
+            : 'All games are in';
+    line = !x.games
+      ? 'Nothing has loaded yet.'
+      : all || !count
+        ? `${N(x.games)} games from ${span}.`
+        : `${count} are in: the report covers ${span}.`;
+    if (troubled) notes.push(troubleNote(troubled));
+  }
+  return {
+    phase,
+    title,
+    line,
+    note: notes.join(' '),
+    done,
+    total,
+    valuetext: count,
+    say: x.say,
+    signIn: x.signIn,
+  };
+}

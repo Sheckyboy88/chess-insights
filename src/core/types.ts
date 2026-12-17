@@ -70,7 +70,7 @@ export interface GameRecord {
   r: Result;
   /** How it ended: the loser's result code, or the player's own for a draw. */
   m: string;
-  /** Time class: bullet, blitz, rapid or daily. */
+  /** Time class: bullet, blitz, rapid or daily, and from Lichess also ultrabullet or classical. */
   k: string;
   /** Time control as chess.com writes it: "300", "180+2", "1/86400". */
   tc: string;
@@ -213,6 +213,8 @@ export interface RatingStats {
   nowT: number;
   n: number;
   years: Map<number, number>;
+  /** Set only when the games come from more than one site: the one whose rating this is (see `ratingPool`). */
+  site?: 'chess.com' | 'Lichess' | 'file';
 }
 
 export interface TiltStats {

@@ -24,6 +24,17 @@ type OpeningAcc = OpeningRow & { gs?: SessionGame[] };
 const COLORS: readonly Color[] = ['w', 'b'];
 
 /**
+ * Whose rating a game carries, by its address. Ratings on two sites are on two different scales,
+ * so they are never drawn as one line. A game from a file that does not say where it was played
+ * is in a pool of its own.
+ */
+export function ratingPool(u: string): 'chess.com' | 'Lichess' | 'file' {
+  if (/^https?:\/\/(?:[a-z0-9-]+\.)*chess\.com\//i.test(u)) return 'chess.com';
+  if (/^https?:\/\/(?:[a-z0-9-]+\.)*lichess\.org\//i.test(u)) return 'Lichess';
+  return 'file';
+}
+
+/**
  * Aggregate the filtered games. `F` must be in the order the games ended, and must come from
  * `sessions`, which is where each game's place in a sitting is worked out.
  * `f` matters only for the clock (which time control) and the rating (which time class).
@@ -196,7 +207,16 @@ export function stats(F: readonly SessionGame[], f?: Pick<Filters, 'cls' | 'tc'>
   // Rating
   const cls = f && f.cls && f.cls !== 'all' ? f.cls : topKey(clsN);
   let rating: RatingStats | null = null;
-  const R = F.filter((g) => g.k === cls && g.me > 0);
+  let R = F.filter((g) => g.k === cls && g.me > 0);
+  // Games from more than one site: the rating is the one site's that has the most of these games.
+  // Plain object on purpose: a tie goes to the site listed first, the site of the oldest game.
+  const pools: Record<string, number> = {};
+  for (const g of R) {
+    const p = ratingPool(g.u);
+    pools[p] = (pools[p] || 0) + 1;
+  }
+  const pool = Object.keys(pools).length > 1 ? topKey(pools) : null;
+  if (pool) R = R.filter((g) => ratingPool(g.u) === pool);
   if (R.length) {
     const months: RatingMonth[] = [];
     const years = new Map<number, number>();
@@ -223,6 +243,7 @@ export function stats(F: readonly SessionGame[], f?: Pick<Filters, 'cls' | 'tc'>
       n: R.length,
       years,
     };
+    if (pool) rating.site = pool as RatingStats['site'];
   }
   return { all, col, len, ses, tilt, end, openings, clock, rating, clsN, tcN, nSess };
 }
