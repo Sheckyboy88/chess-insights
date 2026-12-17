@@ -178,6 +178,11 @@ describe('a lookup', () => {
     expect(all.at(-1)!.at - partial.at(-1)!.at).toBeLessThan(REDRAW_MS);
     expect(headline(all.at(-1)!)).not.toBe(PARTIAL_HEADLINE);
     expect(all.at(-1)!.body).toContain('id="eng-go"');
+    // A screen reader hears of the first drawing and of the last, once each, and of none between.
+    expect(strips(h.posted).flatMap((s) => (s.say ? [s.say] : []))).toEqual([
+      `First report: ${partial[0].games} games so far.`,
+      'Report ready: 300 games.',
+    ]);
   });
 
   it('sends the line above the report at most every 200 ms as months arrive, and at once what is worth saying', async () => {
