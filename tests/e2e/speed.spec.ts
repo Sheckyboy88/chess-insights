@@ -37,24 +37,39 @@ interface Speed {
   frames: { start: number; duration: number; blocking: number }[] | null;
 }
 
-/** Runs in the page before anything else does. */
+/**
+ * Runs in the page before anything else does. `__speed()` gives what it has written down, with
+ * every entry the browser has made so far, including those it has not yet handed over.
+ */
 function observe(): void {
   const speed: Speed = { submit: 0, first: 0, firstFrame: 0, done: 0, draws: 0, tasks: [], frames: null };
-  (window as unknown as { __speed: Speed }).__speed = speed;
-  new PerformanceObserver((list) => {
+  const tasks = new PerformanceObserver((list) => {
     for (const e of list.getEntries()) speed.tasks.push({ start: e.startTime, duration: e.duration });
-  }).observe({ type: 'longtask', buffered: true });
+  });
+  tasks.observe({ type: 'longtask', buffered: true });
+  let frames: PerformanceObserver | null = null;
   if (PerformanceObserver.supportedEntryTypes.includes('long-animation-frame')) {
     speed.frames = [];
-    new PerformanceObserver((list) => {
+    frames = new PerformanceObserver((list) => {
       for (const e of list.getEntries())
         speed.frames!.push({
           start: e.startTime,
           duration: e.duration,
           blocking: (e as PerformanceEntry & { blockingDuration: number }).blockingDuration,
         });
-    }).observe({ type: 'long-animation-frame', buffered: true });
+    });
+    frames.observe({ type: 'long-animation-frame', buffered: true });
   }
+  (window as unknown as { __speed: () => Speed }).__speed = () => {
+    for (const e of tasks.takeRecords()) speed.tasks.push({ start: e.startTime, duration: e.duration });
+    for (const e of frames?.takeRecords() ?? [])
+      speed.frames!.push({
+        start: e.startTime,
+        duration: e.duration,
+        blocking: (e as PerformanceEntry & { blockingDuration: number }).blockingDuration,
+      });
+    return speed;
+  };
   document.addEventListener('submit', () => (speed.submit = performance.now()), true);
   document.addEventListener('DOMContentLoaded', () => {
     const report = document.getElementById('report')!;
@@ -77,10 +92,8 @@ async function submit(page: Page, user: string): Promise<Speed> {
   await page.locator('#user').fill(user);
   await page.locator('#go button').click();
   await reportDone(page, 180_000);
-  await page.waitForFunction(() => (window as unknown as { __speed: Speed }).__speed.done > 0);
-  // A long task is reported once it has ended, and a frame a little after.
-  await page.evaluate(() => new Promise((r) => setTimeout(r, 500)));
-  return page.evaluate(() => (window as unknown as { __speed: Speed }).__speed);
+  await page.waitForFunction(() => (window as unknown as { __speed: () => Speed }).__speed().done > 0);
+  return page.evaluate(() => (window as unknown as { __speed: () => Speed }).__speed());
 }
 
 /** The numbers, from the submit on, in whole milliseconds. */
