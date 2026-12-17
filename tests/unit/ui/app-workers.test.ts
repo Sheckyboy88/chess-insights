@@ -1677,11 +1677,40 @@ describe('signing in with Lichess', () => {
     expect(none.loader.sent).toEqual([]);
   });
 
-  it('pays no heed to a token nobody asked for', () => {
+  it('keeps no token that nothing waits for, and gives it back to Lichess', () => {
     const p = started('?u=anna');
     p.loader.say({ type: 'signed-in', req: 3, token: 'a-token', message: '' });
     expect(p.window.sessionStorage.getItem(TOKEN_KEY)).toBeNull();
-    expect(types(p.loader)).toEqual(['open']);
+    expect(p.loader.sent).toEqual([opening(1, [chess('anna')]), { type: 'sign-out', token: 'a-token' }]);
+    // A refusal carries no token, and nothing is given back.
+    p.loader.say({ type: 'signed-in', req: 4, token: '', message: 'No.' });
+    expect(types(p.loader)).toEqual(['open', 'sign-out']);
+  });
+
+  it('can be stopped while the sign-in is being finished: no report opens, and the token is given back', () => {
+    const p = back('?code=the-code&state=the-state');
+    expect(p.status()).toBe('Looking up your Lichess sign-in…\u00a0Cancel');
+    p.click('#cancel');
+    expect(p.status()).toBe('Stopped. Enter a username to start again.');
+    p.loader.say({ type: 'signed-in', req: 1, token: 'the-token', message: '' });
+    expect(p.window.sessionStorage.getItem(TOKEN_KEY)).toBeNull();
+    expect(types(p.loader)).toEqual(['sign-in', 'sign-out']);
+    expect(p.loader.sent[1]).toEqual({ type: 'sign-out', token: 'the-token' });
+    expect(p.status()).toBe('Stopped. Enter a username to start again.');
+  });
+
+  it('says so, and opens nothing, when it comes back from Lichess with a sign-in this tab cannot finish', () => {
+    for (const p of [
+      back('?code=the-code&state=another-state'),
+      back('?code=the-code&state=the-state', null),
+    ]) {
+      expect(p.loader.sent).toEqual([]);
+      expect(p.status()).toBe(
+        "The Lichess sign-in couldn't be finished in this tab. Enter the username again: the games load without a sign-in, more slowly.",
+      );
+      // The code and the state are taken out of the address, so that a reload does not try again.
+      expect(p.window.location.search).toBe('');
+    }
   });
 
   it('gives the token back to Lichess once every game is in, and forgets it', () => {

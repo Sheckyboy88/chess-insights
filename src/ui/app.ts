@@ -73,6 +73,16 @@ export interface AppEnv {
  */
 export const GONE_KEY = 'ci-gone';
 
+/**
+ * Where the keyboard goes in a part of the report that is written again without the element it
+ * was on: another account's "Remove", or the button that adds one; the chip for every game.
+ */
+const NEAREST: Record<string, string> = { '#who': '.drop, #add-open', '#filters': '[data-cls="all"]' };
+
+/** Said when the page comes back from Lichess with a sign-in this tab did not start, or could not keep. */
+export const SIGN_IN_LOST =
+  '<div class="err"><p>The Lichess sign-in couldn\'t be finished in this tab. Enter the username again: the games load without a sign-in, more slowly.</p></div>';
+
 /** The username the sample's games are filed under. It has a space, so it can never be a real one. */
 export const SAMPLE_USER = 'sample player';
 const SAMPLE_CAREER: Account[] = [{ site: 'chess.com', name: SAMPLE_USER }];
@@ -325,6 +335,7 @@ export function startApp(env: AppEnv): void {
     look!.strip = s;
     $('#status')!.hidden = true;
     const box = $('#strip')!;
+    const inside = !!doc.activeElement && box.contains(doc.activeElement);
     box.hidden = s.phase === 'done';
     $('#strip-title')!.textContent = s.title;
     $('#strip-line')!.textContent = s.line;
@@ -358,6 +369,8 @@ export function startApp(env: AppEnv): void {
     sign.hidden = !s.signIn;
     sign.dataset.name = s.signIn;
     if (s.say) $('#say')!.textContent = s.say;
+    // The line goes once every game is in. A keyboard on its "Cancel" goes to the top of the report.
+    if (box.hidden && inside) focusReport();
     if (s.phase !== 'loading') look!.ended = true;
     // The download is over: a Lichess sign-in it used is given back.
     if (s.phase === 'done') signOut();
@@ -378,7 +391,25 @@ export function startApp(env: AppEnv): void {
           : ''
       : '';
     box.innerHTML = html;
-    if (key) box.querySelector<HTMLElement>(key)?.focus();
+    if (!had) return;
+    // The keyboard stays where it was. When that is gone (an account's "Remove", say), it goes to
+    // the nearest thing that does the same kind of job, and never to nowhere.
+    const again =
+      (key && box.querySelector<HTMLElement>(key)) || box.querySelector<HTMLElement>(NEAREST[sel] || '');
+    if (again) focusOn(again);
+    else focusReport();
+  }
+
+  /** Put the keyboard on an element, making a heading able to take it first. */
+  function focusOn(el: HTMLElement): void {
+    if (!el.matches('a[href],button,input,select,textarea,[tabindex]')) el.setAttribute('tabindex', '-1');
+    el.focus();
+  }
+
+  /** Put the keyboard at the top of the report: its headline, or whose report it is. */
+  function focusReport(): void {
+    const to = $('#headline') || $('#who h2');
+    if (to && !$('#report')!.hidden) focusOn(to);
   }
 
   function showReport(m: ReportParts & { id: number }): void {
@@ -509,7 +540,11 @@ export function startApp(env: AppEnv): void {
   function signedIn(r: number, token: string, message: string): void {
     const pending = signingIn.get(r);
     signingIn.delete(r);
-    if (!pending) return;
+    if (!pending) {
+      // The visitor pressed "Cancel" while it was being finished: nothing will use this token.
+      if (token) sendLoader({ type: 'sign-out', token });
+      return;
+    }
     if (token) session.set(TOKEN_KEY, token);
     const asked = askedFor(pending.q);
     if (asked && 'career' in asked) {
@@ -535,7 +570,12 @@ export function startApp(env: AppEnv): void {
       pending = null;
     }
     session.set(PKCE_KEY, null);
-    if (!pending || pending.state !== back.state) return false;
+    if (!pending || pending.state !== back.state) {
+      // Started in another tab, or this tab could not keep what it needs: nothing to finish here.
+      setAddress('');
+      showStatus(doc, SIGN_IN_LOST);
+      return true;
+    }
     setAddress(pending.q);
     if ('error' in back) {
       const asked = askedFor(pending.q);
@@ -655,6 +695,11 @@ export function startApp(env: AppEnv): void {
     if ((t.id === 'cancel' || t.id === 'strip-cancel') && look && !look.ended) {
       look.send({ type: 'stop', id: look.id });
       if (!look.strip) showStatus(doc, stoppedHtml());
+    } else if (t.id === 'cancel' && !look && signingIn.size) {
+      // Stopped while the Lichess sign-in is being finished: the report it was for is not opened,
+      // and a token that arrives after this is given back to Lichess (see signedIn).
+      signingIn.clear();
+      showStatus(doc, stoppedHtml());
     } else if (t.id === 'strip-resume' && look) start(look.career, look.sample, { keep: true });
     else if (t.id === 'strip-try' && look) start(look.career, look.sample, { keep: true, force: true });
     else if (t.id === 'retry') {
