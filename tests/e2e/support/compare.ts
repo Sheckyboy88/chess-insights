@@ -15,7 +15,6 @@ import {
   expect,
   LOOKS,
   NEW,
-  note,
   OLD,
   settled,
   test as base,
@@ -459,50 +458,7 @@ export const test = base.extend<Fixtures>({
               await tall(o.page),
             );
             const [was, is] = await Promise.all([picture(o.page), picture(n.page)]);
-            try {
-              await expectSamePicture(browser, info, label, was, is);
-            } catch (error) {
-              // DIAGNOSTIC, NOT TO BE MERGED: is the odd pixel left over from an earlier drawing?
-              await new Promise((r) => setTimeout(r, 1000));
-              const [was2, is2] = await Promise.all([picture(o.page), picture(n.page)]);
-              const d2 = await difference(browser, was2, is2);
-              note(
-                info,
-                'diagnostic',
-                `a second later: ${d2.pixels} pixels ${d2.samples.join('; ')}; old page as before: ${was.equals(was2)}; new page as before: ${is.equals(is2)}`,
-              );
-              const again = (page: Page): Promise<void> =>
-                page.evaluate(async () => {
-                  const root = document.documentElement;
-                  root.style.display = 'none';
-                  void root.offsetHeight;
-                  root.style.display = '';
-                  void root.offsetHeight;
-                  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-                });
-              await Promise.all([again(o.page), again(n.page)]);
-              const [was3, is3] = await Promise.all([picture(o.page), picture(n.page)]);
-              const d3 = await difference(browser, was3, is3);
-              note(
-                info,
-                'diagnostic',
-                `laid out and drawn again: ${d3.pixels} pixels ${d3.samples.join('; ')}; old page as before: ${was.equals(was3)}; new page as before: ${is.equals(is3)}`,
-              );
-              const box = (page: Page): Promise<string> =>
-                page.evaluate(() => {
-                  const p = document.querySelector('footer p')!;
-                  const r = p.getBoundingClientRect();
-                  const range = document.createRange();
-                  range.selectNodeContents(p);
-                  const lines = [...range.getClientRects()]
-                    .slice(0, 3)
-                    .map((q) => `${q.left},${q.top},${q.width},${q.height}`);
-                  return `footer p at ${r.left},${r.top} ${r.width}x${r.height}; first rects ${lines.join(' | ')}; scroll ${scrollX},${scrollY}; width ${innerWidth}; dpr ${devicePixelRatio}`;
-                });
-              note(info, 'diagnostic', `old: ${await box(o.page)}`);
-              note(info, 'diagnostic', `new: ${await box(n.page)}`);
-              throw error;
-            }
+            await expectSamePicture(browser, info, label, was, is);
           } finally {
             await swapWords(n.page, 'now');
             for (const undo of shown) await undo();
