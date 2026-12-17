@@ -119,6 +119,21 @@
 .cr-tip[hidden] {
   display: none;
 }
+/* A strip across the gap between the note and its square (TIP_GAP in career.ts, and a pixel
+   more), so that the pointer can go from the square onto the note without crossing another
+   game, and the note stays (WCAG 1.4.13). */
+.cr-tip::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  height: 11px;
+}
+.cr-tip.below::before {
+  top: auto;
+  bottom: 100%;
+}
 .cr-tip p {
   margin: 0;
 }

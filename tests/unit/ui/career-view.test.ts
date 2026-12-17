@@ -61,6 +61,8 @@ interface Page {
   hover: (at: { x: number; y: number }, pointerType?: string) => void;
   /** The mouse leaving the section. */
   leave: () => void;
+  /** The mouse moving over an element. */
+  over: (el: Element) => void;
   click: (el: Element | null, at?: { x: number; y: number }) => void;
   text: (selector: string) => string;
   $: <T extends Element = HTMLElement>(selector: string) => T | null;
@@ -129,6 +131,9 @@ function page(search = '', opts: { reducedMotion?: boolean } = {}): Page {
         .dispatchEvent(
           new Pointer('pointermove', { bubbles: true, pointerType, clientX: at.x, clientY: at.y }),
         );
+    },
+    over: (el: Element) => {
+      el.dispatchEvent(new Pointer('pointermove', { bubbles: true, pointerType: 'mouse' }));
     },
     leave: () => {
       doc.getElementById('career')!.dispatchEvent(new Pointer('pointerleave', { pointerType: 'mouse' }));
@@ -454,6 +459,48 @@ describe('the picture', () => {
     expect(p.text('#cr-say')).toMatch(/^Game 8 of 300\. /);
   });
 
+  it('lets the pointer onto the note the mouse put up, and pins its game when the note is pressed', async () => {
+    const m = await fresh();
+    const p = page();
+    m.showCareer(p.box, input(p));
+    const L = pictureOf(GAMES, 700);
+    const tip = p.$('#cr-tip')!;
+    // The note is above its square when there is room, below it when not: its class says which,
+    // for the strip in the stylesheet that spans the gap to the square.
+    for (const i of [0, 200]) {
+      p.hover(on(L, i));
+      // jsdom lays nothing out, so the note has no height here.
+      expect(tip.classList.contains('below'), String(i)).toBe(L.y[i] - 10 < 0);
+    }
+    // The pointer on the note itself leaves it as it is.
+    const shown = tip.textContent;
+    p.over(tip.querySelector('p')!);
+    expect(tip.hidden).toBe(false);
+    expect(tip.textContent).toBe(shown);
+    // Pressed, the note stays with its buttons, as a tap on the square would leave it.
+    p.click(tip.querySelector('p'));
+    expect(tip.classList.contains('pinned')).toBe(true);
+    expect(p.text('#cr-say')).toMatch(/^Game 201 of 300\. /);
+    expect(tip.querySelector('[data-tip="next"]')).not.toBeNull();
+  });
+
+  it('keeps the focus on the same control in the note when the picture is laid out again', async () => {
+    const m = await fresh();
+    const p = page();
+    const view = m.showCareer(p.box, input(p));
+    const L = pictureOf(GAMES, 700);
+    p.click(p.$('#cr-c'), on(L, 10));
+    p.$<HTMLButtonElement>('[data-tip="next"]')!.focus();
+    p.width = 390;
+    view.resize();
+    expect(p.doc.activeElement).toBe(p.$('[data-tip="next"]'));
+    p.$<HTMLAnchorElement>('#cr-tip a')!.focus();
+    p.width = 700;
+    view.resize();
+    expect(p.doc.activeElement).toBe(p.$('#cr-tip a'));
+    expect(p.text('#cr-say')).toMatch(/^Game 11 of 300\. /);
+  });
+
   it('writes a game in its tip as text, and opens only a game on chess.com', async () => {
     const m = await fresh();
     const p = page();
@@ -497,6 +544,27 @@ describe('the picture', () => {
     expect(p.text('#cr-say')).toBe('Showing every game.');
     // "Show every game" has gone, so the picture has the focus.
     expect(p.doc.activeElement?.id).toBe('cr-c');
+  });
+
+  it('marks for a best or worst day only the rated games whose rating before is known', async () => {
+    const m = await fresh();
+    const p = page('?sample&pass=preview');
+    const t = Date.UTC(2024, 2, 4, 10) / 1000;
+    // The first rapid game of all has no rating before it; the unrated one is not counted.
+    const games = [
+      record({ k: 'rapid', me: 1500, t }),
+      record({ k: 'rapid', me: 1520, t: t + 3600 }),
+      record({ k: 'rapid', me: 1530, t: t + 7200 }),
+      record({ k: 'rapid', me: 1525, ra: false, t: t + 10800 }),
+      record({ k: 'rapid', me: 1490, t: t + 86400 }),
+    ];
+    m.showCareer(p.box, input(p, { shown: games, every: games }));
+    p.click(p.$('#cr-buy'));
+    p.$('#cr-key')!.dispatchEvent(new p.window.Event('submit', { bubbles: true, cancelable: true }));
+    p.click(p.$('button[data-show="best"]'));
+    expect(p.text('#cr-hl span')).toBe('Showing best day: 2 games.');
+    p.click(p.$('button[data-show="worst"]'));
+    expect(p.text('#cr-hl span')).toBe('Showing worst day: 1 game.');
   });
 
   it('marks every game a record covers, and no other', async () => {

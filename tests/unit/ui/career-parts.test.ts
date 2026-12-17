@@ -392,6 +392,11 @@ describe('when you play', () => {
     const daily = career([record({ k: 'daily' })], [], UTC, null);
     expect(weekHtml(daily)).toBe('<p class="empty">No live games in this selection.</p>');
     expect(busiestHour(daily)).toBe('');
+    // Live games whose start times the archive does not give cannot be placed in an hour.
+    const unknown = career([record({ k: 'blitz', s: 0 }), record({ k: 'daily' })], [], UTC, null);
+    expect(weekHtml(unknown)).toBe(
+      '<p class="empty">No live game in this selection has a known start time.</p>',
+    );
     // Monday 4 March 2024, 21:10 UTC.
     const one = career([record({ s: 1709586600, t: 1709587200 })], [], UTC, null);
     expect(busiestHour(one)).toBe('Mondays between 9 PM and 10 PM');
@@ -732,8 +737,8 @@ describe('each record in words', () => {
     // Under a minute, the sitting says only its day.
     const quick = [record({ s: MON + 10, t: MON + 30 }), record({ s: MON + 35, t: MON + 50 })];
     expect(said(quick, 'sitting')).toEqual(['2', 'games in one sitting', 'Mar 4, 2024.']);
-    // A sitting past midnight is dated by the day it began.
-    const late = [record({ s: MON - 600, t: MON - 120 }), record({ s: MON + 60, t: MON + 600 })];
+    // A sitting past midnight is dated by the day it began, though its first game ended the next day.
+    const late = [record({ s: MON - 300, t: MON + 300 }), record({ s: MON + 400, t: MON + 900 })];
     expect(said(late, 'sitting')).toEqual(['2', 'games in one sitting', '20 min, Mar 3, 2024.']);
   });
 
@@ -758,14 +763,28 @@ describe('each record in words', () => {
       record({ s: MON + 3 * 86400 + 600, t: MON + 3 * 86400 + 900 }),
     ];
     expect(said(g, 'gap')).toEqual(['3', 'days without a game', 'Mar 4 to Mar 7, 2024.']);
-    // New York put its clocks forward on 10 March 2024: 7 days on the clock are 167 hours.
-    const NY: Tz = (t) => (t >= Date.UTC(2024, 2, 10, 7) / 1000 ? -240 : -300);
+    // Whole days: two days and 18 hours are two.
+    const most = [record({ s: MON - 600, t: MON }), record({ s: MON + 66 * H, t: MON + 66 * H + 300 })];
+    expect(said(most, 'gap').slice(0, 2)).toEqual(['2', 'days without a game']);
+    // New York in 2024: clocks forward on 10 March, back on 3 November. 7 days on the clock in
+    // March are 167 hours.
+    const NY: Tz = (t) =>
+      t >= Date.UTC(2024, 2, 10, 7) / 1000 && t < Date.UTC(2024, 10, 3, 6) / 1000 ? -240 : -300;
     const from = Date.UTC(2024, 2, 5, 17) / 1000;
     const dst = [record({ s: from - 600, t: from }), record({ s: from + 167 * H, t: from + 167 * H + 300 })];
     expect(said(dst, 'gap', NY)).toEqual(['7', 'days without a game', 'Mar 5 to Mar 12, 2024.']);
     expect(
       said([record({ s: MON - 600, t: MON }), record({ s: MON + 86400, t: MON + 86400 + 60 })], 'gap')[1],
     ).toBe('day without a game');
+    // In November, 24 and a half hours from 22:00 on 2 November are 23 and a half on the clock:
+    // never "0 days". No break at all, and an hour more is one day.
+    const end = Date.UTC(2024, 10, 3, 2) / 1000;
+    const after = (h: number) => [
+      record({ s: end - 600, t: end }),
+      record({ s: end + h * H, t: end + h * H + 300 }),
+    ];
+    expect(of(after(24.5), NY).has('gap')).toBe(false);
+    expect(said(after(25.5), 'gap', NY)).toEqual(['1', 'day without a game', 'Nov 2 to Nov 3, 2024.']);
   });
 
   it('says the time at the board in seconds, minutes or hours', () => {
@@ -782,6 +801,7 @@ describe('each record in words', () => {
       'minutes',
       'Over 2 live games whose start time is known.',
     ]);
+    expect(said(at([3600]), 'hours').slice(0, 2)).toEqual(['1.0', 'hours']);
     expect(said(at([3600, 1800]), 'hours').slice(0, 2)).toEqual(['1.5', 'hours']);
     expect(said(at([11 * 3600, 11 * 3600 - 1800]), 'hours').slice(0, 2)).toEqual(['22', 'hours']);
     // A daily game, or one with no start time, is not counted.

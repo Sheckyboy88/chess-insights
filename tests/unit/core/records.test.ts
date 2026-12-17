@@ -176,6 +176,25 @@ describe('days', () => {
     const games = [on(0, 10), on(2, 10), on(4, 10)];
     expect(career(games, [], UTC, null).records.gap).toMatchObject({ i0: 0, i1: 1 });
   });
+
+  it("measures a break on the visitor's clock, across a change of the clocks too", () => {
+    const at = (y: number, m: number, d: number, h: number, min = 0): number =>
+      Date.UTC(y, m, d, h, min) / 1000;
+    const pair = (end: number, next: number): GameRecord[] => [
+      record({ s: end - 600, t: end, u: 'a' }),
+      record({ s: next, t: next + 300, u: 'b' }),
+    ];
+    // Spring: noon on 5 March to noon on 12 March in New York is 167 hours, and seven days on the clock.
+    const spring = career(pair(at(2024, 2, 5, 17), at(2024, 2, 12, 16)), [], NEW_YORK, null).records.gap;
+    expect(spring).toEqual({ i0: 0, i1: 1, secs: 7 * DAY });
+    // Autumn: 24 and a half hours from 22:00 on 2 November are 23 and a half on the clock: no break.
+    expect(
+      career(pair(at(2024, 10, 3, 2), at(2024, 10, 4, 2, 30)), [], NEW_YORK, null).records.gap,
+    ).toBeNull();
+    // An hour later it is one, of 24 and a half hours on the clock.
+    const autumn = career(pair(at(2024, 10, 3, 2), at(2024, 10, 4, 3, 30)), [], NEW_YORK, null).records.gap;
+    expect(autumn).toEqual({ i0: 0, i1: 1, secs: 24.5 * HOUR });
+  });
 });
 
 describe('when the games were played', () => {
@@ -274,13 +293,15 @@ describe('when the games were played', () => {
     expect(career(one, one, UTC, null).records.sitting).toBeNull();
     const odd = [
       record({ s: 0, t: MON + 600, u: 'x' }),
-      record({ s: MON + 1500, t: MON + 1200, u: 'y' }),
+      record({ s: MON + 700, t: MON + 500, u: 'y' }),
       record({ s: MON + 1300, t: MON + 1800, u: 'z' }),
     ];
     const s = career(odd, odd, UTC, null).records.sitting!;
     expect(s.at).toEqual([0, 1, 2]);
-    // From x's end, the earliest time known, to z's end: never less than nothing.
-    expect(s.secs).toBe(1200);
+    // y's start is after its end, so it counts from its end, the earliest time there is. Taken at
+    // its word, y would begin after x, the sitting would begin with x, and be 100 s shorter.
+    expect(s.from).toBe(MON + 500);
+    expect(s.secs).toBe(1300);
   });
 
   it('keeps the first of two sittings with as many games', () => {

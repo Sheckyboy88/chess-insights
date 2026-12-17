@@ -127,6 +127,50 @@ test('can be read with the keyboard alone, a game at a time', async ({ visitor }
   await expect(page.locator('[data-rec="win"] .cr-show')).toBeFocused();
 });
 
+test('keeps the note the mouse put up while the pointer moves onto it, and pins it when pressed', async ({
+  visitor,
+}) => {
+  const { page } = await visitor();
+  await openReport(page, NEW, USERS[300]);
+  await drawn(page);
+  const tip = page.locator('#cr-tip');
+  // A win's square about halfway down the picture, found by its colour, and a point inside it.
+  const { x, y } = await page.evaluate(() => {
+    const canvas = document.getElementById('cr-c') as HTMLCanvasElement;
+    const probe = document.createElement('i');
+    probe.style.color = getComputedStyle(document.getElementById('career')!).getPropertyValue('--cw').trim();
+    document.body.append(probe);
+    const want = getComputedStyle(probe).color.match(/\d+/g)!.slice(0, 3).map(Number);
+    probe.remove();
+    const { width, height } = canvas;
+    const { data } = canvas.getContext('2d')!.getImageData(0, 0, width, height);
+    const k = width / canvas.clientWidth;
+    const r = canvas.getBoundingClientRect();
+    for (let py = Math.floor(height / 2); py < height; py++)
+      for (let px = 0; px < width; px++) {
+        const i = (py * width + px) * 4;
+        if (data[i + 3] === 255 && data[i] === want[0] && data[i + 1] === want[1] && data[i + 2] === want[2])
+          return { x: Math.round(r.left + px / k + 2), y: Math.round(r.top + py / k + 2) };
+      }
+    throw new Error('No win on the lower half of the picture.');
+  });
+  await page.mouse.move(x, y);
+  await expect(tip).toBeVisible();
+  const game = await tip.innerText();
+  // Straight onto the middle of the note, a pixel at a time, across the gap between them (WCAG 1.4.13).
+  const at = (await tip.boundingBox())!;
+  const to = Math.round(at.y + at.height / 2);
+  await page.mouse.move(x, to, { steps: Math.abs(to - y) });
+  await expect(tip).toBeVisible();
+  expect(await tip.innerText()).toBe(game);
+  await expect(tip).not.toHaveClass(/pinned/);
+  // Pressed, the note keeps its game and gains its buttons.
+  await page.mouse.click(x, to);
+  await expect(tip).toHaveClass(/pinned/);
+  expect((await tip.innerText()).startsWith(game)).toBe(true);
+  await expect(tip.locator('[data-tip="close"]')).toBeVisible();
+});
+
 test('follows the filters', async ({ visitor }) => {
   const { page } = await visitor();
   await openReport(page, NEW, USERS[3000]);

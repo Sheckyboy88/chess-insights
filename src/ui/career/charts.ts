@@ -123,7 +123,10 @@ function calendarTable(c: Career): string {
 
 /** Live games by day of the week and hour they began, as a table whose cells are shaded. */
 export function weekHtml(c: Career): string {
-  if (!c.weekN) return '<p class="empty">No live games in this selection.</p>';
+  if (!c.weekN)
+    return c.games.some((g) => g.k !== 'daily')
+      ? '<p class="empty">No live game in this selection has a known start time.</p>'
+      : '<p class="empty">No live games in this selection.</p>';
   const cuts = shades(c.week);
   const head = Array.from(
     { length: 24 },

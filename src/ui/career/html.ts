@@ -3,7 +3,7 @@
 // The view (career.ts) puts it into the page, draws the picture and the streak chart, and listens.
 
 import { N, side } from '../../core/format.ts';
-import { began, dateOf, localDay, localTime, type Career, type Run, type Tz } from '../../core/records.ts';
+import { began, dateOf, localDay, type Career, type Run, type Tz } from '../../core/records.ts';
 import type { GameRecord } from '../../core/types.ts';
 import { esc } from '../esc.ts';
 import {
@@ -200,15 +200,13 @@ export function tiles(c: Career, tz: Tz): Map<string, Tile> {
     });
   }
   if (r.sitting) {
-    const n = r.sitting.at.length;
+    // Dated by the day it began, which can be the day before its first game ended.
+    const on = dayTxt(localDay(r.sitting.from, tz));
     put({
       key: 'sitting',
-      value: N(n),
+      value: N(r.sitting.at.length),
       unit: 'games in one sitting',
-      when:
-        r.sitting.secs >= 60
-          ? `${duration(r.sitting.secs)}, ${dayTxt(day(r.sitting.at[0]))}.`
-          : `${dayTxt(day(r.sitting.at[0]))}.`,
+      when: r.sitting.secs >= 60 ? `${duration(r.sitting.secs)}, ${on}.` : `${on}.`,
       mini: resultBar(r.sitting.a),
     });
   }
@@ -243,14 +241,13 @@ export function tiles(c: Career, tz: Tz): Map<string, Tile> {
     });
   }
   if (r.gap) {
-    // Whole days on the visitor's clock, so a break across a change of the clocks keeps its days.
-    const next = began(G[r.gap.i1]);
-    const days = Math.floor((localTime(next, tz) - localTime(G[r.gap.i0].t, tz)) / 86400);
+    // Whole days on the visitor's clock, as the record measures it: one at least.
+    const days = Math.floor(r.gap.secs / 86400);
     put({
       key: 'gap',
       value: N(days),
       unit: days === 1 ? 'day without a game' : 'days without a game',
-      when: `${daysTxt(day(r.gap.i0), localDay(next, tz))}.`,
+      when: `${daysTxt(day(r.gap.i0), localDay(began(G[r.gap.i1]), tz))}.`,
     });
   }
   if (r.hours) {

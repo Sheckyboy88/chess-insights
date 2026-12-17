@@ -43,6 +43,12 @@ const views = new WeakMap<HTMLElement, View>();
 /** The keys that move the picture's cursor. */
 const NAV = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'];
 
+/**
+ * Pixels between a game's square and its note. The stylesheet's `.cr-tip::before` spans them, so
+ * that the pointer can go from the square onto the note without crossing another game.
+ */
+const TIP_GAP = 10;
+
 /** Show a report's career in `box`. Calling it again on the same box draws the new numbers there. */
 export function showCareer(box: HTMLElement, input: CareerInput): CareerView {
   let v = views.get(box);
@@ -103,6 +109,8 @@ class View {
   private only: Uint8Array | null = null;
   private cursor = -1;
   private pinned = false;
+  /** The game the note is about while it shows, or -1. */
+  private tipAt = -1;
   private stepNow: 'offer' | 'key' = 'offer';
   /** The width of the picture's box when it was last laid out. */
   private laidOut = -1;
@@ -277,6 +285,8 @@ class View {
     const g = this.game(i);
     const lines = gameLines(g, this.tz);
     const link = gameLink(g);
+    // Writing the note again takes away what the focus was on in it.
+    const had = this.focusIn(tip);
     tip.innerHTML =
       `<p class="cr-tip-t">${esc(lines[0])}</p>${lines
         .slice(1)
@@ -286,19 +296,39 @@ class View {
         ? `<p class="cr-tip-acts"><button type="button" data-tip="prev" aria-label="Previous game"${i === 0 ? ' disabled' : ''}>&lsaquo;</button>${link ? `<a href="${esc(link)}" target="_blank" rel="noopener">Open the game</a>` : ''}<button type="button" data-tip="next" aria-label="Next game"${i === this.results.length - 1 ? ' disabled' : ''}>&rsaquo;</button><button type="button" data-tip="close" aria-label="Close">&times;</button></p>`
         : '');
     tip.hidden = false;
+    this.tipAt = i;
     tip.classList.toggle('pinned', this.pinned);
     const w = tip.offsetWidth;
     const h = tip.offsetHeight;
     const cx = L.x[i] + L.s / 2;
     const left = Math.min(Math.max(cx, w / 2 + 4), Math.max(w / 2 + 4, wrap.clientWidth - w / 2 - 4));
-    const above = L.y[i] - h - 10 >= 0;
+    const above = L.y[i] - h - TIP_GAP >= 0;
+    tip.classList.toggle('below', !above);
     tip.style.left = `${left}px`;
-    tip.style.top = `${above ? L.y[i] - h - 10 : L.y[i] + L.s + 10}px`;
+    tip.style.top = `${above ? L.y[i] - h - TIP_GAP : L.y[i] + L.s + TIP_GAP}px`;
+    if (had) this.refocus(had);
   }
 
   private hideTip(): void {
     const tip = this.$('#cr-tip');
     if (tip) tip.hidden = true;
+    this.tipAt = -1;
+  }
+
+  /** What the focus is on in `el`: a button of the note by its `data-tip`, "open" for its link, or ''. */
+  private focusIn(el: Element): string {
+    const at = el.ownerDocument.activeElement as HTMLElement | null;
+    if (!at || at === el || !el.contains(at)) return '';
+    return at.dataset.tip ?? (at.tagName === 'A' ? 'open' : '');
+  }
+
+  /** Put the focus back on the note's button or link, or on the picture when it is disabled or gone. */
+  private refocus(which: string): void {
+    const el =
+      which === 'open'
+        ? this.$<HTMLElement>('#cr-tip a')
+        : this.$<HTMLButtonElement>(`#cr-tip button[data-tip="${which}"]`);
+    (el && !(el as HTMLButtonElement).disabled ? el : this.$('#cr-c'))?.focus();
   }
 
   /** Put the cursor on a game, show it, and say it. */
@@ -372,6 +402,11 @@ class View {
       return;
     }
     const b = t.closest('button');
+    // A note the mouse put up, pressed anywhere: it stays, with its buttons, as a tap would leave it.
+    if (!b && !this.pinned && this.tipAt >= 0 && t.closest('#cr-tip')) {
+      this.place(this.tipAt);
+      return;
+    }
     if (!b) return;
     if (b.dataset.tip) {
       const which = b.dataset.tip;
@@ -381,10 +416,10 @@ class View {
         return;
       }
       this.place(Math.min(this.results.length - 1, Math.max(0, this.cursor + (which === 'next' ? 1 : -1))));
-      // The tip was written again, so the focus goes to the same button in it, or to the
-      // picture when that button is now disabled at the first or last game.
-      const again = this.$<HTMLButtonElement>(`#cr-tip button[data-tip="${which}"]`);
-      (again && !again.disabled ? again : this.$('#cr-c'))?.focus();
+      // The note was written again, so the focus goes to the same button in it, or to the
+      // picture when that button is now disabled at the first or last game. A browser that
+      // does not focus a button it clicks (Safari) is brought there too.
+      this.refocus(which);
       return;
     }
     if (b.dataset.show !== undefined) {
