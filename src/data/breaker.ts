@@ -42,7 +42,16 @@ export async function pauseOn(store: Pick<Store, 'get'>, site: Site, now: number
   }
   if (typeof b !== 'object' || b === null) return null;
   const { until, why } = b as Partial<Breaker>;
-  if (typeof until !== 'number' || typeof why !== 'string' || !(why in PAUSE_MS) || until <= now) return null;
+  // A kind of pause this code names, not a name every object has ("toString"), and an end that
+  // comes: a pause with no end would keep the site from being asked for good.
+  if (
+    typeof until !== 'number' ||
+    !isFinite(until) ||
+    typeof why !== 'string' ||
+    !Object.prototype.hasOwnProperty.call(PAUSE_MS, why) ||
+    until <= now
+  )
+    return null;
   return { until, why };
 }
 
