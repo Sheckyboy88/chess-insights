@@ -1343,6 +1343,19 @@ describe('adding an account to the report', () => {
     expect(out(p)).toBe('That account is in this report already.');
   });
 
+  it('is closed, and says nothing, when the report of another name is looked up', () => {
+    const p = showing();
+    p.click('#add-open');
+    add(p, 'anna');
+    expect(out(p)).toBe('That account is in this report already.');
+    p.submit('ben');
+    p.loader.say(report(2, 'Ben'));
+    expect(p.who()).toBe('Ben');
+    expect(p.el('#add').hidden).toBe(true);
+    expect(p.el('#add-open').getAttribute('aria-expanded')).toBe('false');
+    expect(out(p)).toBe('');
+  });
+
   it('clears what it said once an account is added', () => {
     const p = showing();
     p.click('#add-open');
