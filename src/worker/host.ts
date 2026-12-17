@@ -373,7 +373,7 @@ export function createHost(
     });
     if (!final && !j.firstSaid) {
       j.firstSaid = true;
-      j.say = `First report: ${N(games.length)} games so far.`;
+      j.say = `First report: ${N(games.length)} game${games.length === 1 ? '' : 's'} so far.`;
       sendStrip(j);
     }
   }
@@ -568,7 +568,7 @@ export function createHost(
       : lines$.some((l) => l.state === 'stopped')
         ? 'Stopped.'
         : games.length
-          ? `Report ready: ${N(games.length)} games.`
+          ? `Report ready: ${N(games.length)} game${games.length === 1 ? '' : 's'}.`
           : '';
     draw(j);
     sendStrip(j);
