@@ -582,8 +582,9 @@ export function createHost(
 
   function open(m: ToWorker & { type: 'open' }): void {
     const cur = job;
-    if (cur && env && sameCareer(cur.career, m.career) && cur.running && !m.force) {
+    if (cur && env && sameCareer(cur.career, m.career) && cur.running && !cur.ac.signal.aborted && !m.force) {
       // The same lookup, asked for again (a reload of the page's state, a second "Resume"): carry on.
+      // One that was stopped is winding down, and would end in "Stopped": it is started again below.
       cur.id = m.id;
       cur.f = { ...m.f };
       cur.now = m.now;
