@@ -37,8 +37,11 @@ function roundStep(first: number, fits: (step: number) => boolean): number {
   return Infinity;
 }
 
-/** `width` is the width of the box the chart sits in, in CSS pixels. 0 falls back to 600. */
-export function ratingChart(R: RatingStats, width: number): RatingChart {
+/**
+ * `width` is the width of the box the chart sits in, in CSS pixels. 0 falls back to 600.
+ * `soFar` while games are still arriving: the peak is then the peak of the months that are in.
+ */
+export function ratingChart(R: RatingStats, width: number, soFar = false): RatingChart {
   const W = width || 600;
   const H = Math.round(Math.max(200, Math.min(320, W * 0.38)));
   const M = R.months;
@@ -92,7 +95,7 @@ export function ratingChart(R: RatingStats, width: number): RatingChart {
   const anchor = px > W - 120 ? 'end' : px < ML + 60 ? 'start' : 'middle';
   g += `<polygon points="${band}" fill="var(--you)" opacity=".16"/>`;
   g += `<path d="${line}" fill="none" stroke="var(--you)" stroke-width="2" stroke-linejoin="round"/>`;
-  g += `<circle cx="${px}" cy="${Y(pk.v)}" r="5" fill="var(--you)" stroke="var(--bg)" stroke-width="2"/><text x="${px}" y="${Y(pk.v) - 10}" text-anchor="${anchor}" style="fill:var(--ink);font-weight:600">Peak ${pk.v}</text>`;
+  g += `<circle cx="${px}" cy="${Y(pk.v)}" r="5" fill="var(--you)" stroke="var(--bg)" stroke-width="2"/><text x="${px}" y="${Y(pk.v) - 10}" text-anchor="${anchor}" style="fill:var(--ink);font-weight:600">${soFar ? 'Peak so far:' : 'Peak'} ${pk.v}</text>`;
   g += `<circle cx="${mid(lastM.key)}" cy="${Y(lastM.close)}" r="5" fill="var(--you)" stroke="var(--bg)" stroke-width="2"/>`;
   g += `<line id="rx" y1="${MT}" y2="${H - MB}" stroke="var(--ink)" opacity="0"/><rect x="${ML}" y="0" width="${W - ML - MR}" height="${H}" fill="transparent" id="rhit"/>`;
   const tipAt = (x: number): RatingTip => {

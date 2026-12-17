@@ -395,7 +395,7 @@ export function reportView({
   const R = S.rating;
   const kpi = (v: string | number, l: string): string =>
     `<div class="kpi"><b>${v}</b><span>${l}</span></div>`;
-  let html = `<div class="lead"><h2 id="headline">${esc(fs[0].t)}</h2><div class="kpis">${kpi(N(S.all.n), 'games')}${kpi(P(A), 'score (wins + half of draws)')}${kpi(`${P0(S.all.w / S.all.n)} won`, `${P0(S.all.d / S.all.n)} drawn, ${P0(S.all.l / S.all.n)} lost`)}${R ? kpi(R.now, `${ratingKind(R)}rating now${ratingWhere(R)}`) + kpi(R.peak.v, `peak, ${monthTxt(R.peak.t)}`) : ''}</div>${
+  let html = `<div class="lead"><h2 id="headline">${esc(fs[0].t)}</h2><div class="kpis">${kpi(N(S.all.n), 'games')}${kpi(P(A), 'score (wins + half of draws)')}${kpi(`${P0(S.all.w / S.all.n)} won`, `${P0(S.all.d / S.all.n)} drawn, ${P0(S.all.l / S.all.n)} lost`)}${R ? kpi(R.now, `${ratingKind(R)}rating now${ratingWhere(R)}`) + kpi(R.peak.v, `peak${partial ? ' so far' : ''}, ${monthTxt(R.peak.t)}`) : ''}</div>${
     fs.length > 1
       ? `<ul class="finds">${fs
           .slice(1, 7)

@@ -808,6 +808,15 @@ describe('the whole report', () => {
     ]);
   });
 
+  it('says the peak is the peak so far while games arrive, and the peak once every game is in', () => {
+    // The newest months arrive first, so the best of what is in can still be beaten.
+    expect(view({ partial: true }).html).toContain(
+      '<div class="kpi"><b>1239</b><span>peak so far, Jul 2026</span></div>',
+    );
+    expect(view().html).toContain('<div class="kpi"><b>1239</b><span>peak, Jul 2026</span></div>');
+    expect(view().html).not.toContain('so far');
+  });
+
   it('names no kind of game in the rating tile when the games have none, and leaves no blank where one goes', () => {
     const F = games().map((g) => ({ ...g, k: '' }));
     expect(view({ F }).html).toContain('<div class="kpi"><b>1239</b><span>rating now</span></div>');
@@ -925,9 +934,11 @@ describe('the whole report', () => {
       /^<div class="lead"><h2 id="headline">Findings come once every game is in\.<\/h2>/,
     );
     expect(partial).not.toContain('<ul class="finds">');
-    // The same tiles, the same eight cards and the same numbers in them: only the sentences differ.
+    // The same tiles, the same eight cards and the same numbers in them: only the sentences differ,
+    // and the peak tile says it is the peak so far.
     const numbers = (html: string): string =>
       html
+        .replace('<span>peak so far, ', '<span>peak, ')
         .replace(/<h2 id="headline">.*?<\/h2>/, '')
         .replace(/<ul class="finds">.*?<\/ul>/, '')
         .replace(/<h3>.*?<\/h3>/g, '')

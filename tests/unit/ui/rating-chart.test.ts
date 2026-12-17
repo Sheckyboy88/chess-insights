@@ -255,6 +255,14 @@ describe('the peak and the present', () => {
       'text-anchor="start" style="fill:var(--ink);font-weight:600">Peak 1020</text>',
     );
   });
+
+  it('says the peak is the peak so far while games are still arriving, and draws the rest as it is', () => {
+    const whole = ratingChart(three(), 600);
+    const soFar = ratingChart(three(), 600, true);
+    expect(soFar.markup).toContain('>Peak so far: 1300</text>');
+    expect(whole.markup).not.toContain('so far');
+    expect(soFar.markup.replace('>Peak so far: 1300<', '>Peak 1300<')).toBe(whole.markup);
+  });
 });
 
 describe('the pointer', () => {

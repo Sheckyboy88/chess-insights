@@ -463,7 +463,8 @@ export function startApp(env: AppEnv): void {
     if (!R || !box) return;
     const svg = box.querySelector('svg')!;
     const tip = $('#rtip')!;
-    const chart = ratingChart(R, box.clientWidth);
+    // While games arrive, the peak is the peak of the months that are in.
+    const chart = ratingChart(R, box.clientWidth, !state.final);
     const { W, H } = chart;
     svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
     svg.setAttribute('height', String(H));
