@@ -1,23 +1,30 @@
 // The pictures the pull request shows, in tests/screenshots/: the home page and the report of
 // each of the three fixtures, before step 2 and after it, at 1440 pixels wide, at 390 pixels
 // wide and in the dark, each report with its engine card after a check of five losses. Then
-// what is new in step 2 and has no picture from before: the sample report, and what the page
-// says when a part of it does not arrive. `npm run screenshots` writes them again.
+// what is new since and has no picture from before: from step 2, the sample report, and what
+// the page says when a part of it does not arrive; from step 3, a report while its months
+// arrive, a report of a chess.com account and a Lichess account together, the form that adds an
+// account, a Lichess account that was told to slow down, the report of a PGN file, and the home
+// page with Lichess chosen. `npm run screenshots` writes them again.
 // They are a record for people to look at. What holds the two pages to the same pixels is
 // tests/e2e/parity.spec.ts, which compares them on every run.
 
 import { mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { Page } from '@playwright/test';
+import { pgnFile } from './support/pgn.ts';
 import {
   capture,
   expect,
+  LICHESS_USERS,
   lose,
   NEW,
   OLD,
   PARTS,
+  reportDone,
   runEngine,
   settled,
+  stripText,
   test,
   USERS,
   type Look,
@@ -42,8 +49,8 @@ async function save(page: Page, name: string): Promise<void> {
     return page.screenshot({ path: `${DIR}${name}.png`, fullPage: true, animations: 'disabled' });
   });
 }
-const reportShown = (page: Page): Promise<void> =>
-  expect(page.locator('#report')).toBeVisible({ timeout: 120_000 });
+/** The report once every game is in: on the old page, once it is there at all. */
+const reportShown = (page: Page): Promise<void> => reportDone(page, 120_000);
 /** A phone's screen has two device pixels to each CSS pixel or more. The other pictures are one to one. */
 const scale = (look: Look): number => (look === 'phone' ? 2 : 1);
 
@@ -93,6 +100,55 @@ for (const look of Object.keys(NAMES) as Look[]) {
     await save(page, `part-missing-${NAMES[look]}-after`);
   });
 
+  // New in step 3.
+  test(`a report while its months arrive, ${NAMES[look]}`, async ({ visitor }) => {
+    const { page, net } = await visitor({ look, scale: scale(look) });
+    // June 2024 is held back, and the page asks for one month at a time, so the picture is of
+    // the thirty months from July 2024 to December 2026, whenever it is taken.
+    let release = (): void => undefined;
+    const held = new Promise<void>((r) => (release = r));
+    net.before = (path) => (path.endsWith('/games/2024/06') ? held : undefined);
+    await page.goto(`${NEW}?u=${USERS[3000]}`);
+    await expect.poll(() => stripText(page), { timeout: 60_000 }).toContain('30 of 51 months');
+    // The report is drawn again at most every two seconds: wait for the drawing of all thirty.
+    const games = /([\d,]+) games/.exec(await page.locator('#strip-line').innerText())![1];
+    await expect(page.locator('.kpi b').first()).toHaveText(games, { timeout: 10_000 });
+    await save(page, `loading-${NAMES[look]}-after`);
+    release();
+  });
+
+  test(`a chess.com account and a Lichess account in one report, ${NAMES[look]}`, async ({ visitor }) => {
+    const { page } = await visitor({ look, scale: scale(look) });
+    await page.goto(`${NEW}?u=${USERS[300]}&l=${LICHESS_USERS[800]}`);
+    await reportShown(page);
+    await save(page, `career-${NAMES[look]}-after`);
+  });
+
+  test(`the form that adds an account, ${NAMES[look]}`, async ({ visitor }) => {
+    const { page } = await visitor({ look, scale: scale(look) });
+    await page.goto(`${NEW}?u=${USERS[300]}`);
+    await reportShown(page);
+    await page.locator('#add-open').click();
+    await expect(page.locator('#add-user')).toBeFocused();
+    await save(page, `add-account-${NAMES[look]}-after`);
+  });
+
+  test(`the report of a PGN file, ${NAMES[look]}`, async ({ visitor }) => {
+    const { page } = await visitor({ look, scale: scale(look) });
+    await page.goto(NEW);
+    await page.locator('#pgn').setInputFiles(pgnFile(USERS[300]));
+    await reportShown(page);
+    await save(page, `pgn-${NAMES[look]}-after`);
+  });
+
+  test(`home with Lichess chosen, ${NAMES[look]}`, async ({ visitor }) => {
+    const { page } = await visitor({ look, scale: scale(look) });
+    await page.goto(NEW);
+    await page.locator('#site').selectOption('lichess');
+    await expect(page.locator('#user')).toHaveAttribute('placeholder', 'Lichess username');
+    await save(page, `home-lichess-${NAMES[look]}-after`);
+  });
+
   test(`the script does not arrive, ${NAMES[look]}`, async ({ visitor }) => {
     const { page, context } = await visitor({ look, scale: scale(look) });
     await lose(context, PARTS.script, 9);
@@ -104,3 +160,18 @@ for (const look of Object.keys(NAMES) as Look[]) {
     await save(page, `page-unfinished-${NAMES[look]}-after`);
   });
 }
+
+// Lichess asks a client that has been told to slow down to wait a minute before it asks again.
+// The three looks wait out that minute together, each in a browser profile of its own.
+test('a Lichess account that was told to slow down, at every look', async ({ visitor }) => {
+  test.setTimeout(240_000);
+  const looks = Object.keys(NAMES) as Look[];
+  const pages = await Promise.all(looks.map((look) => visitor({ look, scale: scale(look) })));
+  await Promise.all(pages.map(({ page }) => page.goto(`${NEW}?l=${LICHESS_USERS.rateLimited}`)));
+  for (const [i, { page }] of pages.entries()) {
+    await expect
+      .poll(() => stripText(page), { timeout: 120_000 })
+      .toContain('It went on answering 429, too many requests, after every wait.');
+    await save(page, `lichess-slow-down-${NAMES[looks[i]]}-after`);
+  }
+});
