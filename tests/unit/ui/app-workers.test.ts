@@ -1982,3 +1982,60 @@ describe('a page that was used before the app arrived', () => {
     expect(p.sample.opened).toBe(0);
   });
 });
+
+// Defects found while these tests were written, and not fixed with them. Each test here fails
+// until the page is changed, and says what the page should do in place of what it does.
+describe('what the page leaves a visitor with, where it does not yet look after it', () => {
+  it('does not go on saying that it is looking up a Lichess sign-in when this tab has none to finish', () => {
+    // The lines in the page say so at once, before the app can know whether there is one.
+    const painted = (doc: Document, window: JSDOM['window']): void =>
+      boot(
+        doc,
+        { addEventListener: () => undefined, location: window.location } as Pick<
+          Window,
+          'addEventListener' | 'location'
+        >,
+        () => window.localStorage,
+      );
+    const theirs: Pending = {
+      verifier: 'v'.repeat(64),
+      state: 'the-state',
+      q: 'u=anna&l=ben',
+      redirect: SITE,
+      client: 'example.test',
+    };
+    // A sign-in from another tab, and one whose secret this tab could not keep (storage blocked).
+    for (const p of [
+      started('?code=the-code&state=another-state', {
+        session: { [PKCE_KEY]: JSON.stringify(theirs) },
+        before: painted,
+      }),
+      started('?code=the-code&state=the-state', { before: painted }),
+    ]) {
+      expect(p.loader.sent).toEqual([]);
+      expect(p.status()).not.toContain('Looking up your Lichess sign-in');
+    }
+  });
+
+  it('keeps the keyboard in the page when the button that had it, an account’s "Remove", goes', () => {
+    const p = started('?u=anna&l=ben');
+    p.loader.say(report(1, [chess('anna'), lichess('ben')]));
+    const remove = p.el('button.drop[data-drop="lichess:ben"]');
+    remove.focus();
+    remove.click();
+    p.loader.say(report(2, [chess('anna')], { final: false }));
+    const at = p.doc.activeElement;
+    expect(at && at !== p.doc.body && at.isConnected && !at.closest('[hidden]')).toBe(true);
+  });
+
+  it('keeps the keyboard in the page when the line above the report goes away with it on "Cancel"', () => {
+    const p = started('?u=anna');
+    p.loader.say(strip(1, { done: 3, total: 12 }));
+    p.el('#strip-cancel').focus();
+    p.loader.say(report(1, 'Anna'));
+    p.loader.say(strip(1, { phase: 'done', title: 'All 12 months are in', done: 12, total: 12 }));
+    expect(p.strip().shown).toBe(false);
+    const at = p.doc.activeElement;
+    expect(at && at !== p.doc.body && at.isConnected && !at.closest('[hidden]')).toBe(true);
+  });
+});
