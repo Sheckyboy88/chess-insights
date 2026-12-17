@@ -13,6 +13,7 @@ import { replayTcn } from '../core/chess.ts';
 import { collect } from '../core/collect.ts';
 import { N } from '../core/format.ts';
 import { filterGames } from '../core/filters.ts';
+import { family } from '../core/openings.ts';
 import { sessions } from '../core/sessions.ts';
 import { filePool, type RatingPool } from '../core/stats.ts';
 import type { Filters, GameDetail, GameRecord, Profile, SessionGame, Site } from '../core/types.ts';
@@ -773,6 +774,7 @@ export function createHost(
         uci: r.uci,
         clk: r.san.map((_, i) => (det.cl[i] >= 0 ? det.cl[i] / 10 : undefined)),
         opp: { username: det.o, rating: g.op },
+        fam: family(g.e),
       });
     }
     post({ type: 'moves', req: m.req, games: out });

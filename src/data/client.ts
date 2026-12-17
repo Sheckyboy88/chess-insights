@@ -10,6 +10,7 @@
 
 import type { Site } from '../core/types.ts';
 import { pauseOn, type Breaker } from './breaker.ts';
+import { LEASE_MS } from './lease.ts';
 import { QUIET_MS, type Lease, type Store } from './store.ts';
 
 /** As much of a fetch Response as the client reads. */
@@ -552,12 +553,7 @@ export function createClient(deps: ClientDeps): Client {
   };
 }
 
-/**
- * How long a tab's turn to ask a site lasts unless it is renewed, in ms. A tab that closes without
- * giving its turn back holds the site this long at most. A page that closes or reloads names its
- * worker as gone (`gone` in the protocol), and its turn is given back at once.
- */
-export const LEASE_MS = 15000;
+export { LEASE_MS };
 
 /** How often a tab that waits for another tab's turn looks again, in ms. */
 export const LOOK_MS = 200;

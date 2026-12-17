@@ -1,7 +1,7 @@
 // Start-up: connect the page to its workers and hand over to the app.
 
 import { ENGINE_FILE, createEngine, type EngineWorker } from './engine/engine.ts';
-import { LICHESS } from './data/lichess.ts';
+import { LICHESS } from './data/accounts.ts';
 import { startApp } from './ui/app.ts';
 import { connect, type WorkerLike } from './worker/connect.ts';
 

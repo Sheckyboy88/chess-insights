@@ -15,9 +15,10 @@ import {
   MAX_ACCOUNTS,
   PARAM,
   queryOf,
+  sameLichessName,
   type Account,
 } from '../data/accounts.ts';
-import { LEASE_MS } from '../data/client.ts';
+import { LEASE_MS } from '../data/lease.ts';
 import {
   REPORT_CHANGED,
   type EngineGame,
@@ -26,7 +27,7 @@ import {
   type Strip,
   type ToWorker,
 } from '../data/protocol.ts';
-import { sameLichessName, type LichessSignIn } from '../data/lichess.ts';
+import type { LichessSignIn } from '../data/lichess.ts';
 import type { Engine } from '../engine/engine.ts';
 import type { Connect } from '../worker/connect.ts';
 import { engineErrorHtml, enginePhaseHtml, engineResultHtml, type CheckedGame } from './engine-html.ts';
@@ -892,7 +893,13 @@ export function startApp(env: AppEnv): void {
               5 + (doneP / totalPos) * 95,
             );
         }
-        out.push({ g: x.g, san: x.san, opp: x.opp, an: blunders(ev, x.g.c, x.clk, base(x.g.tc)) });
+        out.push({
+          g: x.g,
+          san: x.san,
+          opp: x.opp,
+          fam: x.fam,
+          an: blunders(ev, x.g.c, x.clk, base(x.g.tc)),
+        });
       }
       box.innerHTML = engineResultHtml(out);
     } catch (e) {

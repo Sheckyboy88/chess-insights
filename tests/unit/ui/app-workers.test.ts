@@ -2007,6 +2007,7 @@ describe('the engine check', () => {
     uci: ['e2e4', 'e7e5', 'd1h5', 'b8c6', 'f1c4'],
     clk: [299, 298, 290, 280, 285],
     opp: { username: 'Opponent', rating: 1210 },
+    fam: 'Unnamed opening',
   });
 
   it('asks the worker for the newest losses that pass the filters, and checks every position of each', async () => {

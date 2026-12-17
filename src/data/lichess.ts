@@ -28,13 +28,13 @@
 import type { LichessGame, LichessUser } from '../core/lichess-types.ts';
 import { fromLichess } from '../core/record.ts';
 import type { GameDetail, GameRecord, Profile } from '../core/types.ts';
+import { sameLichessName } from './accounts.ts';
 import { Failed, type Hold, type Waiting } from './client.ts';
 import { firstOpen, monthIndex, monthStart, ymOf } from './months.ts';
 import type { MonthEntry } from './store.ts';
 import { inOrder, keep, trouble, type Feed, type Outcome, type SourceEnv } from './source.ts';
 
-/** Lichess, or a stand-in for it: where its API and its sign-in live. */
-export const LICHESS = 'https://lichess.org';
+export { LICHESS } from './accounts.ts';
 
 /** The visitor's sign-in with Lichess: a token, and the account it was signed in for. */
 export interface LichessSignIn {
@@ -42,9 +42,6 @@ export interface LichessSignIn {
   /** The username the visitor signed in for, as the page had it. */
   name: string;
 }
-
-/** Whether two usernames are one Lichess account. Lichess reads a username without regard to case. */
-export const sameLichessName = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 
 /**
  * The earliest time Lichess's export takes for `since` and `until`, in ms: 70 ms after the start

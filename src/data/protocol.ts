@@ -111,6 +111,11 @@ export interface EngineGame {
   clk: (number | undefined)[];
   /** The opponent, as the site names them, and their rating after the game. */
   opp: ArchivePlayer;
+  /**
+   * The opening's family, as the report names it ("Sicilian Defense"). The worker names it, so that
+   * the page's script does without the table of openings.
+   */
+  fam: string;
 }
 
 export type FromWorker =

@@ -23,6 +23,12 @@ export const keyOf = (a: Account): string => `${a.site}:${a.name}`;
 /** The letter that names each site in an address. */
 export const PARAM: Readonly<Record<Site, string>> = { 'chess.com': 'u', lichess: 'l', file: 'p' };
 
+/**
+ * Lichess: where its API and its sign-in live. The page needs it for the sign-in, so it is here and
+ * not in lichess.ts, which would bring the reading of games into the page's script.
+ */
+export const LICHESS = 'https://lichess.org';
+
 /** How a site is named to a visitor. */
 export const SITE_LABEL: Readonly<Record<Site, string>> = {
   'chess.com': 'chess.com',
@@ -79,5 +85,12 @@ export const queryOf = (career: readonly Account[]): string =>
   career.map((a) => `${PARAM[a.site]}=${encodeURIComponent(a.name)}`).join('&');
 
 /** Whether two careers are the same accounts in the same order. */
+/**
+ * Whether two usernames are one Lichess account. Lichess reads a username without regard to case.
+ * It is here, and not in lichess.ts, because the page uses it, and lichess.ts would bring the
+ * reading of games into the page's script.
+ */
+export const sameLichessName = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
+
 export const sameCareer = (a: readonly Account[], b: readonly Account[]): boolean =>
   a.length === b.length && a.every((x, i) => keyOf(x) === keyOf(b[i]));

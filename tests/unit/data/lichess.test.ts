@@ -13,13 +13,8 @@ import {
   LICHESS_POLICY,
   type Client,
 } from '../../../src/data/client.ts';
-import {
-  LICHESS,
-  runsOf,
-  sameLichessName,
-  syncLichess,
-  type LichessSignIn,
-} from '../../../src/data/lichess.ts';
+import { sameLichessName } from '../../../src/data/accounts.ts';
+import { LICHESS, runsOf, syncLichess, type LichessSignIn } from '../../../src/data/lichess.ts';
 import type { Outcome } from '../../../src/data/source.ts';
 import { memoryStore, openStore, type MonthEntry, type Store } from '../../../src/data/store.ts';
 import { lichessPlayers } from '../../../src/fixtures/dev-server.ts';
