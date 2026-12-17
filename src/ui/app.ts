@@ -360,6 +360,8 @@ export function startApp(env: AppEnv): void {
   function readFile(file: Blob, add: boolean): void {
     if (look && !look.ended && look.sample) look.send({ type: 'stop', id: look.id });
     forgetSignIn();
+    // A file read for a report of its own folds away the report showing, and its sign-in with it.
+    if (!add) giveBack();
     look = {
       id: ++seq,
       career: add ? state.career : [],
@@ -880,6 +882,8 @@ export function startApp(env: AppEnv): void {
   }
   if (back && finishSignIn(back)) return;
   const asked = askedFor(env.location.search);
+  // A page that opens on no report has no use for a Lichess sign-in this tab holds.
+  if (!asked || 'bad' in asked) giveBack();
   if (!asked) return;
   if ('sample' in asked) start(SAMPLE_CAREER, true);
   else if ('bad' in asked) showStatus(doc, badUsernameHtml(asked.bad));

@@ -1985,6 +1985,21 @@ describe('signing in with Lichess', () => {
     const s = started('?sample', { session: saved('the-token') });
     expect(s.loader.sent).toEqual([SIGN_OUT]);
     expect(s.sample.sent).toEqual([opening(1, SAMPLE)]);
+    // A file is read for a report of its own: the report showing goes as the file is chosen.
+    const f = started('?l=ben', { session: saved('the-token') });
+    f.loader.say(report(1, [lichess('ben')], { final: false }));
+    const box = f.el<HTMLInputElement>('#pgn');
+    Object.defineProperty(box, 'files', { configurable: true, value: [new Blob(['1. e4 1-0\n'])] });
+    box.dispatchEvent(new f.window.Event('change', { bubbles: true }));
+    expect(f.loader.sent[1]).toEqual(SIGN_OUT);
+    expect(types(f.loader)).toEqual(['open', 'sign-out', 'file']);
+    expect(f.window.sessionStorage.getItem(TOKEN_KEY)).toBeNull();
+    // The page opens on no report: its home page, or an address with a name it cannot read.
+    for (const search of ['', '?u=a']) {
+      const h = started(search, { session: saved('the-token') });
+      expect(h.loader.sent).toEqual([SIGN_OUT]);
+      expect(h.window.sessionStorage.getItem(TOKEN_KEY)).toBeNull();
+    }
     // Whatever else this tab holds there is forgotten with it, and nothing is sent for it.
     const odd = started('?u=anna', { session: { [TOKEN_KEY]: 'not a sign-in' } });
     expect(types(odd.loader)).toEqual(['open']);
@@ -2001,6 +2016,12 @@ describe('signing in with Lichess', () => {
     expect(p.loader.sent.slice(1)).toEqual([
       opening(2, [lichess('ben'), lichess('carol')], { signedIn: { token: 'the-token', name: 'Ben' } }),
     ]);
+    expect(held(p)).toEqual({ token: 'the-token', name: 'Ben' });
+    // A file added to it.
+    const box = p.el<HTMLInputElement>('#add-pgn');
+    Object.defineProperty(box, 'files', { configurable: true, value: [new Blob(['1. e4 1-0\n'])] });
+    box.dispatchEvent(new p.window.Event('change', { bubbles: true }));
+    expect(types(p.loader)).toEqual(['open', 'open', 'file']);
     expect(held(p)).toEqual({ token: 'the-token', name: 'Ben' });
   });
 
