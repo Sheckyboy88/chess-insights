@@ -11,12 +11,13 @@ import { JSDOM } from 'jsdom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FromWorker, ToWorker } from '../../../src/data/protocol.ts';
 import type { GameRecord } from '../../../src/core/types.ts';
-import { localDay, dateOf, type Tz } from '../../../src/core/records.ts';
+import { career, localDay, dateOf, type Tz } from '../../../src/core/records.ts';
 import { startApp } from '../../../src/ui/app.ts';
 import type * as CareerCode from '../../../src/ui/career/career.ts';
 import { layout, monthKey } from '../../../src/ui/career/picture.ts';
 import { fillPage } from '../../../tools/page.ts';
 import { download, loadNew, standardPlayer } from '../../support/archives.ts';
+import { record } from '../../support/records.ts';
 
 type CareerModule = typeof CareerCode;
 
@@ -41,6 +42,8 @@ interface Drawn {
   faded: number;
   /** Rings drawn round the cursor. */
   rings: number;
+  /** Each transform the canvas was given. */
+  transforms: number[][];
 }
 
 interface Page {
@@ -54,6 +57,10 @@ interface Page {
   /** Run the animation frames asked for, with the clock this many milliseconds on. */
   frame: (ms: number) => void;
   key: (key: string) => void;
+  /** The mouse (or another pointer) over the picture, at a point on it. */
+  hover: (at: { x: number; y: number }, pointerType?: string) => void;
+  /** The mouse leaving the section. */
+  leave: () => void;
   click: (el: Element | null, at?: { x: number; y: number }) => void;
   text: (selector: string) => string;
   $: <T extends Element = HTMLElement>(selector: string) => T | null;
@@ -64,7 +71,7 @@ function page(search = '', opts: { reducedMotion?: boolean } = {}): Page {
   const doc = window.document;
   // The section is drawn into a report that is showing, as in the app.
   doc.getElementById('report')!.hidden = false;
-  const drawn: Drawn = { squares: 0, faded: 0, rings: 0 };
+  const drawn: Drawn = { squares: 0, faded: 0, rings: 0, transforms: [] };
   const opened: string[] = [];
   const p = { width: 700 } as Page;
   Object.defineProperty(window.HTMLElement.prototype, 'clientWidth', {
@@ -77,7 +84,7 @@ function page(search = '', opts: { reducedMotion?: boolean } = {}): Page {
     fillRect: () => undefined,
     fillText: () => undefined,
     beginPath: () => undefined,
-    setTransform: () => undefined,
+    setTransform: (...a: number[]) => drawn.transforms.push(a),
     rect: () => drawn.squares++,
     fill: () => {
       if (ctx.globalAlpha < 1) drawn.faded++;
@@ -94,6 +101,7 @@ function page(search = '', opts: { reducedMotion?: boolean } = {}): Page {
       matches: q.includes('reduce'),
       addEventListener: () => undefined,
     })) as never;
+  const Pointer = window.PointerEvent as typeof PointerEvent;
   let now = 1000;
   let frames: FrameRequestCallback[] = [];
   window.requestAnimationFrame = (cb: FrameRequestCallback) => frames.push(cb);
@@ -114,6 +122,16 @@ function page(search = '', opts: { reducedMotion?: boolean } = {}): Page {
       doc
         .getElementById('cr-c')!
         .dispatchEvent(new window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    },
+    hover: (at: { x: number; y: number }, pointerType = 'mouse') => {
+      doc
+        .getElementById('cr-c')!
+        .dispatchEvent(
+          new Pointer('pointermove', { bubbles: true, pointerType, clientX: at.x, clientY: at.y }),
+        );
+    },
+    leave: () => {
+      doc.getElementById('career')!.dispatchEvent(new Pointer('pointerleave', { pointerType: 'mouse' }));
     },
     click: (el: Element | null, at?: { x: number; y: number }) => {
       if (!el) throw new Error('Nothing to click.');
@@ -140,6 +158,13 @@ const input = (p: Page, over: Partial<Parameters<CareerModule['showCareer']>[1]>
   tz: UTC,
   ...over,
 });
+
+/** Somewhere on the square of game `i` in a layout. */
+const on = (L: ReturnType<typeof pictureOf>, i: number) => ({ x: L.x[i] + L.s / 2, y: L.y[i] + L.s / 2 });
+
+/** Escape pressed with the focus on `el`. */
+const escape = (p: Page, el: Element) =>
+  el.dispatchEvent(new p.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
 
 /** The picture's layout, as the view makes it for a box `W` wide. */
 const pictureOf = (games: readonly GameRecord[], W: number) =>
@@ -240,28 +265,87 @@ describe('the picture', () => {
     expect(p.$<HTMLCanvasElement>('#cr-c')!.dataset.drawn).toBe('1');
   });
 
-  it('stops filling in when it is drawn again, and is drawn again at a new width', async () => {
+  it('carries on filling in at a new width, and does nothing when the width is the same', async () => {
     const m = await fresh();
     const p = page();
     const view = m.showCareer(p.box, input(p, { fresh: true }));
     p.frame(100);
+    const canvas = p.$<HTMLCanvasElement>('#cr-c')!;
+    // The same width, as when a scrollbar comes or goes elsewhere on the page: nothing to do.
+    const mid = p.drawn.squares;
+    view.resize();
+    expect(p.drawn.squares).toBe(mid);
+    // A new width: laid out again, drawn as far as it had filled in, and still filling in.
     p.width = 390;
     view.resize();
-    const canvas = p.$<HTMLCanvasElement>('#cr-c')!;
     expect(canvas.style.width).toBe('390px');
+    expect(p.drawn.squares - mid).toBe(mid);
+    expect(canvas.dataset.drawn).toBe('');
+    p.frame(1000);
     expect(canvas.dataset.drawn).toBe('1');
+  });
+
+  it('stops filling in when it is drawn again, and is drawn whole at once', async () => {
+    const m = await fresh();
+    const p = page();
+    m.showCareer(p.box, input(p, { fresh: true }));
+    p.frame(100);
+    m.showCareer(p.box, input(p));
+    expect(p.$<HTMLCanvasElement>('#cr-c')!.dataset.drawn).toBe('1');
     const after = p.drawn.squares;
     p.frame(1000);
     expect(p.drawn.squares).toBe(after);
   });
 
-  it('is left out in a box too narrow for it', async () => {
+  it('is left out in a box too narrow for it, and comes back when the box is wide enough', async () => {
     const m = await fresh();
     const p = page();
     p.width = 100;
-    m.showCareer(p.box, input(p));
-    expect(p.$('#cr-c')!.hidden).toBe(true);
+    const view = m.showCareer(p.box, input(p));
+    const canvas = p.$<HTMLCanvasElement>('#cr-c')!;
+    expect(canvas.hidden).toBe(true);
     expect(p.drawn.squares).toBe(0);
+    p.width = 700;
+    view.resize();
+    expect(canvas.hidden).toBe(false);
+    expect(p.drawn.squares).toBe(300);
+    expect(canvas.dataset.drawn).toBe('1');
+    p.width = 100;
+    view.resize();
+    expect(canvas.hidden).toBe(true);
+  });
+
+  it('is drawn sharp on a screen with more pixels than CSS pixels', async () => {
+    const m = await fresh();
+    const p = page();
+    Object.defineProperty(p.window, 'devicePixelRatio', { configurable: true, value: 2 });
+    m.showCareer(p.box, input(p));
+    const canvas = p.$<HTMLCanvasElement>('#cr-c')!;
+    const L = pictureOf(GAMES, 700);
+    expect(canvas.style.width).toBe(`${L.W}px`);
+    expect(canvas.style.height).toBe(`${L.H}px`);
+    expect([canvas.width, canvas.height]).toEqual([L.W * 2, L.H * 2]);
+    expect(p.drawn.transforms[p.drawn.transforms.length - 1]).toEqual([2, 0, 0, 2, 0, 0]);
+  });
+
+  it('is painted again when the visitor switches between light and dark, in older Safari too', async () => {
+    for (const older of [false, true]) {
+      const m = await fresh();
+      const p = page();
+      const heard: (() => void)[] = [];
+      const listen = (f: () => void): number => heard.push(f);
+      p.window.matchMedia = ((q: string) => {
+        const hook = q.includes('prefers-color-scheme') ? listen : () => undefined;
+        return older
+          ? { matches: false, addListener: hook }
+          : { matches: false, addEventListener: (_type: string, f: () => void) => hook(f) };
+      }) as never;
+      m.showCareer(p.box, input(p));
+      expect(heard, older ? 'addListener' : 'addEventListener').toHaveLength(1);
+      const before = p.drawn.squares;
+      heard[0]();
+      expect(p.drawn.squares).toBe(before + 300);
+    }
   });
 
   it('moves a cursor from game to game with the keyboard, says each game, and opens it with Enter', async () => {
@@ -293,7 +377,7 @@ describe('the picture', () => {
     m.showCareer(p.box, input(p));
     const L = pictureOf(GAMES, 700);
     const i = 10;
-    p.click(p.$('#cr-c'), { x: L.x[i] + L.s / 2, y: L.y[i] + L.s / 2 });
+    p.click(p.$('#cr-c'), on(L, i));
     expect(p.text('#cr-say')).toMatch(/^Game 11 of 300\. /);
     expect(p.$('#cr-tip')!.classList.contains('pinned')).toBe(true);
     p.click(p.$('[data-tip="next"]'));
@@ -306,9 +390,89 @@ describe('the picture', () => {
     expect(p.$('#cr-tip')!.hidden).toBe(true);
     expect(p.doc.activeElement?.id).toBe('cr-c');
     // Pressing between squares lets go of the game.
-    p.click(p.$('#cr-c'), { x: L.x[i] + L.s / 2, y: L.y[i] + L.s / 2 });
+    p.click(p.$('#cr-c'), on(L, i));
     p.click(p.$('#cr-c'), { x: 2, y: 2 });
     expect(p.$('#cr-tip')!.hidden).toBe(true);
+  });
+
+  it('keeps the focus in the tip from game to game, and gives it to the picture at the end or on Escape', async () => {
+    const m = await fresh();
+    const p = page();
+    m.showCareer(p.box, input(p));
+    const L = pictureOf(GAMES, 700);
+    p.click(p.$('#cr-c'), on(L, 297));
+    // The tip is written again for each game, so the focus goes to the same button in the new one.
+    p.click(p.$('[data-tip="next"]'));
+    expect(p.text('#cr-say')).toMatch(/^Game 299 of 300\. /);
+    expect(p.doc.activeElement).toBe(p.$('[data-tip="next"]'));
+    // At the last game "next" is disabled, so the picture has the focus.
+    p.click(p.$('[data-tip="next"]'));
+    expect(p.$<HTMLButtonElement>('[data-tip="next"]')!.disabled).toBe(true);
+    expect(p.doc.activeElement?.id).toBe('cr-c');
+    p.click(p.$('[data-tip="prev"]'));
+    expect(p.doc.activeElement).toBe(p.$('[data-tip="prev"]'));
+    // The first game's "previous" is disabled the same way.
+    p.key('Home');
+    p.click(p.$('[data-tip="next"]'));
+    p.click(p.$('[data-tip="prev"]'));
+    expect(p.text('#cr-say')).toMatch(/^Game 1 of 300\. /);
+    expect(p.doc.activeElement?.id).toBe('cr-c');
+    // Escape on a button of the tip closes it.
+    p.click(p.$('[data-tip="next"]'));
+    escape(p, p.$('[data-tip="next"]')!);
+    expect(p.$('#cr-tip')!.hidden).toBe(true);
+    expect(p.doc.activeElement?.id).toBe('cr-c');
+  });
+
+  it('shows the game under the mouse, and takes it away with Escape wherever the focus is', async () => {
+    const m = await fresh();
+    const p = page();
+    m.showCareer(p.box, input(p));
+    const L = pictureOf(GAMES, 700);
+    const tip = p.$('#cr-tip')!;
+    // A finger or a pen does not hover.
+    p.hover(on(L, 5), 'touch');
+    expect(tip.hidden).toBe(true);
+    p.hover(on(L, 5));
+    expect(tip.hidden).toBe(false);
+    expect(tip.classList.contains('pinned')).toBe(false);
+    expect(tip.querySelector('button')).toBeNull();
+    escape(p, p.doc.body);
+    expect(tip.hidden).toBe(true);
+    // Leaving the section takes it away too, and so does a point between squares.
+    p.hover(on(L, 5));
+    p.leave();
+    expect(tip.hidden).toBe(true);
+    p.hover(on(L, 5));
+    p.hover({ x: 2, y: 2 });
+    expect(tip.hidden).toBe(true);
+    // A game that was pressed stays for the mouse, and for Escape elsewhere on the page.
+    p.click(p.$('#cr-c'), on(L, 7));
+    p.hover(on(L, 5));
+    escape(p, p.doc.body);
+    expect(tip.hidden).toBe(false);
+    expect(p.text('#cr-say')).toMatch(/^Game 8 of 300\. /);
+  });
+
+  it('writes a game in its tip as text, and opens only a game on chess.com', async () => {
+    const m = await fresh();
+    const p = page();
+    const t = Date.UTC(2024, 2, 4, 12) / 1000;
+    const odd = [
+      record({ t, k: '<b id="x">', u: 'javascript:alert(1)' }),
+      record({ t: t + 600, u: 'https://www.chess.com/game/live/5' }),
+    ];
+    m.showCareer(p.box, input(p, { shown: odd, every: odd }));
+    p.key('Home');
+    expect(p.text('#cr-tip')).toContain('<b id="x">');
+    expect(p.$('#cr-tip #x')).toBeNull();
+    expect(p.$('#cr-tip a')).toBeNull();
+    p.key('Enter');
+    expect(p.opened).toEqual([]);
+    p.key('ArrowRight');
+    expect(p.$('#cr-tip a')!.getAttribute('href')).toBe('https://www.chess.com/game/live/5');
+    p.key('Enter');
+    expect(p.opened).toEqual(['https://www.chess.com/game/live/5']);
   });
 
   it('shows a record on the picture, fading every other game, and shows every game again', async () => {
@@ -318,7 +482,8 @@ describe('the picture', () => {
     const button = p.$<HTMLButtonElement>('button[data-show="win"]')!;
     p.click(button);
     expect(button.getAttribute('aria-pressed')).toBe('true');
-    expect(button.textContent).toBe('Showing on the picture');
+    // Its words stay as they were: being pressed is said by aria-pressed.
+    expect(button.textContent).toBe('Show on the picture: Longest winning streak');
     expect(p.$('#cr-hl')!.hidden).toBe(false);
     expect(p.text('#cr-hl span')).toMatch(/^Showing longest winning streak: \d+ games\.$/);
     expect(p.text('#cr-say')).toBe(p.text('#cr-hl span'));
@@ -330,6 +495,49 @@ describe('the picture', () => {
     expect(button.getAttribute('aria-pressed')).toBe('false');
     expect(p.$('#cr-hl')!.hidden).toBe(true);
     expect(p.text('#cr-say')).toBe('Showing every game.');
+    // "Show every game" has gone, so the picture has the focus.
+    expect(p.doc.activeElement?.id).toBe('cr-c');
+  });
+
+  it('marks every game a record covers, and no other', async () => {
+    const m = await fresh();
+    const p = page('?sample&pass=preview');
+    m.showCareer(p.box, input(p));
+    p.click(p.$('#cr-buy'));
+    p.$('#cr-key')!.dispatchEvent(new p.window.Event('submit', { bubbles: true, cancelable: true }));
+    const c = career(GAMES, GAMES, UTC, null);
+    const r = c.records;
+    let inDays = 0;
+    for (let d = r.daysInARow!.from; d <= r.daysInARow!.to; d++) inDays += c.days.get(d)?.n ?? 0;
+    const expected: Record<string, number> = {
+      win: r.win!.n,
+      loss: r.loss!.n,
+      peak: 1,
+      unbeaten: r.unbeaten!.n,
+      days: inDays,
+      upset: 1,
+      mate: 1,
+      longest: 1,
+      busiest: r.busiest!.a.n,
+      sitting: r.sitting!.at.length,
+      best: r.bestDay!.at.length,
+      worst: r.worstDay!.at.length,
+      climb: c.games.slice(r.climb!.i0, r.climb!.i1 + 1).filter((g) => g.k === r.climb!.k).length,
+      gap: 2,
+    };
+    const keys = [...p.doc.querySelectorAll<HTMLButtonElement>('button.cr-show')].map((b) => b.dataset.show!);
+    expect(keys.sort()).toEqual(
+      Object.keys(expected)
+        .filter((k) => k !== 'gap' || r.gap)
+        .sort(),
+    );
+    for (const k of keys) {
+      p.click(p.$(`button[data-show="${k}"]`));
+      const n = expected[k];
+      expect(p.text('#cr-hl span'), k).toMatch(new RegExp(`: ${n} games?\\.$`));
+      p.click(p.$(`button[data-show="${k}"]`));
+      expect(p.$('#cr-hl')!.hidden, k).toBe(true);
+    }
   });
 });
 
@@ -346,7 +554,7 @@ describe('the lock', () => {
   it('can be tried with pass=preview: unlocked with the preview key, in this tab only', async () => {
     let m = await fresh();
     let p = page('?sample&pass=preview');
-    m.showCareer(p.box, input(p, { fresh: true }));
+    const view = m.showCareer(p.box, input(p, { fresh: true }));
     expect(p.$('.cr-full.cr-locked')).not.toBeNull();
     p.click(p.$('#cr-buy'));
     const box = p.$<HTMLInputElement>('#cr-key-in')!;
@@ -363,8 +571,11 @@ describe('the lock', () => {
     expect(p.doc.activeElement?.id).toBe('cr-full-h');
     expect(p.text('.cr-preview')).toMatch(/^Preview: unlocked in this tab only/);
     expect(p.doc.querySelectorAll('.cr-wall .cr-rec').length).toBeGreaterThan(8);
-    // The streak chart is drawn at the width of its box.
+    // The streak chart is drawn at the width of its box, and again at a new width.
     expect(p.$('#cr-streaks-box svg')!.getAttribute('width')).toBe('700');
+    p.width = 390;
+    view.resize();
+    expect(p.$('#cr-streaks-box svg')!.getAttribute('width')).toBe('390');
     // It stays open for the next report in the tab...
     m.showCareer(p.box, input(p, { fresh: true, shown: GAMES.slice(0, 100) }));
     expect(p.$('.cr-locked')).toBeNull();
@@ -373,6 +584,23 @@ describe('the lock', () => {
     p = page('?sample&pass=preview');
     m.showCareer(p.box, input(p));
     expect(p.$('.cr-locked')).not.toBeNull();
+  });
+
+  it('lets go of a pressed game when it writes the section again for the key', async () => {
+    const m = await fresh();
+    const p = page('?sample&pass=preview');
+    m.showCareer(p.box, input(p));
+    const L = pictureOf(GAMES, 700);
+    p.click(p.$('#cr-c'), on(L, 3));
+    expect(p.$('#cr-tip')!.classList.contains('pinned')).toBe(true);
+    p.click(p.$('#cr-buy'));
+    expect(p.$('#cr-tip')!.hidden).toBe(true);
+    // The mouse shows games again, which it does not while a game is pressed.
+    p.hover(on(L, 5));
+    expect(p.$('#cr-tip')!.hidden).toBe(false);
+    // And the keyboard starts from the latest game again.
+    p.key('ArrowLeft');
+    expect(p.text('#cr-say')).toMatch(/^Game 300 of 300\. /);
   });
 
   it('asks for the key with "I have a key" too, and starts at the offer again for a new report', async () => {
@@ -403,8 +631,8 @@ const done = (id: number): FromWorker => ({
 });
 const turn = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
 
-function app(career: (() => Promise<CareerModule>) | undefined) {
-  const p = page();
+function app(career: (() => Promise<CareerModule>) | undefined, search = '') {
+  const p = page(search);
   let say: (m: FromWorker) => void = () => undefined;
   const sent: ToWorker[] = [];
   startApp({
@@ -510,6 +738,36 @@ describe('in the app', () => {
     expect(a.p.text('#cr-h')).toMatch(
       new RegExp(`^${GAMES.filter((g) => g.ra).length.toLocaleString('en-US')} games, `),
     );
+  });
+
+  it('says what went wrong when the section cannot be drawn, as text', async () => {
+    const code = await fresh();
+    const broken = {
+      ...code,
+      showCareer: () => {
+        throw new Error('<b id="x">Broken</b>');
+      },
+    } as CareerModule;
+    const a = app(() => Promise.resolve(broken));
+    a.submit('anna');
+    a.say(done(1));
+    await turn();
+    expect(a.p.text('#career')).toBe('<b id="x">Broken</b>');
+    expect(a.p.$('#career #x')).toBeNull();
+    expect(a.p.$('#career .err')).not.toBeNull();
+  });
+
+  it('leaves the preview of the lock out of the link it copies', async () => {
+    const code = await fresh();
+    const a = app(() => Promise.resolve(code), '?pass=preview');
+    a.submit('anna');
+    a.say(done(1));
+    await turn();
+    expect(a.p.window.location.search).toBe('?pass=preview&u=anna');
+    expect(a.p.$('.cr-locked')).not.toBeNull();
+    // With no clipboard, the button shows the link itself.
+    a.p.$<HTMLButtonElement>('#copy')!.click();
+    expect(a.p.text('#copy')).toBe(`${SITE}?u=anna`);
   });
 
   it('leaves the section hidden and empty without its code, as the page it replaced had none', async () => {

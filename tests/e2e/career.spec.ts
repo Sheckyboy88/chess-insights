@@ -148,7 +148,7 @@ test.describe('the preview of the lock', () => {
     await drawn(page);
     const locked = page.locator('.cr-full.cr-locked');
     await expect(locked).toBeVisible();
-    await expect(locked.locator('.cr-pass h3')).toHaveText('See the rest of the career');
+    await expect(locked.locator('.cr-pass h4')).toHaveText('See the rest of the career');
     await expect(locked.locator('.cr-pass-note')).toHaveText(
       'Preview: no payment is taken and nothing is stored.',
     );
@@ -160,7 +160,7 @@ test.describe('the preview of the lock', () => {
     await expect(page.locator('#cr-full-h')).toBeFocused();
     await expect(page.locator('.cr-preview')).toContainText('Preview: unlocked in this tab only');
     await expect(page.locator('.cr-wall .cr-rec')).toHaveCount(12);
-    await expect(page.locator('.cr-card h3')).toHaveText([
+    await expect(page.locator('.cr-card h4')).toHaveText([
       'Every streak',
       'Year by year',
       'Every day played',

@@ -1,11 +1,12 @@
 /* The career section. It arrives with the section's script, after the report is drawn, so a first
-   visit does not pay for it. Results use their own greens and reds here: the report's (--win and
-   --loss) are too close for readers with red-green colour blindness at the size of one square.
-   These were checked for that, for contrast and for colour-blind separation, in light and dark. */
+   visit does not pay for it. Results use their own green, grey and red here: the report's (--win
+   and --loss) are too close for readers with red-green colour blindness at the size of one square.
+   Each of these is at least 3:1 against the picture's background and the page's, and a win and a
+   loss stay apart in simulations of protanopia and deuteranopia, in light and in dark. */
 .career {
   --cw: #036639;
-  --cd: #8c92a3;
-  --cl: #f05846;
+  --cd: #858b9c;
+  --cl: #ec5e1a;
   --q0: var(--zone);
   --q1: #cce3fd;
   --q2: #84b9f3;
@@ -76,6 +77,11 @@
   display: block;
   cursor: pointer;
   touch-action: manipulation;
+  /* A tap on a square shows its game. Android would flash the whole picture as well. */
+  -webkit-tap-highlight-color: transparent;
+}
+.cr-pic canvas[hidden] {
+  display: none;
 }
 .cr-pic canvas:focus-visible {
   outline: 3px solid var(--focus);
@@ -108,7 +114,6 @@
   line-height: 1.45;
   padding: 9px 12px;
   border-radius: 10px;
-  pointer-events: none;
   box-shadow: 0 10px 30px rgba(0, 0, 30, 0.28);
 }
 .cr-tip[hidden] {
@@ -120,9 +125,6 @@
 .cr-tip .cr-tip-t {
   font-weight: 600;
   font-size: 14px;
-}
-.cr-tip.pinned {
-  pointer-events: auto;
 }
 .cr-tip p.cr-tip-acts {
   display: flex;
@@ -426,13 +428,13 @@
   display: grid;
   gap: 16px;
 }
-.cr-cal-y h4 {
+.cr-cal-y h5 {
   font:
     600 15px Inter,
     sans-serif;
   margin: 0 0 2px;
 }
-.cr-cal-y h4 span {
+.cr-cal-y h5 span {
   color: var(--mute);
   font-weight: 400;
   font-size: 13px;
@@ -537,7 +539,20 @@
   gap: 14px;
   justify-items: start;
 }
-.cr-pass h3 {
+/* The cards' titles and the offer's sit under "The full career", an h3, so they are h4s. They
+   look like the report's h3s. */
+.card.cr-card > h4,
+.cr-pass h4 {
+  font-family: 'Space Grotesk', Inter, system-ui, sans-serif;
+  line-height: 1.1;
+  margin: 0;
+  font-weight: 700;
+}
+.card.cr-card > h4 {
+  font-size: 21px;
+  margin-bottom: 6px;
+}
+.cr-pass h4 {
   font-size: clamp(24px, 3vw, 30px);
 }
 .cr-pass-kick {

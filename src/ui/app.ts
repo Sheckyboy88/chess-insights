@@ -406,7 +406,11 @@ export function startApp(env: AppEnv): void {
       if (state.sample) {
         url.search = '?sample';
         url.hash = '';
-      } else url.searchParams.set('u', state.user);
+      } else {
+        url.searchParams.set('u', state.user);
+        // The preview of the lock is the owner's: a link to pass on leaves it out.
+        url.searchParams.delete('pass');
+      }
       link = url.toString();
     } catch {
       // Keep the address as it is.

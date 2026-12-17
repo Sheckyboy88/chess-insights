@@ -3,7 +3,7 @@
 // The view (career.ts) puts it into the page, draws the picture and the streak chart, and listens.
 
 import { N, side } from '../../core/format.ts';
-import { dateOf, localDay, type Career, type Run, type Tz } from '../../core/records.ts';
+import { began, dateOf, localDay, localTime, type Career, type Run, type Tz } from '../../core/records.ts';
 import type { GameRecord } from '../../core/types.ts';
 import { esc } from '../esc.ts';
 import {
@@ -164,7 +164,7 @@ export function tiles(c: Career, tz: Tz): Map<string, Tile> {
     put({
       key: 'upset',
       value: `+${N(r.upset.gap)}`,
-      unit: 'rating points',
+      unit: r.upset.gap === 1 ? 'rating point' : 'rating points',
       when: `Beat ${N(g.op)} as ${N(g.me)}, ${dayTxt(day(r.upset.i))}.`,
       game: g,
     });
@@ -204,8 +204,11 @@ export function tiles(c: Career, tz: Tz): Map<string, Tile> {
     put({
       key: 'sitting',
       value: N(n),
-      unit: n === 1 ? 'game' : 'games in one sitting',
-      when: `${duration(r.sitting.secs)}, ${dayTxt(day(r.sitting.at[0]))}.`,
+      unit: 'games in one sitting',
+      when:
+        r.sitting.secs >= 60
+          ? `${duration(r.sitting.secs)}, ${dayTxt(day(r.sitting.at[0]))}.`
+          : `${dayTxt(day(r.sitting.at[0]))}.`,
       mini: resultBar(r.sitting.a),
     });
   }
@@ -214,41 +217,56 @@ export function tiles(c: Career, tz: Tz): Map<string, Tile> {
       key: 'best',
       value: `+${N(r.bestDay.delta)}`,
       unit: `${r.bestDay.k} rating in a day`,
-      when: `${dayTxt(r.bestDay.day)}, over ${count(r.bestDay.n, 'rated game')}.`,
+      when: `${dayTxt(r.bestDay.day)}, over ${count(r.bestDay.at.length, 'rated game')}.`,
     });
   if (r.worstDay)
     put({
       key: 'worst',
       value: `${MINUS}${N(-r.worstDay.delta)}`,
       unit: `${r.worstDay.k} rating in a day`,
-      when: `${dayTxt(r.worstDay.day)}, over ${count(r.worstDay.n, 'rated game')}.`,
+      when: `${dayTxt(r.worstDay.day)}, over ${count(r.worstDay.at.length, 'rated game')}.`,
     });
   if (r.climb) {
     const lo = G[r.climb.i0];
     const hi = G[r.climb.i1];
+    const d0 = day(r.climb.i0);
+    const d1 = day(r.climb.i1);
     put({
       key: 'climb',
       value: `+${N(r.climb.gain)}`,
       unit: `${r.climb.k} rating`,
-      when: `From ${N(lo.me)} on ${dayTxt(day(r.climb.i0))} to ${N(hi.me)} on ${dayTxt(day(r.climb.i1))}.`,
+      when:
+        d0 === d1
+          ? `From ${N(lo.me)} to ${N(hi.me)} on ${dayTxt(d0)}.`
+          : `From ${N(lo.me)} on ${dayTxt(d0)} to ${N(hi.me)} on ${dayTxt(d1)}.`,
       mini: classLine(c, r.climb.k, r.climb.i0, r.climb.i1),
     });
   }
   if (r.gap) {
-    const days = Math.floor(r.gap.secs / 86400);
+    // Whole days on the visitor's clock, so a break across a change of the clocks keeps its days.
+    const next = began(G[r.gap.i1]);
+    const days = Math.floor((localTime(next, tz) - localTime(G[r.gap.i0].t, tz)) / 86400);
     put({
       key: 'gap',
       value: N(days),
       unit: days === 1 ? 'day without a game' : 'days without a game',
-      when: `${daysTxt(day(r.gap.i0), localDay(G[r.gap.i1].s || G[r.gap.i1].t, tz))}.`,
+      when: `${daysTxt(day(r.gap.i0), localDay(next, tz))}.`,
     });
   }
   if (r.hours) {
-    const h = r.hours.secs / 3600;
+    const secs = r.hours.secs;
+    const h = secs / 3600;
+    const m = Math.round(secs / 60);
+    const [value, unit] =
+      secs < 60
+        ? [N(secs), secs === 1 ? 'second' : 'seconds']
+        : m < 60
+          ? [N(m), m === 1 ? 'minute' : 'minutes']
+          : [h >= 10 ? N(Math.round(h)) : h.toFixed(1), 'hours'];
     put({
       key: 'hours',
-      value: h >= 10 ? N(Math.round(h)) : h.toFixed(1),
-      unit: 'hours',
+      value,
+      unit,
       when: `Over ${count(r.hours.n, 'live game')} whose start time is known.`,
       show: false,
     });
@@ -264,9 +282,11 @@ export function tileHtml(t: Tile, pressed: string, level: 3 | 4): string {
   const link = t.game ? gameLink(t.game) : '';
   const acts =
     (t.show
-      ? `<button class="cr-show" type="button" data-show="${t.key}" aria-pressed="${t.key === pressed}">${t.key === pressed ? 'Showing on the picture' : 'Show on the picture'}</button>`
+      ? `<button class="cr-show" type="button" data-show="${t.key}" aria-pressed="${t.key === pressed}">Show on the picture<span class="sr">: ${esc(t.name)}</span></button>`
       : '') +
-    (link ? `<a class="cr-open" href="${esc(link)}" target="_blank" rel="noopener">Open the game</a>` : '');
+    (link
+      ? `<a class="cr-open" href="${esc(link)}" target="_blank" rel="noopener">Open the game<span class="sr">: ${esc(t.name)}</span></a>`
+      : '');
   return `<li class="cr-rec" data-rec="${t.key}"><h${level}>${esc(t.name)}</h${level}><p class="cr-v"><b>${t.value}</b> <span>${esc(t.unit)}</span></p>${t.mini}<p class="cr-when">${esc(t.when)}</p>${acts ? `<p class="cr-acts">${acts}</p>` : ''}</li>`;
 }
 
@@ -281,11 +301,15 @@ export interface SectionInput {
   pressed: string;
 }
 
+/** What the header says of games with no date, which are left out of the section. */
+const undated = (c: Career): string =>
+  c.undated ? ` ${count(c.undated, 'game')} with no date ${c.undated === 1 ? 'is' : 'are'} left out.` : '';
+
 /** The whole section, but the picture itself and the streak chart, which the view draws at the size of their boxes. */
 export function sectionHtml(x: SectionInput): string {
   const { c } = x;
   if (!c.games.length)
-    return `<header class="cr-head"><p class="cr-kick">The whole career</p><h2 id="cr-h">No games in this selection</h2><p class="cr-sub">Change the filters above to see the career.</p></header>`;
+    return `<header class="cr-head"><p class="cr-kick">The whole career</p><h2 id="cr-h">No games in this selection</h2><p class="cr-sub">Change the filters above to see the career.${undated(c)}</p></header>`;
   const t = tiles(c, x.tz);
   const first = c.games[0];
   const last = c.games[c.games.length - 1];
@@ -294,9 +318,10 @@ export function sectionHtml(x: SectionInput): string {
     return y * 12 + mo;
   };
   const a = c.all;
-  const head = `<header class="cr-head"><p class="cr-kick">The whole career</p><h2 id="cr-h">${count(a.n, 'game')}, ${monthKeyTxt(m(first)) === monthKeyTxt(m(last)) ? `in ${monthKeyTxt(m(first))}` : `${monthKeyTxt(m(first))} to ${monthKeyTxt(m(last))}`}</h2><p class="cr-sub">${count(c.days.size, 'day')} played. ${count(a.w, 'win')}, ${count(a.d, 'draw')}, ${count(a.l, 'loss', 'losses')}.</p></header>`;
+  const head = `<header class="cr-head"><p class="cr-kick">The whole career</p><h2 id="cr-h">${count(a.n, 'game')}, ${monthKeyTxt(m(first)) === monthKeyTxt(m(last)) ? `in ${monthKeyTxt(m(first))}` : `${monthKeyTxt(m(first))} to ${monthKeyTxt(m(last))}`}</h2><p class="cr-sub">${count(c.days.size, 'day')} played. ${count(a.w, 'win')}, ${count(a.d, 'draw')}, ${count(a.l, 'loss', 'losses')}.${undated(c)}</p></header>`;
   const legend = `<div class="cr-legend"><span><i class="w"></i>Win</span><span><i class="d"></i>Draw</span><span><i class="l"></i>Loss</span></div>`;
-  const label = `Every game as one square, ${count(a.n, 'game')} in the order they were played, one row a month. Arrow keys move from game to game, and Enter opens the one with the cursor.`;
+  const opens = c.games.some((g) => gameLink(g) !== '');
+  const label = `Every game as one square, ${count(a.n, 'game')} in the order they were played, one row a month. Arrow keys move from game to game${opens ? ', and Enter opens the one with the cursor' : ''}.`;
   const picture = `<figure class="cr-pic"><figcaption>${legend}<p>Every game, one square each, in the order they were played. One row a month: a thin line is a month without games.</p></figcaption><p class="cr-hl" id="cr-hl" hidden></p><div class="cr-pic-box" id="cr-pic-box"><canvas id="cr-c" tabindex="0" role="application" aria-label="${esc(label)}"></canvas><div class="cr-tip" id="cr-tip" hidden></div></div><p class="sr" id="cr-say" aria-live="polite"></p></figure>`;
   const free = `<ul class="cr-recs cr-free">${FREE.map((k) => tileHtml(t.get(k)!, x.pressed, 3)).join('')}</ul>`;
   let full = '';
@@ -319,7 +344,7 @@ function openHtml(x: SectionInput, t: Map<string, Tile>): string {
   const top = [...c.years].sort((p, q) => q.a.n - p.a.n)[0];
   const hour = busiestHour(c);
   const card = (id: string, wide: boolean, title: string, desc: string, inner: string): string =>
-    `<article class="card cr-card${wide ? ' wide' : ''}" id="${id}"><h3>${title}</h3><p class="desc">${desc}</p>${inner}</article>`;
+    `<article class="card cr-card${wide ? ' wide' : ''}" id="${id}"><h4>${title}</h4><p class="desc">${desc}</p>${inner}</article>`;
   const cards =
     card(
       'cr-streaks',
@@ -377,5 +402,5 @@ function lockedHtml(x: SectionInput, t: Map<string, Tile>): string {
     : '';
   const offer = `<div class="cr-pass-acts"><button class="btn pri" type="button" id="cr-buy">Unlock the full career</button><button class="cr-link" type="button" id="cr-have">I have a key</button></div>`;
   const key = `<form class="cr-key" id="cr-key" novalidate>${x.preview ? `<p>On the live site the payment page opens in a new tab, and gives you a key to paste here. This preview takes no payment: use the key below.</p>` : ''}<label for="cr-key-in">Your key</label><div class="cr-key-row"><input id="cr-key-in" name="key" autocomplete="off" spellcheck="false" autocapitalize="off"${x.preview ? ' value="PREVIEW"' : ''}><button class="btn pri" type="submit">Unlock</button></div><p class="cr-key-msg" id="cr-key-msg" role="status"></p></form>`;
-  return `<section class="cr-full cr-locked" aria-labelledby="cr-full-h"><h3 class="cr-full-h" id="cr-full-h" tabindex="-1">The full career</h3><div class="cr-lock-in">${ghost}<div class="cr-pass"><p class="cr-pass-kick">Locked</p><h3>See the rest of the career</h3>${what}${x.step === 'key' ? key : offer}${note}</div></div></section>`;
+  return `<section class="cr-full cr-locked" aria-labelledby="cr-full-h"><h3 class="cr-full-h" id="cr-full-h" tabindex="-1">The full career</h3><div class="cr-lock-in">${ghost}<div class="cr-pass"><p class="cr-pass-kick">Locked</p><h4>See the rest of the career</h4>${what}${x.step === 'key' ? key : offer}${note}</div></div></section>`;
 }

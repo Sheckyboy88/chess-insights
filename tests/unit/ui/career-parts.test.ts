@@ -332,6 +332,45 @@ describe('the calendar', () => {
     );
     expect(calendarHtml(career([], [], UTC, null))).toBe('');
   });
+
+  it('puts each day in its week column and weekday row, Monday at the top', () => {
+    // Worked out here with the Date object alone: the column is whole weeks since the Monday on
+    // or before 1 January, and the row is the day of the week counted from Monday.
+    const place = (y: number, m: number, d: number): [number, number] => {
+      const jan1 = Date.UTC(y, 0, 1);
+      const monday = jan1 - ((new Date(jan1).getUTCDay() + 6) % 7) * DAY * 1000;
+      const at = Date.UTC(y, m, d);
+      return [Math.floor((at - monday) / (7 * DAY * 1000)), (new Date(at).getUTCDay() + 6) % 7];
+    };
+    const dates: [number, number, number, number][] = [
+      [2023, 0, 1, 1],
+      [2023, 6, 4, 2],
+      [2023, 11, 31, 1],
+      [2024, 1, 29, 5],
+      [2024, 2, 1, 1],
+      [2024, 11, 30, 1],
+    ];
+    const games = dates.flatMap(([y, m, d, n]) =>
+      Array.from({ length: n }, (_, i) => record({ t: Date.UTC(y, m, d, 12, i) / 1000 })),
+    );
+    const h = calendarHtml(career(games, [], UTC, null));
+    const svgs = new Map(
+      [...h.matchAll(/<div class="cr-cal-y"><h5>(\d+) .*?<svg class="cr-cal"[^>]*>(.*?)<\/svg>/g)].map(
+        (s) => [+s[1], s[2]],
+      ),
+    );
+    for (const [y, m, d] of dates) {
+      const [col, row] = place(y, m, d);
+      expect(svgs.get(y), `${y}-${m + 1}-${d}`).toMatch(
+        new RegExp(`<rect x="${col * 13}" y="${row * 13}" width="11" height="11" rx="2" class="q[1-5]"/>`),
+      );
+    }
+    // Every other square is empty.
+    expect([...svgs.get(2023)!.matchAll(/class="q[1-5]"/g)]).toHaveLength(3);
+    expect([...svgs.get(2024)!.matchAll(/class="q[1-5]"/g)]).toHaveLength(3);
+    // 1 January 2023 was a Sunday, so it is the bottom of the first column.
+    expect(place(2023, 0, 1)).toEqual([0, 6]);
+  });
 });
 
 describe('when you play', () => {
@@ -356,6 +395,14 @@ describe('when you play', () => {
     // Monday 4 March 2024, 21:10 UTC.
     const one = career([record({ s: 1709586600, t: 1709587200 })], [], UTC, null);
     expect(busiestHour(one)).toBe('Mondays between 9 PM and 10 PM');
+    // The last hour of the week runs to midnight.
+    const late = Date.UTC(2024, 2, 10, 23, 30) / 1000;
+    expect(busiestHour(career([record({ s: late, t: late + 600 })], [], UTC, null))).toBe(
+      'Sundays between 11 PM and 12 AM',
+    );
+    // On a tie, the earlier hour of the week.
+    const tie = [late, 1709586600].map((s) => record({ s, t: s + 600 }));
+    expect(busiestHour(career(tie, [], UTC, null))).toBe('Mondays between 9 PM and 10 PM');
   });
 });
 
@@ -373,12 +420,44 @@ describe('the streak chart', () => {
       C300.runs.loss.filter((n, i) => i > 0 && n > 0).length,
     );
     expect(svg).toContain(
-      `aria-label="Runs of wins and of losses by length. The longest run of wins was ${win} games, the longest run of losses ${loss}."`,
+      `aria-label="Runs of wins and of losses by length. The longest run of wins was ${count(win, 'game')}, the longest run of losses ${count(loss, 'game')}."`,
     );
     expect(svg).not.toContain('NaN');
     expect(svg).toMatch(/^<svg class="cr-streaks" width="600" /);
     // Never narrower than 260.
     expect(streakChart(C300, 100)).toMatch(/^<svg class="cr-streaks" width="260" /);
+  });
+
+  it('names a run of one in the singular, and says so when there are no wins or no losses', () => {
+    const of = (results: number[]): string =>
+      streakChart(
+        career(
+          results.map((r) => record({ r: r as GameRecord['r'] })),
+          [],
+          UTC,
+          null,
+        ),
+        600,
+      );
+    const label = (svg: string): string => /aria-label="([^"]*)"/.exec(svg)![1];
+    const notes = (svg: string): string[] =>
+      [...svg.matchAll(/<text class="note"[^>]*>([^<]*)</g)].map((m) => m[1]);
+    const one = of([1, 0.5, 0]);
+    expect(notes(one)).toEqual(['1 win', '1 loss']);
+    expect(label(one)).toBe(
+      'Runs of wins and of losses by length. The longest run of wins was 1 game, the longest run of losses 1 game.',
+    );
+    const wins = of([1, 1, 0.5]);
+    expect(notes(wins)).toEqual(['2 wins']);
+    expect(label(wins)).toBe(
+      'Runs of wins and of losses by length. The longest run of wins was 2 games, no losses.',
+    );
+    const losses = of([0, 0, 0]);
+    expect(notes(losses)).toEqual(['3 losses']);
+    expect(label(losses)).toBe(
+      'Runs of wins and of losses by length. No wins, the longest run of losses 3 games.',
+    );
+    for (const svg of [one, wins, losses]) expect(svg).not.toMatch(/NaN|-1|undefined/);
   });
 
   it('is nothing for a career of draws, and its table lists only the lengths there were', () => {
@@ -409,6 +488,27 @@ describe('year by year', () => {
     expect(yearsHtml(career([record({ me: 0, k: 'daily' })], [], UTC, null))).toContain(
       '<td class="num" data-l="Peak">–</td>',
     );
+  });
+
+  it('counts each year’s games, its days played, its score and its peak in the class it played most', () => {
+    const at = (y: number, m: number, d: number, fields: Partial<GameRecord> = {}): GameRecord =>
+      record({ t: Date.UTC(y, m, d, 12) / 1000, ...fields });
+    const games = [
+      at(2023, 0, 5, { r: 1, k: 'rapid', me: 1300 }),
+      at(2023, 0, 5, { r: 0, k: 'blitz', me: 1250 }),
+      at(2023, 5, 1, { r: 0.5, k: 'blitz', me: 1240 }),
+      at(2024, 2, 4, { r: 1, k: 'blitz', me: 1500 }),
+    ];
+    const rows = [...yearsHtml(career(games, [], UTC, null)).matchAll(/<tr><td class="nm"(.*?)<\/tr>/g)].map(
+      (m) =>
+        [...m[1].matchAll(/data-l="(Year|Games|Days played|Score|Peak)">(.*?)<\/td>/g)].map((c) =>
+          c[2].replace(/<[^>]*>/g, ''),
+        ),
+    );
+    expect(rows).toEqual([
+      ['2024', '1', '1', '100%', '1,500 blitz'],
+      ['2023', '3', '2', '50%', '1,250 blitz'],
+    ]);
   });
 });
 
@@ -512,7 +612,17 @@ describe('the records as tiles', () => {
     const t = tiles(C300, UTC);
     for (const k of PAID) expect(t.has(k), k).toBe(true);
     const few = tiles(career([record({ r: 0 })], [], UTC, null), UTC);
-    expect(PAID.filter((k) => few.has(k))).toEqual(['days', 'longest', 'busiest', 'sitting']);
+    expect(PAID.filter((k) => few.has(k))).toEqual(['days', 'longest', 'busiest']);
+    // Two games in one sitting make a sitting. The sittings are found among all the games.
+    const two = [record({ r: 0, s: 1000, t: 1300 }), record({ r: 0, s: 1400, t: 1700 })];
+    expect(PAID.filter((k) => tiles(career(two, two, UTC, null), UTC).has(k))).toEqual([
+      'days',
+      'longest',
+      'busiest',
+      'sitting',
+      'hours',
+    ]);
+    expect(tiles(career(two, [], UTC, null), UTC).has('sitting')).toBe(false);
   });
 
   it('say each record in a number and a plain sentence', () => {
@@ -537,15 +647,156 @@ describe('the records as tiles', () => {
     const tile = tiles(C300, UTC).get('upset')!;
     const h = tileHtml(tile, 'upset', 3);
     expect(h).toMatch(/^<li class="cr-rec" data-rec="upset"><h3>Biggest upset<\/h3>/);
+    // The button keeps its words when pressed, and says which record it is to a screen reader.
     expect(h).toContain(
-      '<button class="cr-show" type="button" data-show="upset" aria-pressed="true">Showing on the picture</button>',
+      '<button class="cr-show" type="button" data-show="upset" aria-pressed="true">Show on the picture<span class="sr">: Biggest upset</span></button>',
     );
     expect(h).toContain(
-      `<a class="cr-open" href="${tile.game!.u}" target="_blank" rel="noopener">Open the game</a>`,
+      `<a class="cr-open" href="${tile.game!.u}" target="_blank" rel="noopener">Open the game<span class="sr">: Biggest upset</span></a>`,
     );
-    expect(tileHtml(tile, '', 4)).toContain('aria-pressed="false">Show on the picture</button>');
+    expect(tileHtml(tile, '', 4)).toContain(
+      'aria-pressed="false">Show on the picture<span class="sr">: Biggest upset</span></button>',
+    );
     expect(tileHtml(tile, '', 4)).toContain('<h4>Biggest upset</h4>');
     expect(tileHtml({ ...tile, game: record({ u: '"><script>' }) }, '', 4)).not.toContain('<a ');
+    // A tile that shows nothing on the picture and opens no game has no actions at all.
+    expect(tileHtml({ ...tile, show: false, game: null }, '', 4)).not.toContain('cr-acts');
+  });
+
+  it('write every word as text, never as markup', () => {
+    const tile = tiles(C300, UTC).get('upset')!;
+    const h = tileHtml({ ...tile, name: '<b>N</b>', unit: '<i>U</i>', when: '<s>W</s>' }, '', 4);
+    expect(h).toContain('<h4>&lt;b&gt;N&lt;/b&gt;</h4>');
+    expect(h).toContain('<span>&lt;i&gt;U&lt;/i&gt;</span>');
+    expect(h).toContain('<p class="cr-when">&lt;s&gt;W&lt;/s&gt;</p>');
+    expect(h).toContain('<span class="sr">: &lt;b&gt;N&lt;/b&gt;</span></button>');
+    expect(h).not.toMatch(/<b>N|<i>U|<s>W/);
+  });
+});
+
+describe('each record in words', () => {
+  const H = 3600;
+  /** Monday 4 March 2024, midnight UTC, in seconds. */
+  const MON = Date.UTC(2024, 2, 4) / 1000;
+  const of = (games: GameRecord[], tz: Tz = UTC, every: GameRecord[] = games) =>
+    tiles(career(games, every, tz, null), tz);
+  const said = (games: GameRecord[], key: string, tz: Tz = UTC, every?: GameRecord[]) => {
+    const t = of(games, tz, every).get(key)!;
+    return [t.value, t.unit, t.when];
+  };
+
+  it('says the streaks, the run without a loss and the days in a row, from the first day to the last', () => {
+    const g = [1, 1, 0.5, 0].map((r, i) =>
+      record({ r: r as GameRecord['r'], t: MON + i * 86400 + 12 * H, s: 0, n: 40 }),
+    );
+    expect(said(g, 'win')).toEqual(['2', 'wins in a row', 'Mar 4 to Mar 5, 2024.']);
+    expect(said(g, 'loss')).toEqual(['1', 'loss', 'Mar 7, 2024.']);
+    expect(said(g, 'unbeaten')).toEqual(['3', 'games without a loss', 'Mar 4 to Mar 6, 2024.']);
+    expect(said(g, 'days')).toEqual(['4', 'days in a row', 'Mar 4 to Mar 7, 2024.']);
+    expect(said([record({ r: 0.5, t: MON })], 'unbeaten')).toEqual([
+      '1',
+      'game without a loss',
+      'Mar 4, 2024.',
+    ]);
+    expect(said([record({ r: 0.5, t: MON })], 'days')).toEqual(['1', 'day', 'Mar 4, 2024.']);
+  });
+
+  it('says the upset, the quickest mate and the longest game, with the side and the day', () => {
+    const upset = record({ r: 1, me: 1500, op: 1501, t: MON + 3 * H });
+    expect(said([upset], 'upset')).toEqual(['+1', 'rating point', 'Beat 1,501 as 1,500, Mar 4, 2024.']);
+    expect(said([record({ r: 1, me: 900, op: 1900, t: MON })], 'upset')[0]).toBe('+1,000');
+    const mate = record({ r: 1, m: 'checkmated', c: 'b', n: 8, t: MON + 3 * H });
+    expect(said([mate], 'mate')).toEqual(['4', 'moves', 'As Black, Mar 4, 2024.']);
+    expect(said([record({ r: 1, m: 'checkmated', n: 1, t: MON })], 'mate')).toEqual([
+      '1',
+      'move',
+      'As White, Mar 4, 2024.',
+    ]);
+    const long = record({ r: 0.5, c: 'b', n: 301, t: MON + 3 * H });
+    expect(said([long], 'longest')).toEqual(['151', 'moves', 'A draw as Black, Mar 4, 2024.']);
+    expect(said([record({ r: 0, n: 2, t: MON })], 'longest')).toEqual([
+      '1',
+      'move',
+      'A loss as White, Mar 4, 2024.',
+    ]);
+  });
+
+  it('says the busiest day and the longest sitting, with how they went', () => {
+    const g = [1, 0, 0.5].map((r, i) =>
+      record({ r: r as GameRecord['r'], s: MON + 10 * H + i * 600, t: MON + 10 * H + i * 600 + 500 }),
+    );
+    expect(said(g, 'busiest')).toEqual(['3', 'games in a day', 'Mar 4, 2024: 1 won, 1 drawn, 1 lost.']);
+    expect(said(g.slice(0, 1), 'busiest')).toEqual(['1', 'game', 'Mar 4, 2024: 1 won, 0 drawn, 0 lost.']);
+    // 10:00 to 10:28:20: the first game's start to the last game's end.
+    expect(said(g, 'sitting')).toEqual(['3', 'games in one sitting', '28 min, Mar 4, 2024.']);
+    // Under a minute, the sitting says only its day.
+    const quick = [record({ s: MON + 10, t: MON + 30 }), record({ s: MON + 35, t: MON + 50 })];
+    expect(said(quick, 'sitting')).toEqual(['2', 'games in one sitting', 'Mar 4, 2024.']);
+    // A sitting past midnight is dated by the day it began.
+    const late = [record({ s: MON - 600, t: MON - 120 }), record({ s: MON + 60, t: MON + 600 })];
+    expect(said(late, 'sitting')).toEqual(['2', 'games in one sitting', '20 min, Mar 3, 2024.']);
+  });
+
+  it('says the best and worst days over how many rated games, and the climb from its low to its high', () => {
+    const rated = (me: number, h: number, ra = true) => record({ me, ra, k: 'rapid', t: MON + h * H });
+    const g = [rated(1500, 1), rated(1510, 2), rated(1530, 3), rated(1490, 26), rated(1480, 27, false)];
+    expect(said(g, 'best')).toEqual(['+30', 'rapid rating in a day', 'Mar 4, 2024, over 2 rated games.']);
+    // The unrated game is left out of its day's change.
+    expect(said(g, 'worst')).toEqual([
+      '\u221240',
+      'rapid rating in a day',
+      'Mar 5, 2024, over 1 rated game.',
+    ]);
+    expect(said(g, 'climb')).toEqual(['+30', 'rapid rating', 'From 1,500 to 1,530 on Mar 4, 2024.']);
+    const later = [rated(1500, 1), rated(1600, 30)];
+    expect(said(later, 'climb')[2]).toBe('From 1,500 on Mar 4, 2024 to 1,600 on Mar 5, 2024.');
+  });
+
+  it('says the longest break in whole days on the clock, across a change of the clocks too', () => {
+    const g = [
+      record({ s: MON - 600, t: MON }),
+      record({ s: MON + 3 * 86400 + 600, t: MON + 3 * 86400 + 900 }),
+    ];
+    expect(said(g, 'gap')).toEqual(['3', 'days without a game', 'Mar 4 to Mar 7, 2024.']);
+    // New York put its clocks forward on 10 March 2024: 7 days on the clock are 167 hours.
+    const NY: Tz = (t) => (t >= Date.UTC(2024, 2, 10, 7) / 1000 ? -240 : -300);
+    const from = Date.UTC(2024, 2, 5, 17) / 1000;
+    const dst = [record({ s: from - 600, t: from }), record({ s: from + 167 * H, t: from + 167 * H + 300 })];
+    expect(said(dst, 'gap', NY)).toEqual(['7', 'days without a game', 'Mar 5 to Mar 12, 2024.']);
+    expect(
+      said([record({ s: MON - 600, t: MON }), record({ s: MON + 86400, t: MON + 86400 + 60 })], 'gap')[1],
+    ).toBe('day without a game');
+  });
+
+  it('says the time at the board in seconds, minutes or hours', () => {
+    const at = (secs: number[]) =>
+      secs.map((d, i) => record({ k: 'blitz', s: MON + i * 50000, t: MON + i * 50000 + d }));
+    expect(said(at([1]), 'hours')).toEqual(['1', 'second', 'Over 1 live game whose start time is known.']);
+    expect(said(at([59]), 'hours').slice(0, 2)).toEqual(['59', 'seconds']);
+    expect(said(at([60]), 'hours').slice(0, 2)).toEqual(['1', 'minute']);
+    // To the nearest minute.
+    expect(said(at([150]), 'hours').slice(0, 2)).toEqual(['3', 'minutes']);
+    expect(said(at([149]), 'hours').slice(0, 2)).toEqual(['2', 'minutes']);
+    expect(said(at([600, 900]), 'hours')).toEqual([
+      '25',
+      'minutes',
+      'Over 2 live games whose start time is known.',
+    ]);
+    expect(said(at([3600, 1800]), 'hours').slice(0, 2)).toEqual(['1.5', 'hours']);
+    expect(said(at([11 * 3600, 11 * 3600 - 1800]), 'hours').slice(0, 2)).toEqual(['22', 'hours']);
+    // A daily game, or one with no start time, is not counted.
+    expect(of([record({ k: 'daily', s: MON, t: MON + 600 }), record({ s: 0, t: MON })]).has('hours')).toBe(
+      false,
+    );
+  });
+
+  it('says the peak after the game it came after, in the class played most', () => {
+    const g = [
+      record({ k: 'blitz', me: 1400, t: MON + H }),
+      record({ k: 'blitz', me: 1450, t: MON + 2 * H }),
+      record({ k: 'rapid', me: 1900, t: MON + 3 * H }),
+    ];
+    expect(said(g, 'peak')).toEqual(['1,450', 'blitz rating', 'After a game on Mar 4, 2024.']);
   });
 });
 
@@ -613,9 +864,40 @@ describe('the section', () => {
       'Most days in a row',
       'Longest game',
       'Busiest day',
-      'Longest sitting',
     ]);
-    expect(h).toContain('<li>4 more records, such as your most days in a row and longest game</li>');
+    expect(h).toContain('<li>3 more records, such as your most days in a row and longest game</li>');
+  });
+
+  it('keeps its headings in order: the section, then the records and the full career, then the cards', () => {
+    for (const mode of ['off', 'locked', 'open'] as const) {
+      const h = sectionHtml(input({ mode, preview: true }));
+      const levels = [...h.matchAll(/<h(\d)[ >]/g)].map((m) => +m[1]);
+      expect(levels[0], mode).toBe(2);
+      // No heading is more than one level below the one before it.
+      levels.forEach((l, i) => i && expect(l - levels[i - 1], `${mode} ${i}`).toBeLessThanOrEqual(1));
+    }
+  });
+
+  it('says how many games it left out for having no date', () => {
+    const undated = [record({ t: 0 }), record({ t: 0 })];
+    const h = sectionHtml(input({ c: career([...FIXTURE, ...undated], FIXTURE, UTC, null) }));
+    expect(h).toMatch(/<p class="cr-sub">[^<]*\. 2 games with no date are left out\.<\/p>/);
+    expect(h).toContain('<h2 id="cr-h">300 games, ');
+    expect(sectionHtml(input({ c: career(undated.slice(0, 1), [], UTC, null) }))).toContain(
+      'Change the filters above to see the career. 1 game with no date is left out.</p>',
+    );
+    expect(sectionHtml(input())).not.toContain('no date');
+  });
+
+  it('says Enter opens a game only when its games can be opened', () => {
+    const label = (c: Career): string =>
+      /<canvas id="cr-c"[^>]*aria-label="([^"]*)"/.exec(sectionHtml(input({ c })))![1];
+    expect(label(C300)).toMatch(
+      /Arrow keys move from game to game, and Enter opens the one with the cursor\.$/,
+    );
+    // The sample report's games are not on chess.com.
+    const elsewhere = [record({ u: 'sample:game/1' }), record({ u: 'sample:game/2' })];
+    expect(label(career(elsewhere, [], UTC, null))).toMatch(/Arrow keys move from game to game\.$/);
   });
 
   it('asks for the key at the second step, and fills in the preview key', () => {

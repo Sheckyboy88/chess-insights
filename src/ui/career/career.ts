@@ -74,10 +74,9 @@ function marked(c: Career, key: string, tz: Tz): { only: Uint8Array; say: string
     const day = r.busiest.day;
     each((g) => localDay(g.t, tz) === day);
   } else if (key === 'sitting' && r.sitting) for (const i of r.sitting.at) only[i] = 1;
-  else if ((key === 'best' && r.bestDay) || (key === 'worst' && r.worstDay)) {
-    const rd = (key === 'best' ? r.bestDay : r.worstDay)!;
-    each((g) => g.ra && g.k === rd.k && localDay(g.t, tz) === rd.day);
-  } else if (key === 'climb' && r.climb) {
+  else if ((key === 'best' && r.bestDay) || (key === 'worst' && r.worstDay))
+    for (const i of (key === 'best' ? r.bestDay : r.worstDay)!.at) only[i] = 1;
+  else if (key === 'climb' && r.climb) {
     const { k, i0, i1 } = r.climb;
     each((g, i) => g.k === k && i >= i0 && i <= i1);
   } else if (key === 'gap' && r.gap) {
@@ -105,6 +104,8 @@ class View {
   private cursor = -1;
   private pinned = false;
   private stepNow: 'offer' | 'key' = 'offer';
+  /** The width of the picture's box when it was last laid out. */
+  private laidOut = -1;
   /** Bumped by every drawing, so that a picture still filling in stops when another is begun. */
   private drawing = 0;
   /** How many games the picture shows while it fills in, from the first. All of them once it has. */
@@ -127,8 +128,16 @@ class View {
       if (!this.pinned) this.hideTip();
     });
     box.addEventListener('submit', (e) => this.onSubmit(e));
+    // A tip that hovering put up goes away with Escape, wherever the focus is (WCAG 1.4.13).
+    doc.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !this.pinned) this.hideTip();
+    });
     // Colours come from the stylesheet, which changes with the visitor's light or dark setting.
-    this.win.matchMedia?.('(prefers-color-scheme: dark)').addEventListener?.('change', () => this.paint());
+    // Safari before 14 has only the older addListener.
+    const scheme = this.win.matchMedia?.('(prefers-color-scheme: dark)');
+    const repaint = (): void => this.paint();
+    if (scheme?.addEventListener) scheme.addEventListener('change', repaint);
+    else (scheme as { addListener?: (f: () => void) => void } | undefined)?.addListener?.(repaint);
     void box.ownerDocument.fonts?.ready.then(() => this.paint());
   }
 
@@ -143,20 +152,27 @@ class View {
     this.results = c.games.map((g) => g.r);
     this.pressed = '';
     this.only = null;
-    this.cursor = -1;
-    this.pinned = false;
     if (input.fresh) this.stepNow = 'offer';
     this.render(input.fresh);
   }
 
   resize(): void {
     if (!this.c || this.box.hidden) return;
-    this.mountPicture(false);
+    // Nothing changed for the section when its box kept its width: a scrollbar elsewhere, say.
+    if (this.$('#cr-pic-box')?.clientWidth === this.laidOut) return;
+    // Laid out again at the new width. A picture still filling in carries on filling in.
+    this.sizePicture();
+    this.paint();
+    if (this.pinned && this.cursor >= 0) this.showTip(this.cursor);
+    else this.hideTip();
     this.mountStreaks();
   }
 
   private render(fresh: boolean): void {
     const c = this.c!;
+    // The markup is new, so no game has the cursor or a tip.
+    this.cursor = -1;
+    this.pinned = false;
     const pass = passMode(PAYMENTS, this.input!.search, unlocked);
     this.box.innerHTML = sectionHtml({
       c,
@@ -183,15 +199,15 @@ class View {
 
   // ---------- the picture ----------
 
-  private mountPicture(fresh: boolean): void {
+  /** Lay the picture out at the width of its box, and size the canvas to it. False when there is no room. */
+  private sizePicture(): boolean {
     const canvas = this.$<HTMLCanvasElement>('#cr-c');
     const wrap = this.$('#cr-pic-box');
-    if (!canvas || !wrap) return;
+    if (!canvas || !wrap) return false;
+    this.laidOut = wrap.clientWidth;
     this.L = layout(this.months, wrap.clientWidth);
-    if (!this.L) {
-      canvas.hidden = true;
-      return;
-    }
+    canvas.hidden = !this.L;
+    if (!this.L) return false;
     const ratio = this.win.devicePixelRatio || 1;
     canvas.style.width = `${this.L.W}px`;
     canvas.style.height = `${this.L.H}px`;
@@ -199,6 +215,12 @@ class View {
     canvas.height = Math.round(this.L.H * ratio);
     this.ctx = canvas.getContext('2d');
     this.ctx?.setTransform(ratio, 0, 0, ratio, 0, 0);
+    return true;
+  }
+
+  private mountPicture(fresh: boolean): void {
+    if (!this.sizePicture()) return;
+    const canvas = this.$<HTMLCanvasElement>('#cr-c')!;
     // A picture that was still filling in stops here.
     const id = ++this.drawing;
     const still = !fresh || !!this.win.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -230,7 +252,7 @@ class View {
     const css = this.win.getComputedStyle(this.box);
     const v = (name: string, fallback: string): string => css.getPropertyValue(name).trim() || fallback;
     draw(this.ctx, this.L, this.results, {
-      fill: [v('--cl', '#f05846'), v('--cd', '#8c92a3'), v('--cw', '#036639')],
+      fill: [v('--cl', '#ec5e1a'), v('--cd', '#858b9c'), v('--cw', '#036639')],
       rule: v('--line', '#e1e4ee'),
       label: v('--mute', '#575e74'),
       bg: v('--bg', '#fff'),
@@ -308,6 +330,13 @@ class View {
   // ---------- the keyboard ----------
 
   private onKey(e: KeyboardEvent): void {
+    // Escape on the buttons of a game's tip closes it, and the picture has the focus again.
+    if (e.key === 'Escape' && (e.target as Element).closest('#cr-tip')) {
+      this.unplace();
+      this.$('#cr-c')?.focus();
+      e.preventDefault();
+      return;
+    }
     if ((e.target as Element).id !== 'cr-c' || !this.L) return;
     if (e.key === 'Escape') {
       if (this.cursor >= 0) {
@@ -345,17 +374,25 @@ class View {
     const b = t.closest('button');
     if (!b) return;
     if (b.dataset.tip) {
-      if (b.dataset.tip === 'close') {
+      const which = b.dataset.tip;
+      if (which === 'close') {
         this.unplace();
         this.$('#cr-c')?.focus();
-      } else
-        this.place(
-          Math.min(this.results.length - 1, Math.max(0, this.cursor + (b.dataset.tip === 'next' ? 1 : -1))),
-        );
+        return;
+      }
+      this.place(Math.min(this.results.length - 1, Math.max(0, this.cursor + (which === 'next' ? 1 : -1))));
+      // The tip was written again, so the focus goes to the same button in it, or to the
+      // picture when that button is now disabled at the first or last game.
+      const again = this.$<HTMLButtonElement>(`#cr-tip button[data-tip="${which}"]`);
+      (again && !again.disabled ? again : this.$('#cr-c'))?.focus();
       return;
     }
-    if (b.dataset.show !== undefined) this.toggle(b.dataset.show === this.pressed ? '' : b.dataset.show);
-    else if (b.id === 'cr-buy' || b.id === 'cr-have') {
+    if (b.dataset.show !== undefined) {
+      // "Show every game" goes away once pressed, so the focus goes to the picture.
+      const gone = !!b.closest('#cr-hl');
+      this.toggle(b.dataset.show === this.pressed ? '' : b.dataset.show);
+      if (gone) this.$('#cr-c')?.focus();
+    } else if (b.id === 'cr-buy' || b.id === 'cr-have') {
       this.stepNow = 'key';
       this.render(false);
       this.$<HTMLInputElement>('#cr-key-in')?.focus();
@@ -367,11 +404,8 @@ class View {
     const m = key && this.c ? marked(this.c, key, this.tz) : null;
     this.pressed = m ? key : '';
     this.only = m ? m.only : null;
-    for (const b of this.box.querySelectorAll<HTMLButtonElement>('button.cr-show')) {
-      const on = b.dataset.show === this.pressed;
-      b.setAttribute('aria-pressed', String(on));
-      b.textContent = on ? 'Showing on the picture' : 'Show on the picture';
-    }
+    for (const b of this.box.querySelectorAll<HTMLButtonElement>('button.cr-show'))
+      b.setAttribute('aria-pressed', String(b.dataset.show === this.pressed));
     this.caption(m ? m.say : '');
     if (this.cursor >= 0 && m) this.cursor = m.only.indexOf(1);
     if (this.pinned && this.cursor >= 0) this.showTip(this.cursor);

@@ -97,7 +97,7 @@ export function calendarHtml(c: Career): string {
       return `<span style="left:${((at / weeks) * 100).toFixed(2)}%">${m}</span>`;
     }).join('');
     const label = `${y}: ${count(played, 'day')} played${top ? `. Busiest: ${dayTxt(top[0])}, ${count(top[1].n, 'game')}.` : '.'}`;
-    out += `<div class="cr-cal-y"><h4>${y} <span>${count(played, 'day')} played</span></h4><div class="cr-cal-m" aria-hidden="true">${months}</div><svg class="cr-cal" viewBox="0 0 ${weeks * CAL_P - 2} ${7 * CAL_P - 2}" data-start="${start}" data-weeks="${weeks}" role="img" aria-label="${esc(label)}">${cells}</svg></div>`;
+    out += `<div class="cr-cal-y"><h5>${y} <span>${count(played, 'day')} played</span></h5><div class="cr-cal-m" aria-hidden="true">${months}</div><svg class="cr-cal" viewBox="0 0 ${weeks * CAL_P - 2} ${7 * CAL_P - 2}" data-start="${start}" data-weeks="${weeks}" role="img" aria-label="${esc(label)}">${cells}</svg></div>`;
   }
   return `${legendShades(cuts, 'Games in a day')}<div class="cr-cals">${out}</div>${calendarTable(c)}`;
 }
@@ -187,18 +187,19 @@ export function streakChart(c: Career, W: number): string {
   for (let i = 1; i <= L; i++)
     if (i % every === 0 || (i === 1 && every !== 2))
       ticks += `<text x="${(ML + (i - 0.5) * step).toFixed(1)}" y="${H - 6}" text-anchor="middle">${i}</text>`;
-  const lw = win.length - 1;
-  const ll = loss.length - 1;
+  // The longest run of each, or 0 when there is none: `runLengths` gives [] for no runs at all.
+  const lw = Math.max(0, win.length - 1);
+  const ll = Math.max(0, loss.length - 1);
   const at = (i: number): number => ML + (i - 0.5) * step;
   const anchor = (x: number): string => (x > width - 60 ? 'end' : x < 60 ? 'start' : 'middle');
   const notes =
     (lw > 0
-      ? `<text class="note" x="${at(lw).toFixed(1)}" y="${(mid - 8 - h(win[lw])).toFixed(1)}" text-anchor="${anchor(at(lw))}">${lw} wins</text>`
+      ? `<text class="note" x="${at(lw).toFixed(1)}" y="${(mid - 8 - h(win[lw])).toFixed(1)}" text-anchor="${anchor(at(lw))}">${count(lw, 'win')}</text>`
       : '') +
     (ll > 0
-      ? `<text class="note" x="${at(ll).toFixed(1)}" y="${(mid + 18 + h(loss[ll])).toFixed(1)}" text-anchor="${anchor(at(ll))}">${ll} losses</text>`
+      ? `<text class="note" x="${at(ll).toFixed(1)}" y="${(mid + 18 + h(loss[ll])).toFixed(1)}" text-anchor="${anchor(at(ll))}">${count(ll, 'loss', 'losses')}</text>`
       : '');
-  return `<svg class="cr-streaks" width="${width}" height="${H}" viewBox="0 0 ${width} ${H}" role="img" aria-label="Runs of wins and of losses by length. The longest run of wins was ${lw} games, the longest run of losses ${ll}."><line x1="${ML}" x2="${width - MR}" y1="${mid}" y2="${mid}" class="axis"/>${bars}${notes}${ticks}</svg>`;
+  return `<svg class="cr-streaks" width="${width}" height="${H}" viewBox="0 0 ${width} ${H}" role="img" aria-label="Runs of wins and of losses by length. ${lw ? `The longest run of wins was ${count(lw, 'game')}` : 'No wins'}, ${ll ? `the longest run of losses ${count(ll, 'game')}` : 'no losses'}."><line x1="${ML}" x2="${width - MR}" y1="${mid}" y2="${mid}" class="axis"/>${bars}${notes}${ticks}</svg>`;
 }
 
 /** The streak chart's numbers as a table. */
