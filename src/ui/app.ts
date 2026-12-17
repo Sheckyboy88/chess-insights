@@ -721,6 +721,8 @@ export function startApp(env: AppEnv): void {
     } else if (t.dataset.q) {
       const asked = askedFor(t.dataset.q);
       if (asked && 'career' in asked) open(asked.career);
+      // An entry that is not a name (anything on this site's origin can write the list) is said to be one.
+      else if (asked && 'bad' in asked) showStatus(doc, badUsernameHtml(asked.bad));
     } else if (t.dataset.cls) {
       state.f.cls = t.dataset.cls;
       redraw();
@@ -787,7 +789,8 @@ export function startApp(env: AppEnv): void {
   if (!asked) return;
   if ('sample' in asked) start(SAMPLE_CAREER, true);
   else if ('bad' in asked) showStatus(doc, badUsernameHtml(asked.bad));
-  else start(asked.career, false);
+  // The address is written as the names were read, as the page before step 3 wrote it.
+  else open(asked.career);
 }
 
 const esc = (s: string): string =>

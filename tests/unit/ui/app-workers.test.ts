@@ -1143,6 +1143,15 @@ describe('the recent list', () => {
     expect(p.status()).toBe('Looking up anna + ben…\u00a0Cancel');
   });
 
+  it('says so when an entry names an account that cannot be one, and looks nothing up', () => {
+    // Anything on this site's origin can write the list, and the list before step 3 kept any text.
+    const p = started('', { stored: { 'ci-users': '["two words"]' } });
+    p.click('#recent [data-q="u=two%20words"]');
+    expect(p.status()).toBe("That doesn't look like a chess.com username.");
+    expect(p.loader.sent).toEqual([]);
+    expect(p.window.location.search).toBe('');
+  });
+
   it('is read from the list the page kept before step 3, which is left as it is', () => {
     const p = started('', { stored: { 'ci-users': '["anna","ben"]' } });
     expect(p.el('#recent').textContent).toBe('Recent: annaben');
@@ -1186,6 +1195,13 @@ describe('the address', () => {
     const p = started('?x=1&u=old#part');
     p.submit('anna');
     expect(p.window.location.search).toBe('?u=anna&x=1');
+    expect(p.window.location.hash).toBe('#part');
+  });
+
+  it('is written as the names were read when a link opens, as the page before step 3 wrote it', () => {
+    const p = started('?u=https://www.chess.com/member/Anna&x=1&l=Ben&u=anna#part');
+    expect(p.loader.sent).toEqual([opening(1, [chess('anna'), lichess('ben')])]);
+    expect(p.window.location.search).toBe('?u=anna&l=ben&x=1');
     expect(p.window.location.hash).toBe('#part');
   });
 

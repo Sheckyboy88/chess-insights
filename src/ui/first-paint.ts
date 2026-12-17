@@ -133,6 +133,8 @@ export function holdPage(doc: Document, win: Pick<Window, 'addEventListener'>): 
     } else if (t.dataset.q) {
       const asked = askedFor(t.dataset.q);
       if (asked && 'career' in asked) ask(t.dataset.q, labelOf(asked.career));
+      // As the app does: an entry that is not a name is said to be one.
+      else if (asked && 'bad' in asked) showStatus(doc, badUsernameHtml(asked.bad));
     }
   };
   win.addEventListener('load', () => {

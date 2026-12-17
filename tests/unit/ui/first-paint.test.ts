@@ -466,6 +466,15 @@ describe('the page, until the app is there to take it', () => {
     expect(takePage(doc)).toBeNull();
   });
 
+  it('says so when a report on the list names an account that cannot be one, as the app does, and keeps nothing', () => {
+    // Anything on this site's origin can write the list.
+    paintRecent(doc, holding(careers(['l=a', 'a']))());
+    hold();
+    press('#recent [data-q="l=a"]');
+    expect(state()).toEqual({ ...HOME, status: "That doesn't look like a Lichess username." });
+    expect(takePage(doc)).toBeNull();
+  });
+
   it('stops a link that opened in its loading state when "Cancel" is pressed, and tells the app so', () => {
     hold();
     firstPaint(doc, '?u=someone', holding());
