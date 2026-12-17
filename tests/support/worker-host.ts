@@ -89,6 +89,12 @@ export interface WorldOptions {
   store?: Store;
   /** What the client's probe of the page's own server says, after the last request that had no answer. */
   probe?: ClientDeps['probe'];
+  /**
+   * What comes back from Lichess in place of the stand-in's answer: a status, with an empty body,
+   * or 'network' for an answer lost on its way back. The stand-in has the request all the same, as
+   * Lichess would. Undefined leaves the stand-in's answer.
+   */
+  lichessAnswer?: (url: string, init: FetchInit) => number | 'network' | undefined;
 }
 
 export interface World {
@@ -203,6 +209,11 @@ export function world(o: WorldOptions = {}): World {
     }
     if (url.startsWith(LICHESS + '/')) {
       const r = lichess({ method: init.method, url, headers: init.headers, body: init.body });
+      const instead = o.lichessAnswer?.(url, init);
+      if (instead !== undefined)
+        return later(init, () =>
+          instead === 'network' ? instead : answerOf({ status: instead, headers: {}, body: '' }),
+        );
       return later(init, () =>
         r === 'network'
           ? r

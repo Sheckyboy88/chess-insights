@@ -1214,6 +1214,32 @@ describe('signing in to Lichess', () => {
     });
   });
 
+  it.each<[string, number | 'network']>([
+    ['its answer is lost on the way back', 'network'],
+    ['Lichess has trouble of its own', 503],
+    ['Lichess asks this browser to slow down', 429],
+    ['its answer cannot be read', 200],
+  ])(
+    "sends the code once, and says the sign-in couldn't be finished and the games load without it, when %s",
+    async (_, instead) => {
+      // Lichess takes a code once, whatever becomes of the answer: sent again, it would be refused,
+      // and a token issued the first time would be held by nobody.
+      const w = world({
+        lichess: lichessPlayers(),
+        lichessAnswer: (url, init) =>
+          url === `${LICHESS}/api/token` && init.method === 'POST' ? instead : undefined,
+      });
+      const h = w.host();
+      expect(await signedIn(w, h)).toEqual({
+        type: 'signed-in',
+        req: 5,
+        token: '',
+        message: "The Lichess sign-in couldn't be finished. The games still load without it, more slowly.",
+      });
+      expect(w.requests.map((r) => [r.init.method, r.url])).toEqual([['POST', `${LICHESS}/api/token`]]);
+    },
+  );
+
   it('gives the token back in one request, after which it works no more', async () => {
     const w = world({ lichess: lichessPlayers() });
     const h = w.host();
@@ -1250,6 +1276,18 @@ describe('signing in to Lichess', () => {
     expect(later.filter((r) => r.url.startsWith(API)).some((r) => 'Authorization' in r.init.headers)).toBe(
       false,
     );
+  });
+
+  it('is offered for one Lichess account at a time, by its name: in a report of two, the first while it loads, and then the next', async () => {
+    // The page shows the name, so that a visitor whose own account is the second is not asked,
+    // in words that name no one, to sign in for the other player.
+    const w = world({ lichess: lichessPlayers(), every: 40 });
+    const h = w.host();
+    const other = onLichess('synthetic-lichess-two-playing');
+    h.send(open(1, [other, L800], w.clock.time));
+    await w.clock.runAll();
+    const offers = strips(h.posted, 1).map((s) => s.signIn);
+    expect(offers.filter((name, i) => name !== offers[i - 1])).toEqual(['', other.name, L800.name, '']);
   });
 
   it('goes with the requests for the account it was signed in for, and with no other player’s', async () => {

@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
 <title>%SITE_NAME% · analyze any chess.com or Lichess player</title>
 <meta name="description" content="Enter a chess.com or Lichess username, or read a PGN file, to see how you really play: score with White and Black, openings, clock trouble, tilt, game length, rating history and engine-checked blunders. Runs entirely in your browser.">
 <meta property="og:title" content="%SITE_NAME%: what's really costing you games">
@@ -53,7 +54,7 @@
     <div class="prog" id="strip-bar" role="progressbar" aria-labelledby="strip-title" aria-valuemin="0"><i></i></div>
     <p id="strip-line"></p>
     <p id="strip-note" hidden></p>
-    <p id="strip-sign" hidden>Is this your Lichess account? Lichess sends a player their own games faster once they sign in. <button class="btn" type="button" id="sign-in">Sign in with Lichess</button></p>
+    <p id="strip-sign" hidden><span>Is <span id="sign-name"></span> your Lichess account? Lichess sends a player their own games faster once they sign in.</span> <button class="btn" type="button" id="sign-in">Sign in with Lichess</button></p>
     <p class="acts"><button class="btn" type="button" id="strip-cancel">Cancel</button><button class="btn" type="button" id="strip-resume" hidden>Resume</button><button class="btn pri" type="button" id="strip-try" hidden>Try now</button></p>
   </section>
   <p class="sr" id="say" aria-live="polite"></p>

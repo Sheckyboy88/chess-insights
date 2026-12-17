@@ -6,7 +6,8 @@
 // on both sides of each worker.
 
 import { describe, expect, it } from 'vitest';
-import { PKCE_KEY } from '../../../src/ui/sign-in.ts';
+import { LICHESS } from '../../../src/data/lichess.ts';
+import { PKCE_KEY, TOKEN_KEY } from '../../../src/ui/sign-in.ts';
 import { newProfile, type Profile } from '../../support/browser.ts';
 import {
   act,
@@ -259,6 +260,36 @@ describe("the app's script has not arrived yet", () => {
     await page.clock.runAll();
     expect(status(page)).toBe(STOPPED);
     expect(page.requests).toEqual([]);
+  });
+
+  // A tab holds a Lichess token while the account it was signed in for has games to load. A page
+  // stopped before anything was asked says "Stopped", offers no "Resume", and so has nothing that
+  // could use it: it is given back, and nothing else is asked.
+  it.each([
+    [
+      'before the script arrives',
+      (page: Page): void => {
+        ui.click(page, '#cancel');
+        page.arrive!();
+      },
+    ],
+    [
+      'once it has, before the worker that loads games is ready',
+      (page: Page): void => {
+        page.arrive!();
+        ui.click(page, '#cancel');
+      },
+    ],
+  ])('gives back the Lichess token this tab holds when "Cancel" is pressed %s', async (_when, stop) => {
+    const page = late(`${SITE}?l=ben`);
+    page.window.sessionStorage.setItem(TOKEN_KEY, JSON.stringify({ token: 'the-token', name: 'ben' }));
+    stop(page);
+    await page.clock.runAll();
+    expect(status(page)).toBe(STOPPED);
+    expect(page.window.sessionStorage.getItem(TOKEN_KEY)).toBeNull();
+    // Given back to Lichess, which here never answers, so the request is made again after each wait.
+    expect(new Set(page.requests.map((r) => r.url))).toEqual(new Set([`${LICHESS}/api/token`]));
+    expect(page.errors).toEqual([]);
   });
 });
 

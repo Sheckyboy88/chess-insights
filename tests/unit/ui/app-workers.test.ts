@@ -885,6 +885,20 @@ describe('the line above the report', () => {
     expect(p.strip().sign).toBeNull();
   });
 
+  it('names the account the sign-in is for, in the offer and in the name of its button, written as text', () => {
+    const p = started('?l=ben&l=carol');
+    p.loader.say(strip(1, { title: 'Loading games for ben and carol', signIn: 'carol' }));
+    expect(p.el('#strip-sign').textContent).toBe(
+      'Is carol your Lichess account? Lichess sends a player their own games faster once they sign in. Sign in with Lichess',
+    );
+    // A screen reader that goes from button to button hears whose sign-in it is, after the words shown.
+    expect(p.el('#sign-in').getAttribute('aria-label')).toBe('Sign in with Lichess as carol');
+    p.loader.say(strip(1, { title: 'Loading games for ben and carol', signIn: '<i>ben</i>' }));
+    expect(p.el('#strip-sign').querySelector('i')).toBeNull();
+    expect(p.el('#strip-sign').textContent).toContain('Is <i>ben</i> your Lichess account?');
+    expect(p.el('#sign-in').getAttribute('aria-label')).toBe('Sign in with Lichess as <i>ben</i>');
+  });
+
   it('is put away when a new lookup starts, and the status says what is being looked up', () => {
     const p = started('?u=anna');
     p.loader.say(strip(1, { done: 3, total: 12 }));
@@ -2400,10 +2414,17 @@ describe('signing in with Lichess', () => {
   });
   const back = (search: string, p: Pending | null = pending()): Opened =>
     started(search, { session: p ? { [PKCE_KEY]: JSON.stringify(p) } : {} });
-  /** Back from Lichess with the lines in the page run, and what the visitor did before the app arrived. */
-  const early = (search: string, did: (doc: Document) => void): Opened =>
+  /**
+   * Back from Lichess with the lines in the page run, and what the visitor did before the app
+   * arrived. `session` is what the tab holds: the sign-in being finished, unless the test says.
+   */
+  const early = (
+    search: string,
+    did: (doc: Document) => void,
+    session: Record<string, string> = { [PKCE_KEY]: JSON.stringify(pending()) },
+  ): Opened =>
     started(search, {
-      session: { [PKCE_KEY]: JSON.stringify(pending()) },
+      session,
       before: (doc, window) => {
         boot(
           doc,
@@ -2461,6 +2482,22 @@ describe('signing in with Lichess', () => {
     expect(kept.verifier).toMatch(/^[A-Za-z0-9_-]{64}$/);
     expect(kept.state).toMatch(/^[A-Za-z0-9_-]{24}$/);
     expect(kept.state).not.toBe(kept.verifier.slice(0, 24));
+  });
+
+  it('signs in for the account the offer names, which in a report of two Lichess accounts may be either', async () => {
+    // The worker offers one account at a time, the first of the two while it loads: a visitor
+    // whose own account is the second reads whose sign-in it is before pressing.
+    const p = started('?l=ben&l=carol');
+    for (const name of ['ben', 'carol']) {
+      p.loader.say(strip(1, { title: 'Loading games for ben and carol', signIn: name }));
+      expect(p.el('#strip-sign').textContent).toContain(`Is ${name} your Lichess account?`);
+      expect(p.el('#sign-in').getAttribute('aria-label')).toBe(`Sign in with Lichess as ${name}`);
+    }
+    p.click('#sign-in');
+    await settle();
+    await settle();
+    expect(new URL(p.navigated[0]).searchParams.get('username')).toBe('carol');
+    expect((JSON.parse(p.window.sessionStorage.getItem(PKCE_KEY)!) as Pending).name).toBe('carol');
   });
 
   it('back from Lichess, asks the worker for a token, and opens the report with it', () => {
@@ -2596,6 +2633,65 @@ describe('signing in with Lichess', () => {
     expect(types(p.loader)).toEqual(['sign-in', 'sign-out']);
     expect(p.loader.sent[1]).toEqual({ type: 'sign-out', token: 'the-token' });
     expect(p.status()).toBe('Stopped. Enter a username to start again.');
+  });
+
+  it('gives back a token the tab held from before when the sign-in being finished is stopped: nothing on the page can use it', () => {
+    const p = started('?code=the-code&state=the-state', {
+      session: { [PKCE_KEY]: JSON.stringify(pending()), ...saved('an-older-token') },
+    });
+    p.click('#cancel');
+    expect(p.status()).toBe(STOPPED);
+    expect(p.loader.sent.slice(1)).toEqual([{ type: 'sign-out', token: 'an-older-token' }]);
+    p.loader.say({ type: 'signed-in', req: 1, token: 'the-token', message: '' });
+    expect(p.loader.sent.slice(2)).toEqual([{ type: 'sign-out', token: 'the-token' }]);
+    expect(p.window.sessionStorage.getItem(TOKEN_KEY)).toBeNull();
+  });
+
+  it('gives the token back when "Cancel" was pressed before the app arrived: the page is left with nothing that could use it', () => {
+    const p = early(
+      '?l=ben',
+      (doc) => doc.querySelector<HTMLElement>('#cancel')!.click(),
+      saved('the-token'),
+    );
+    expect(p.status()).toBe(STOPPED);
+    expect(p.loader.sent).toEqual([{ type: 'sign-out', token: 'the-token' }]);
+    expect(p.window.sessionStorage.getItem(TOKEN_KEY)).toBeNull();
+  });
+
+  it('gives the token back when "Cancel" stops a lookup the worker has not heard of: no line with "Resume" will come', () => {
+    // The worker has not said it is ready, so its connection still holds the lookup, and the stop
+    // takes it back (src/worker/connect.ts). The page says "Stopped", and that is all it will say.
+    const p = started('?l=ben', { session: saved('the-token') });
+    p.click('#cancel');
+    expect(p.status()).toBe(STOPPED);
+    expect(p.loader.sent.slice(1)).toEqual([
+      { type: 'stop', id: 1 },
+      { type: 'sign-out', token: 'the-token' },
+    ]);
+    expect(p.window.sessionStorage.getItem(TOKEN_KEY)).toBeNull();
+  });
+
+  it('keeps the token when "Cancel" stops a lookup the worker has heard of: its line comes, with "Resume", which uses it', () => {
+    const p = started('?l=ben', { session: saved('the-token') });
+    p.loader.say({ type: 'ready', tab: 'this-tab' });
+    p.click('#cancel');
+    expect(p.status()).toBe(STOPPED);
+    expect(types(p.loader)).toEqual(['open', 'stop']);
+    expect(held(p)).toEqual({ token: 'the-token', name: 'ben' });
+    p.loader.say(strip(1, { phase: 'stopped', title: 'Stopped' }));
+    p.click('#strip-resume');
+    expect(p.loader.sent[2]).toEqual(
+      opening(2, [lichess('ben')], { signedIn: { token: 'the-token', name: 'ben' } }),
+    );
+    // A worker that fails starts afresh, and has not heard of what is asked of it until it says it is ready.
+    p.loader.fail();
+    p.click('#retry');
+    p.click('#cancel');
+    expect(p.loader.sent.slice(3)).toEqual([
+      opening(3, [lichess('ben')], { force: true, signedIn: { token: 'the-token', name: 'ben' } }),
+      { type: 'stop', id: 3 },
+      { type: 'sign-out', token: 'the-token' },
+    ]);
   });
 
   it('is given up for a name looked up while it is being finished: that report stays, and the token is given back', () => {

@@ -237,14 +237,20 @@ describe('the head of the page', () => {
   const unsaid = (tag: string): string =>
     SAID_BY_STEP_3.reduce((t, [now, before]) => t.split(now).join(before), tag);
 
-  it('says what the old page said, but for where the styles and fonts come from, and for Lichess and files', () => {
+  // Narrowed in step 3's second review: the page tells the browser to send no referrer, where the
+  // old page left it to the browser. That one tag is left out here, and tested on its own below.
+  const NO_REFERRER = '<meta name="referrer" content="no-referrer">';
+
+  it('says what the old page said, but for where the styles and fonts come from, for Lichess and files, and for the referrer', () => {
     const old = head(legacyHtml()).filter(
       (tag) =>
         !tag.startsWith('<style>') &&
         !tag.includes('fonts.googleapis.com') &&
         !tag.includes('fonts.gstatic.com'),
     );
-    const now = head(page()).filter((tag) => tag !== '<link rel="stylesheet" href="./src/styles.css">');
+    const now = head(page()).filter(
+      (tag) => tag !== '<link rel="stylesheet" href="./src/styles.css">' && tag !== NO_REFERRER,
+    );
     expect(now.map(unsaid)).toEqual(old);
     expect(old).toHaveLength(8);
     // What changed: the title and both descriptions name Lichess, and the description files.
@@ -252,6 +258,16 @@ describe('the head of the page', () => {
     expect(changed).toHaveLength(3);
     for (const tag of changed) expect(tag).toContain('chess.com or Lichess');
     expect(changed.join('')).toContain('or read a PGN file');
+  });
+
+  it('tells the browser to send no referrer, which the old page did not, before anything is asked for', () => {
+    // Without it, Chrome before 85 and Firefox before 87, where the site runs, send the whole
+    // address (every account in the report, and a file's id) with a link followed from the page
+    // and with the visitor sent to Lichess to sign in.
+    const tags = head(page());
+    expect(tags.filter((tag) => tag.includes('referrer'))).toEqual([NO_REFERRER]);
+    expect(tags.indexOf(NO_REFERRER)).toBeLessThan(tags.findIndex((tag) => tag.startsWith('<link')));
+    expect(head(legacyHtml()).filter((tag) => tag.includes('referrer'))).toEqual([]);
   });
 
   it('asks no other site for anything', () => {
