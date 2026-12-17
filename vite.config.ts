@@ -1,7 +1,7 @@
 import { execSync } from 'node:child_process';
 import { build, defineConfig, type Plugin } from 'vite';
 import type * as DevServer from './src/fixtures/dev-server.ts';
-import { apiBase, MOCK_API } from './tools/dev-api.ts';
+import { apiBase, lichessBase, MOCK_API, MOCK_LICHESS } from './tools/dev-api.ts';
 import { fillPage } from './tools/page.ts';
 
 /**
@@ -98,6 +98,73 @@ function mockApiServer(): Plugin {
 }
 
 /**
+ * The development server answers for lichess.org from the fixtures, at /mock-lichess: profiles,
+ * the export of games as a stream, and the steps of signing in. A stream is sent at the pace Lichess
+ * would send it, a game at a time, so that development shows what a visitor waits for. The
+ * accounts are listed in src/fixtures/dev-server.ts.
+ */
+function mockLichessServer(): Plugin {
+  return {
+    name: 'chess-insights:mock-lichess',
+    apply: 'serve',
+    configureServer(server) {
+      server.middlewares.use(MOCK_LICHESS, (req, res) => {
+        void (async () => {
+          const { devMockLichess } = (await server.ssrLoadModule(
+            '/src/fixtures/dev-server.ts',
+          )) as typeof DevServer;
+          const origin = `http://${req.headers.host ?? 'localhost'}`;
+          const chunks: Buffer[] = [];
+          for await (const c of req) chunks.push(c as Buffer);
+          const headers: Record<string, string> = {};
+          for (const [k, v] of Object.entries(req.headers)) if (typeof v === 'string') headers[k] = v;
+          const method = (req.method ?? 'GET') as 'GET' | 'POST' | 'DELETE';
+          if (method !== 'GET' && method !== 'POST' && method !== 'DELETE') {
+            // A preflight: Lichess answers it, and so does this, for any header the page sends.
+            res.statusCode = 204;
+            res.setHeader('access-control-allow-origin', '*');
+            res.setHeader('access-control-allow-headers', 'authorization, content-type');
+            res.setHeader('access-control-allow-methods', 'GET, POST, DELETE');
+            res.end();
+            return;
+          }
+          const r = devMockLichess(`${origin}${MOCK_LICHESS}`)({
+            method,
+            url: `${origin}${MOCK_LICHESS}${req.url ?? '/'}`,
+            headers,
+            body: Buffer.concat(chunks).toString('utf8'),
+          });
+          if (r === 'network') {
+            req.socket.destroy();
+            return;
+          }
+          res.statusCode = r.status;
+          for (const [k, v] of Object.entries(r.headers)) res.setHeader(k, v);
+          if (!r.gamesPerSecond) {
+            if (r.cut) res.write(r.body, () => req.socket.destroy());
+            else res.end(r.body);
+            return;
+          }
+          // One game a line, at the pace Lichess sends them.
+          const games = r.body.split(/(?<=\n)/);
+          const every = 1000 / r.gamesPerSecond;
+          for (const game of games) {
+            if (res.destroyed) return;
+            res.write(game);
+            await new Promise((done) => setTimeout(done, every));
+          }
+          if (r.cut) req.socket.destroy();
+          else res.end();
+        })().catch((e: unknown) => {
+          res.statusCode = 500;
+          res.end(String(e));
+        });
+      });
+    },
+  };
+}
+
+/**
  * The browsers the old page ran in. It needs ResizeObserver (Chrome 64, Firefox 69,
  * Safari 13.1), AbortController (Chrome 66) and object spread, which gives these versions.
  * Vite's default would raise that floor.
@@ -105,10 +172,10 @@ function mockApiServer(): Plugin {
 const TARGET = ['es2018', 'chrome66', 'edge79', 'firefox69', 'safari13.1'];
 
 /**
- * The scripts are made smaller but their names are kept. Where the old page showed the
- * browser's own error text (a list of archives that is not a list, say), that text names a
- * variable, and the same text is still shown. Renaming would change it. Keeping the names
- * costs about 2 KB compressed on a first visit, and makes a stack trace readable.
+ * The scripts are made smaller but their names are kept. Where the page shows the browser's
+ * own words for an error nobody expected (a worker that cannot start, say), they can name a
+ * variable, and step 2 kept the old page's words that way. Keeping the names costs about 2 KB
+ * compressed on a first visit, and makes a stack trace readable.
  */
 const MINIFY = { compress: true, mangle: false };
 
@@ -116,10 +183,12 @@ export default defineConfig(({ command }) => ({
   // The site lives under /chess-insights/ on GitHub Pages, and may move: relative addresses work anywhere.
   base: './',
   publicDir: 'public',
-  plugins: [page(), versionStamp(), mockApiServer()],
+  plugins: [page(), versionStamp(), mockApiServer(), mockLichessServer()],
   define: {
     // `npm run dev` talks to the mock API. LIVE_API=1 points it at chess.com, for use on a personal machine only.
     'import.meta.env.VITE_API_BASE': JSON.stringify(apiBase(command, process.env.LIVE_API)),
+    // And to the stand-in for Lichess, under the same rule.
+    'import.meta.env.VITE_LICHESS_BASE': JSON.stringify(lichessBase(command, process.env.LIVE_API)),
   },
   build: {
     outDir: 'dist',

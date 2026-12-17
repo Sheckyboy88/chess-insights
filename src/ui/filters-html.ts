@@ -24,7 +24,7 @@ export function filtersView(G: readonly GameRecord[], f: Filters): FiltersView {
     years.add(new Date(g.t * 1000).getUTCFullYear());
     if (f.cls === 'all' || g.k === f.cls) tcs[g.tc] = (tcs[g.tc] || 0) + 1;
   }
-  const classes = ['bullet', 'blitz', 'rapid', 'daily'].filter((k) => cnt[k]);
+  const classes = ['ultrabullet', 'bullet', 'blitz', 'rapid', 'classical', 'daily'].filter((k) => cnt[k]);
   const chip = (k: string, label: string, n: number): string =>
     `<button type="button" role="radio" data-cls="${k}" aria-checked="${f.cls === k}">${label}<span>${N(n)}</span></button>`;
   const tcList = Object.entries(tcs)

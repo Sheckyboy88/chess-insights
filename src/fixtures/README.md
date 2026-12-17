@@ -1,8 +1,8 @@
 # Fixtures
 
-Synthetic game histories in the shape of chess.com's monthly archives, and a stand-in for chess.com's API that serves them.
+Synthetic game histories, written out as chess.com's monthly archives or as Lichess's export of a player's games, and a stand-in for each site's API that serves them.
 
-chess.com refuses game archives to cloud machines, and this project does not work around that. So everything that runs on a cloud machine or in CI (development, the tests, the sample report on the live site) runs on these.
+chess.com refuses game archives to cloud machines, and this project does not work around that. Lichess is not asked from them either. So everything that runs on a cloud machine or in CI (development, the tests, the sample report on the live site) runs on these.
 
 ## The three standard fixtures
 
@@ -32,6 +32,16 @@ Every figure in this document's tables, and in the notes under them, is worked o
 - Daily games that ended before 2016 have no clock comments, and later ones have them. Both shapes turn up in real archives.
 
 **What has not been checked.** The shape follows chess.com's documentation and what the old page read. Nobody has compared it with a real archive from this repository, because a cloud machine cannot fetch one. Where chess.com's own line between daily games with and without clocks falls is a guess. If a real archive turns out to differ, change `render.ts` and say so in the pull request.
+
+### On Lichess
+
+`lichess.ts` writes the same career as Lichess would: each game as one line of the export of a player's games, or as PGN, and the player's public profile. Either stand-in gives the same games from one career, with the same moves, clocks, results, ratings and times. Where the two sites differ, it follows Lichess:
+
+- A rating is the player's rating **before** the game, with what the game did to it beside it (`ratingDiff`).
+- Times are in milliseconds, and clocks in hundredths of a second.
+- How fast a game is follows Lichess's rule, so two of the fixtures' time controls change class: 5 minutes with 5 seconds a move is rapid there and blitz on chess.com, and 30 minutes is classical there and rapid on chess.com. The career keeps one rating for each of chess.com's classes, so those games carry the rating of the class chess.com puts them in.
+
+**What has not been checked.** The shape follows Lichess's published specification, and nobody has compared it with a real export. Three things the specification leaves open are read one way by default and the other way by `OTHER_READING` in `mock-lichess.ts`, and the site's reader is tested against both: whether a game that began at the very millisecond of `since` is in the export, the same for `until`, and whether a game that ended in the middle of a turn has one more clock reading than it has moves.
 
 ## How a career is written
 
@@ -86,23 +96,54 @@ To test an analysis against the truth, compare what it reports with `game.truth`
 
 ## The stand-in for chess.com's API
 
-`mock-api.ts` is one function from a request path to what chess.com would answer: the profile, the list of monthly archives, a month of games, with an `etag`, and "not found" for any name it does not know. It can also fail the way chess.com does. `dev-server.ts` lists the accounts it serves in development and in the end-to-end tests:
+`mock-api.ts` is one function from a request path to what chess.com would answer: the profile, the list of monthly archives, a month of games, with an `etag` (and 304 to a request that names it), and "not found" for any name it does not know. It can also fail the way chess.com does. `mockPlayers` in `dev-server.ts` lists the accounts it serves in development and in the end-to-end tests:
 
 | Account | What happens |
 |---|---|
 | The three fixtures | They load. |
 | `synthetic-no-games-yet` | A profile with no archives. |
-| `synthetic-two-months-fail` | Two months answer 500 every time, so the report says games are missing. Loading takes 34 seconds of retries. |
-| `synthetic-archives-refused` | Every month is refused with the 403 and the text chess.com sends to cloud machines. |
-| `synthetic-rate-limited-once` | Every month answers 429 once and then succeeds. |
-| `synthetic-connection-drops` | Every month's first request is cut off. The second succeeds. |
+| `synthetic-two-months-fail` | Two months answer 500 every time, so the report says games are missing. Loading takes 14 seconds of retries. |
+| `synthetic-archives-refused` | Every month is refused with the 403 and the text chess.com sends to cloud machines. The site stops at the first month and then asks chess.com nothing for an hour, for any account, unless the visitor presses "Try now". |
+| `synthetic-rate-limited-once` | Every month answers 429 once and then succeeds. Loading takes 24 seconds of retries. |
+| `synthetic-connection-drops` | Every month's first request is cut off. The second succeeds. Loading takes 12 seconds of retries. |
+| `synthetic-never-answers` | Every request is cut off, the profile's included, every time. After 7 seconds of retries the site asks its own server, which answers, so it says chess.com stopped answering, and then asks chess.com nothing for 5 minutes, for any account, unless the visitor presses "Try now". |
 | `synthetic-awkward-archive-1` | A small archive written by hand (`awkward.ts`), full of games that are hard to read: fields missing, result codes the site does not know, clocks with holes, a duplicate, a game that is not the player's, lengths and gaps that sit exactly on the site's thresholds. |
 
-It is used in three places: behind `npm run dev` (at `/mock-api`), in the end-to-end tests (answering for `https://api.chess.com/pub/`), and inside the sample report.
+In development, Chromium sends a request cut off on a connection it has used before once more, at once and by itself, so there `synthetic-connection-drops` loads in about two seconds with no retry. The roadmap lists it.
+
+A first visit to a fixture sends 14 requests to the stand-in for the 300-game fixture, 53 for the 3,000-game one and 196 for the 20,000-game one: the profile, the list of months, and then each month once.
+
+It is used in four places: behind `npm run dev` (at `/mock-api`), in the unit tests (through `tests/support/stand-ins.ts`), in the end-to-end tests (answering for `https://api.chess.com/pub/`), and inside the sample report.
+
+## The stand-in for Lichess
+
+`mock-lichess.ts` is one function from a request to what Lichess would answer: a profile, the export of a player's games (as JSON lines or as PGN, newest first), the steps of signing in, and the profile of whoever a token belongs to. The export obeys every parameter the site sends, and most of the others, and says how fast Lichess would send it: 25 games a second, 30 with a token, 60 when the games are the signed-in player's own. Signing in checks the code verifier against its challenge, takes each code once, and refuses a token it never gave or one that was given up. The stand-in has a clock of its own, which stands still until a test moves it: a game that has begun and not ended is still being played.
+
+What it leaves out is written at the top of `mock-lichess.ts`: it answers no preflight request (the development server answers those itself), it lets a reader have several requests open at once, and it does not hold back the latest moves of a game still being played, as Lichess does.
+
+`lichessPlayers` in `dev-server.ts` lists the accounts it serves in development. Any other name is "not found".
+
+| Account | What happens |
+|---|---|
+| `synthetic-lichess-800-games` | A career of its own: 800 standard games and 23 variant games, all ended within three years. |
+| `synthetic-lichess-3000-games` | The career of `synthetic-player-3000-games`, so the two stand-ins can be compared. |
+| `synthetic-lichess-limited-once` | The first request for games answers 429, and every later one succeeds. The site waits the minute Lichess asks for, then loads. |
+| `synthetic-lichess-rate-limited` | Every request for games answers 429, and the profile still loads. After one minute's wait the site stops, and then asks Lichess nothing for ten minutes, for any account, unless the visitor presses "Try now". |
+| `synthetic-lichess-stream-cut` | The first request for games is cut off after 150 games, halfway through the next one. The site asks again a second later, from the month it had reached, and the second request completes. |
+| `synthetic-lichess-two-playing` | The two newest games are still being played. In development they never end, so their month stays open and is asked for again on the next visit. |
+| `synthetic-lichess-closed` | A closed account. |
+
+The last five are the 309 games of `synthetic-player-300-games` under other names.
+
+In development the stand-in's clock stands at the moment the last of these games ended, on the evening of 8 December 2026, and the development server sends the export a game at a time, at the pace the stand-in names. It is used there (at `/mock-lichess`) and in the unit tests.
+
+In development each stand-in is made once and kept, so a failure that comes "once" comes once while the server runs: start `npm run dev` again to see it again. A pause that the site starts is kept in the browser, and outlasts the server.
 
 ## The sample report
 
 `sample.ts` serves the 3,000-game fixture under the name "Sample Player", which has a space in it and so cannot be a chess.com username. The games are moved forward in whole weeks so that the last one ended within the week before the visit: "Last 3 months" always has games in it, and weekdays and hours stay where they were. Game addresses are not chess.com addresses, so the report draws no link to a game or a profile that does not exist.
+
+`sampleFetch` stands in for `fetch` in the sample report's worker. It answers the site's ordinary chess.com source from the stand-in, on a later turn as a network would, and refuses any other address.
 
 ## Changing a fixture
 
@@ -111,6 +152,6 @@ A change to the generator changes every number the golden files hold. After one:
 1. If the pool or the book changed, run `npm run fixtures:pool` first.
 2. Run `npm run goldens`. It rewrites `tests/characterisation/golden/` from the **old** code's reading of the new fixtures.
 3. Read the diff. It should show the change you made and nothing else.
-4. Run `npx vitest run tests/unit/fixtures/document.test.ts` and correct the figures in this document from what it shows.
+4. Run `npx vitest run tests/unit/fixtures/document.test.ts` and correct the figures in this document from what it shows, and the one in `docs/DATA.md`.
 
 The sample report on the live site changes with the 3,000-game fixture. Say so in the pull request.

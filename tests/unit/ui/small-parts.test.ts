@@ -2,27 +2,32 @@
 // the recent list, the sample's notes and the board in the hero.
 
 import { describe, expect, it } from 'vitest';
+import type { Account } from '../../../src/data/accounts.ts';
 import type { GameRecord, Profile } from '../../../src/core/types.ts';
 import { esc } from '../../../src/ui/esc.ts';
 import { filtersView } from '../../../src/ui/filters-html.ts';
 import { heroBoardHtml } from '../../../src/ui/hero-board.ts';
 import {
+  labelOf,
+  OLD_RECENT_KEY,
   readRecent,
   RECENT_KEEP,
   RECENT_KEY,
   RECENT_SHOWN,
   recentHtml,
-  rememberUser,
+  remember,
+  type Recent,
 } from '../../../src/ui/recent.ts';
-import { sampleBannerHtml, sampleLoadingHtml, sampleLookupHtml } from '../../../src/ui/sample-html.ts';
+import { sampleBannerHtml, sampleLookupHtml } from '../../../src/ui/sample-html.ts';
 import {
   badUsernameHtml,
   loadErrorHtml,
-  loadingHtml,
   lookingUpHtml,
+  PART_MISSING,
+  pageBrokenHtml,
   stoppedHtml,
 } from '../../../src/ui/status-html.ts';
-import { whoHtml } from '../../../src/ui/who-html.ts';
+import { ADD_BUTTON, careerWhoHtml, whoHtml, type WhoAccount } from '../../../src/ui/who-html.ts';
 import { record } from '../../support/records.ts';
 
 const at = (y: number, m: number, d = 15): number => Date.UTC(y, m - 1, d, 12) / 1000;
@@ -61,52 +66,6 @@ describe('the status area', () => {
     expect(lookingUpHtml('<img src=x>')).toContain('Looking up &lt;img src=x&gt;…');
   });
 
-  it('says how far the load has come, in games and in months', () => {
-    const h = loadingHtml({ name: 'Someone', games: 1234, done: 3, total: 12, label: 'Mar 2024', cached: 0 });
-    expect(h).toContain('<h2>Loading games for Someone</h2>');
-    expect(h).toContain('<p><b>1,234</b> games so far · 3 of 12 months · Mar 2024</p>');
-    expect(h).toContain('aria-valuemin="0" aria-valuemax="100" aria-valuenow="25"');
-    expect(h).toContain('<i style="width:25%"></i>');
-    expect(h).toContain('<p>Big histories take a minute; chess.com serves one month per request.</p>');
-    expect(h).toContain('id="cancel"');
-  });
-
-  it('leaves the month out before the first one has arrived', () => {
-    const h = loadingHtml({ name: 'Someone', games: 0, done: 0, total: 12, cached: 0 });
-    expect(h).toContain('<p><b>0</b> games so far · 0 of 12 months</p>');
-    expect(h).toContain('aria-valuenow="0"');
-  });
-
-  it('gives screen readers a whole number and the bar its exact width', () => {
-    const h = loadingHtml({ name: 'Someone', games: 10, done: 1, total: 3, cached: 0 });
-    expect(h).toContain('aria-valuenow="33"');
-    expect(h).toContain(`style="width:${(1 / 3) * 100}%"`);
-  });
-
-  it("says how many months came from the browser's cache, when any did", () => {
-    const h = loadingHtml({
-      name: 'Someone',
-      games: 500,
-      done: 11,
-      total: 12,
-      label: 'Dec 2026',
-      cached: 11,
-    });
-    expect(h).toContain("<p>11 months came from this browser's cache. Big histories take a minute;");
-  });
-
-  it('says "1 months" for a single cached month, as the page always has', () => {
-    // A defect kept on purpose in this step, and listed in the roadmap.
-    const h = loadingHtml({ name: 'Someone', games: 40, done: 1, total: 2, cached: 1 });
-    expect(h).toContain("1 months came from this browser's cache.");
-  });
-
-  it('escapes the name and the month', () => {
-    const h = loadingHtml({ name: 'A&B', games: 1, done: 1, total: 2, label: '<Mar>', cached: 0 });
-    expect(h).toContain('Loading games for A&amp;B');
-    expect(h).toContain(' · &lt;Mar&gt;</p>');
-  });
-
   it('has a sentence for a stopped load, a failed load and a name that is not a username', () => {
     expect(stoppedHtml()).toBe('<p>Stopped. Enter a username to start again.</p>');
     expect(loadErrorHtml('Network error')).toBe(
@@ -115,6 +74,31 @@ describe('the status area', () => {
     expect(badUsernameHtml()).toBe(
       '<div class="err"><p>That doesn\'t look like a chess.com username.</p></div>',
     );
+  });
+
+  it('names the site of a name that is not a username there, and says when an address names no file read here', () => {
+    expect(badUsernameHtml('chess.com')).toBe(badUsernameHtml());
+    expect(badUsernameHtml('lichess')).toBe(
+      '<div class="err"><p>That doesn\'t look like a Lichess username.</p></div>',
+    );
+    expect(badUsernameHtml('file')).toBe(
+      '<div class="err"><p>That address doesn\'t name a file this page has read.</p></div>',
+    );
+  });
+
+  it('says that part of the page did not download, and what to do', () => {
+    expect(PART_MISSING).toBe("Part of this page didn't download. Try again, or reload the page.");
+    expect(loadErrorHtml(PART_MISSING)).toContain(
+      "<b>Couldn't load games.</b> Part of this page didn&#39;t download. Try again, or reload the page.",
+    );
+  });
+
+  it('offers to load the page again when its script never started, at the report that was asked for', () => {
+    expect(pageBrokenHtml()).toBe(
+      '<div class="err"><p><b>This page didn\'t finish loading.</b> Part of it didn\'t download. <a href="">Reload the page</a> to try again.</p></div>',
+    );
+    expect(pageBrokenHtml('u=anna&l=ben')).toContain('<a href="?u=anna&amp;l=ben">Reload the page</a>');
+    expect(pageBrokenHtml('u="><b>')).toContain('<a href="?u=&quot;&gt;&lt;b&gt;">');
   });
 
   it('escapes the reason a load failed', () => {
@@ -151,12 +135,16 @@ describe('whose report it is', () => {
     expect(who({ username: 'SomeOne' }, 'someone', many)).toContain('1,200 games from May 2022 to May 2022');
   });
 
-  it('shows the picture only from an https address, and sends no referrer with it', () => {
+  it("shows the picture only from chess.com's image host, and sends no referrer with it", () => {
     expect(who({ username: 'A', avatar: 'https://images.chesscomfiles.com/a.png' })).toContain(
       '<img src="https://images.chesscomfiles.com/a.png" alt="" referrerpolicy="no-referrer">',
     );
     for (const avatar of [
       'http://images.example/a.png',
+      'https://images.example/a.png',
+      'https://images.chesscomfiles.com.example/a.png',
+      'https://example.com/?https://images.chesscomfiles.com/a.png',
+      'http://images.chesscomfiles.com/a.png',
       'javascript:alert(1)',
       'data:image/png;base64,AAAA',
       '',
@@ -167,13 +155,18 @@ describe('whose report it is', () => {
     }
   });
 
-  it('links to the profile only when the address is on www.chess.com', () => {
+  it('links to the profile only when the address is on www.chess.com or lichess.org, and names the site', () => {
     expect(who({ username: 'A', url: 'https://www.chess.com/member/a' })).toContain(
       '<a class="btn" style="display:inline-flex;align-items:center;text-decoration:none" href="https://www.chess.com/member/a" rel="noopener" target="_blank">Profile on chess.com</a>',
+    );
+    expect(who({ username: 'A', url: 'https://lichess.org/@/a' })).toContain(
+      'href="https://lichess.org/@/a" rel="noopener" target="_blank">Profile on Lichess</a>',
     );
     for (const url of [
       'https://www.chess.com.evil.example/a',
       'http://www.chess.com/member/a',
+      'https://lichess.org.evil.example/@/a',
+      'http://lichess.org/@/a',
       'javascript:alert(1)',
     ])
       expect(who({ username: 'A', url })).not.toContain('<a ');
@@ -190,15 +183,114 @@ describe('whose report it is', () => {
       username: '<u>',
       name: '<i>x</i>',
       title: '"GM"',
-      avatar: 'https://x.example/"><script>',
+      avatar: 'https://images.chesscomfiles.com/"><script>',
       url: 'https://www.chess.com/member/"><script>',
     });
     expect(h).not.toContain('<script>');
     expect(h).not.toContain('<u>');
     expect(h).not.toContain('<i>x</i>');
     expect(h).toContain('<h2><span class="tt">&quot;GM&quot;</span>&lt;u&gt;</h2>');
-    expect(h).toContain('src="https://x.example/&quot;&gt;&lt;script&gt;"');
+    expect(h).toContain('src="https://images.chesscomfiles.com/&quot;&gt;&lt;script&gt;"');
     expect(h).toContain('href="https://www.chess.com/member/&quot;&gt;&lt;script&gt;"');
+  });
+});
+
+describe('whose report it is, when it is a career', () => {
+  const games = [record({ t: at(2022, 5) }), record({ t: at(2024, 1) }), record({ t: at(2026, 12) })];
+  const account = (site: Account['site'], name: string, over: Partial<WhoAccount> = {}): WhoAccount => ({
+    key: `${site}:${name}`,
+    site,
+    name,
+    profile: null,
+    ...over,
+  });
+  const anna = account('chess.com', 'anna', { profile: { username: 'Anna', title: 'FM' } });
+  const ben = account('lichess', 'ben', { profile: { username: 'Ben' } });
+  const pgn = account('file', '0123456789abcdef', { profile: { username: 'Cara' }, file: 'cara.pgn' });
+
+  it('is one account’s report when it has one account, with the button that adds another', () => {
+    expect(careerWhoHtml([anna], games, true)).toBe(whoHtml(anna.profile, 'anna', games, ADD_BUTTON));
+    expect(ADD_BUTTON).toBe(
+      '<button class="btn" type="button" id="add-open" aria-expanded="false">Add an account</button>',
+    );
+  });
+
+  it('offers no account to add to the sample, which is no one’s career', () => {
+    expect(careerWhoHtml([anna], games, false)).toBe(whoHtml(anna.profile, 'anna', games));
+    expect(careerWhoHtml([anna, ben], games, false)).not.toContain('add-open');
+  });
+
+  it('says which file the games of a file came from, in place of the real name', () => {
+    const h = careerWhoHtml([pgn], games, true);
+    expect(h).toContain('<h2>Cara</h2>');
+    expect(h).toContain('<p>From cara.pgn · 3 games from May 2022 to Dec 2026</p>');
+    expect(careerWhoHtml([{ ...pgn, file: undefined }], games, true)).toContain(
+      '<p>From a PGN file · 3 games',
+    );
+  });
+
+  it('names the first account that is on a site, lists every account with a button that takes it out, and counts them', () => {
+    const h = careerWhoHtml([pgn, anna, ben], games, true);
+    expect(h).toContain('<h2><span class="tt">FM</span>Anna</h2>');
+    expect(h).toContain('<p>3 games from May 2022 to Dec 2026, from 3 accounts</p>');
+    expect(
+      [
+        ...h.matchAll(
+          /<li>(.*?) <button type="button" class="drop" data-drop="([^"]+)" aria-label="([^"]+)">Remove<\/button><\/li>/g,
+        ),
+      ].map((m) => m.slice(1)),
+    ).toEqual([
+      ['Cara in cara.pgn', 'file:0123456789abcdef', 'Remove Cara in cara.pgn from this report'],
+      ['Anna on chess.com', 'chess.com:anna', 'Remove Anna on chess.com from this report'],
+      ['Ben on Lichess', 'lichess:ben', 'Remove Ben on Lichess from this report'],
+    ]);
+    expect(h).toContain('id="copy"');
+    expect(h).toContain(ADD_BUTTON);
+  });
+
+  it('offers no fifth account', () => {
+    const four = [anna, ben, pgn, account('lichess', 'dan')];
+    expect(careerWhoHtml(four, games, true)).not.toContain('add-open');
+    expect(careerWhoHtml(four.slice(0, 3), games, true)).toContain('add-open');
+  });
+
+  it('gives each "Remove" a name that holds the word it shows, so that speech input can press it (WCAG 2.5.3, label in name)', () => {
+    const h = careerWhoHtml([account('chess.com', 'anna'), account('lichess', 'ben')], games, true);
+    const buttons = [...h.matchAll(/<button type="button" class="drop"[^>]* aria-label="([^"]+)">([^<]+)</g)];
+    expect(buttons).toHaveLength(2);
+    for (const [, name, shown] of buttons) expect(name.startsWith(shown)).toBe(true);
+  });
+
+  it('lists an account that has nothing in the report, with its "Remove", and counts it, but is not named after it', () => {
+    const nobody = account('chess.com', 'nobody-here', { noGames: true });
+    const h = careerWhoHtml([nobody, ben], games, true);
+    expect(h).toContain('<h2>Ben</h2>');
+    expect(h).toContain('<p>3 games from May 2022 to Dec 2026, from 2 accounts</p>');
+    expect(h).toContain(
+      '<li>nobody-here on chess.com <button type="button" class="drop" data-drop="chess.com:nobody-here" aria-label="Remove nobody-here on chess.com from this report">Remove</button></li>',
+    );
+    // A file with games comes before an account on a site that has none.
+    expect(careerWhoHtml([nobody, pgn], games, true)).toContain('<h2>Cara</h2>');
+    // With nothing but accounts that have none, the first is named, as before.
+    expect(careerWhoHtml([nobody, { ...ben, noGames: true }], games, true)).toContain('<h2>nobody-here</h2>');
+    // Four accounts are four, whatever became of them: no fifth is offered.
+    const four = [nobody, ben, pgn, account('lichess', 'dan', { noGames: true })];
+    expect(careerWhoHtml(four, games, true)).not.toContain('add-open');
+  });
+
+  it('falls back to the name asked for when an account has no profile', () => {
+    const h = careerWhoHtml([account('chess.com', 'anna'), account('lichess', 'ben')], games, true);
+    expect(h).toContain('<h2>anna</h2>');
+    expect(h).toContain('<div class="ph" aria-hidden="true">A</div>');
+    expect(h).toContain('<li>ben on Lichess <button');
+  });
+
+  it('escapes every name, file name and key it is given', () => {
+    const odd = account('file', '"><x>', { profile: { username: '<u>' }, file: '<i>.pgn' });
+    const h = careerWhoHtml([odd, account('lichess', '<b>')], games, true);
+    expect(h).not.toMatch(/<(u|i|b|x)>/);
+    expect(h).toContain('data-drop="file:&quot;&gt;&lt;x&gt;"');
+    expect(h).toContain('&lt;u&gt; in &lt;i&gt;.pgn');
   });
 });
 
@@ -229,6 +321,34 @@ describe('the filter row', () => {
       'blitz Blitz 8',
       'rapid Rapid 2',
       'daily Daily 1',
+    ]);
+  });
+
+  it('offers the kinds Lichess adds in their place among the rest: ultrabullet first, classical before daily', () => {
+    const mixed = [
+      record({ k: 'daily', tc: '1/86400' }),
+      record({ k: 'classical', tc: '1800+20' }),
+      record({ k: 'rapid', tc: '600' }),
+      record({ k: 'blitz', tc: '300' }),
+      record({ k: 'bullet', tc: '60' }),
+      record({ k: 'ultrabullet', tc: '15' }),
+      record({ k: 'ultrabullet', tc: '15' }),
+    ];
+    expect(chips(filtersView(mixed, all).html)).toEqual([
+      'all All 7 checked',
+      'ultrabullet Ultrabullet 2',
+      'bullet Bullet 1',
+      'blitz Blitz 1',
+      'rapid Rapid 1',
+      'classical Classical 1',
+      'daily Daily 1',
+    ]);
+  });
+
+  it('offers no chip for a kind of game it does not know', () => {
+    expect(chips(filtersView([record({ k: 'correspondence' }), record({ k: 'blitz' })], all).html)).toEqual([
+      'all All 2 checked',
+      'blitz Blitz 1',
     ]);
   });
 
@@ -315,31 +435,43 @@ describe('the filter row', () => {
 
 describe('the recent list', () => {
   const store = (
-    held?: string,
+    held: Record<string, string> = {},
   ): {
     getItem: (k: string) => string | null;
     setItem: (k: string, v: string) => void;
     kept: Map<string, string>;
   } => {
-    const kept = new Map<string, string>(held === undefined ? [] : [[RECENT_KEY, held]]);
+    const kept = new Map<string, string>(Object.entries(held));
     return { kept, getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => void kept.set(k, v) };
   };
+  const chess = (name: string): Account => ({ site: 'chess.com', name });
+  const lichess = (name: string): Account => ({ site: 'lichess', name });
+  /** A list of reports of one chess.com account each. */
+  const singles = (...names: string[]): Recent[] => names.map((n) => ({ q: `u=${n}`, label: n }));
+  const holding = (list: unknown): Record<string, string> => ({ [RECENT_KEY]: JSON.stringify(list) });
+  const kept = (s: ReturnType<typeof store>): Recent[] => JSON.parse(s.kept.get(RECENT_KEY)!) as Recent[];
 
-  it('is kept under "ci-users", eight names long, five of them shown', () => {
-    expect([RECENT_KEY, RECENT_KEEP, RECENT_SHOWN]).toEqual(['ci-users', 8, 5]);
+  it('is kept under "ci-careers", eight reports long, five of them shown', () => {
+    expect([RECENT_KEY, RECENT_KEEP, RECENT_SHOWN]).toEqual(['ci-careers', 8, 5]);
   });
 
   it('is empty when nothing is stored', () => {
     expect(readRecent(store())).toEqual([]);
-    expect(readRecent(store(''))).toEqual([]);
+    expect(readRecent(store({ [RECENT_KEY]: '' }))).toEqual([]);
   });
 
   it('is what is stored', () => {
-    expect(readRecent(store('["anna","ben"]'))).toEqual(['anna', 'ben']);
+    const list = [{ q: 'u=anna&l=ben', label: 'anna + ben' }, ...singles('cara')];
+    expect(readRecent(store(holding(list)))).toEqual(list);
+  });
+
+  it('leaves out what is stored that is not a report', () => {
+    const list = [null, 'u=anna', { q: 'u=ben' }, { q: 1, label: 'x' }, { q: 'u=cara', label: 'cara' }];
+    expect(readRecent(store(holding(list)))).toEqual(singles('cara'));
   });
 
   it('is empty when what is stored cannot be read, or storage is blocked', () => {
-    expect(readRecent(store('not json'))).toEqual([]);
+    expect(readRecent(store({ [RECENT_KEY]: 'not json' }))).toEqual([]);
     expect(
       readRecent({
         getItem: () => {
@@ -349,58 +481,107 @@ describe('the recent list', () => {
     ).toEqual([]);
   });
 
-  it('hands on what is stored even when it is not a list, as the page always has', () => {
-    // A defect kept on purpose in this step, and listed in the roadmap: the page then fails.
-    expect(readRecent(store('null'))).toBeNull();
-    expect(readRecent(store('{"a":1}'))).toEqual({ a: 1 });
-    expect(() => rememberUser(store('{"a":1}'), 'anna')).toThrow('list.filter is not a function');
+  it('is empty when what is stored is not a list', () => {
+    // Before step 3 it was handed on as it was, and the page then failed. The roadmap listed it.
+    for (const held of ['null', '{"a":1}', '"anna"', '5']) {
+      expect(readRecent(store({ [RECENT_KEY]: held }))).toEqual([]);
+      expect(readRecent(store({ [OLD_RECENT_KEY]: held }))).toEqual([]);
+    }
+    const s = store({ [RECENT_KEY]: '{"a":1}' });
+    expect(remember(s, [chess('anna')])).toEqual([]);
+    expect(kept(s)).toEqual(singles('anna'));
   });
 
-  it('puts a new name at the front', () => {
-    const s = store('["anna","ben"]');
-    expect(rememberUser(s, 'cara')).toEqual([]);
-    expect(s.kept.get(RECENT_KEY)).toBe('["cara","anna","ben"]');
+  it('is read from the names the page kept under "ci-users" before step 3, while there is no list of its own', () => {
+    const old = { [OLD_RECENT_KEY]: '["anna","ben",3,"cara"]' };
+    expect(readRecent(store(old))).toEqual(singles('anna', 'ben', 'cara'));
+    expect(readRecent(store({ ...old, ...holding(singles('dan')) }))).toEqual(singles('dan'));
+    expect(OLD_RECENT_KEY).toBe('ci-users');
   });
 
-  it('moves a name that is already there to the front, once', () => {
-    const s = store('["anna","ben","cara"]');
-    expect(rememberUser(s, 'ben')).toEqual([]);
-    expect(s.kept.get(RECENT_KEY)).toBe('["ben","anna","cara"]');
+  it('leaves the old list as it is when it writes its own', () => {
+    const s = store({ [OLD_RECENT_KEY]: '["anna","ben"]' });
+    remember(s, [lichess('cara')]);
+    expect(s.kept.get(OLD_RECENT_KEY)).toBe('["anna","ben"]');
+    expect(kept(s)).toEqual([{ q: 'l=cara', label: 'cara' }, ...singles('anna', 'ben')]);
   });
 
-  it('keeps eight names and says which fell off the end', () => {
-    const eight = ['a1', 'b2', 'c3', 'd4', 'e5', 'f6', 'g7', 'h8'];
-    const s = store(JSON.stringify(eight));
-    expect(rememberUser(s, 'new')).toEqual(['h8']);
-    expect(JSON.parse(s.kept.get(RECENT_KEY)!)).toEqual(['new', ...eight.slice(0, 7)]);
+  it('puts a new report at the front, by the query that opens it and the names in it', () => {
+    const s = store(holding(singles('anna', 'ben')));
+    expect(remember(s, [chess('cara'), lichess('dan'), { site: 'file', name: '0123456789abcdef' }])).toEqual(
+      [],
+    );
+    expect(kept(s)).toEqual([
+      { q: 'u=cara&l=dan&p=0123456789abcdef', label: 'cara + dan + PGN file' },
+      ...singles('anna', 'ben'),
+    ]);
+  });
+
+  it('moves a report that is already there to the front, once', () => {
+    const s = store(holding(singles('anna', 'ben', 'cara')));
+    expect(remember(s, [chess('ben')])).toEqual([]);
+    expect(kept(s)).toEqual(singles('ben', 'anna', 'cara'));
+  });
+
+  it('counts the same accounts in another order as another report', () => {
+    const s = store(holding([{ q: 'u=anna&l=ben', label: 'anna + ben' }]));
+    remember(s, [lichess('ben'), chess('anna')]);
+    expect(kept(s).map((r) => r.q)).toEqual(['l=ben&u=anna', 'u=anna&l=ben']);
+  });
+
+  it('keeps eight reports and says which accounts no report on it uses any more', () => {
+    const eight = singles('a1', 'b2', 'c3', 'd4', 'e5', 'f6', 'g7', 'h8');
+    const s = store(holding(eight));
+    expect(remember(s, [chess('new')])).toEqual(['chess.com:h8']);
+    expect(kept(s)).toEqual([...singles('new'), ...eight.slice(0, 7)]);
     // Looking up one of the eight again pushes nobody off.
-    expect(rememberUser(s, 'd4')).toEqual([]);
+    expect(remember(s, [chess('d4')])).toEqual([]);
   });
 
-  it('says every name beyond the eighth fell off, when more than eight were stored', () => {
-    const ten = Array.from({ length: 10 }, (_, i) => `player-${i}`);
-    expect(rememberUser(store(JSON.stringify(ten)), 'new')).toEqual(['player-7', 'player-8', 'player-9']);
+  it('keeps the games of an account that fell off with one report while another report still uses it', () => {
+    const eight = [
+      ...singles('a1', 'b2', 'c3', 'd4', 'e5', 'f6', 'g7'),
+      { q: 'u=a1&l=h8', label: 'a1 + h8' },
+    ];
+    const s = store(holding(eight));
+    expect(remember(s, [chess('new')])).toEqual(['lichess:h8']);
+  });
+
+  it('says every account beyond the eighth report fell off, when more than eight were stored', () => {
+    const ten = singles(...Array.from({ length: 10 }, (_, i) => `player-${i}`));
+    expect(remember(store(holding(ten)), [chess('new')])).toEqual([
+      'chess.com:player-7',
+      'chess.com:player-8',
+      'chess.com:player-9',
+    ]);
   });
 
   it('carries on when storage will not take the list', () => {
-    const s = store('["anna"]');
+    const s = store(holding(singles('anna')));
     s.setItem = () => {
       throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
     };
-    expect(rememberUser(s, 'ben')).toEqual([]);
+    expect(remember(s, [chess('ben')])).toEqual([]);
+  });
+
+  it('names a report by its usernames joined with "+", and a file as "PGN file"', () => {
+    expect(labelOf([chess('anna')])).toBe('anna');
+    expect(labelOf([chess('anna'), lichess('ben'), { site: 'file', name: '0123456789abcdef' }])).toBe(
+      'anna + ben + PGN file',
+    );
   });
 
   it('is shown as buttons, five at most, and as nothing when it is empty', () => {
     expect(recentHtml([])).toBe('');
-    expect(recentHtml(['anna', 'ben'])).toBe(
-      'Recent: <button type="button" data-u="anna">anna</button><button type="button" data-u="ben">ben</button>',
+    expect(recentHtml([{ q: 'u=anna&l=ben', label: 'anna + ben' }, ...singles('cara')])).toBe(
+      'Recent: <button type="button" data-q="u=anna&amp;l=ben">anna + ben</button><button type="button" data-q="u=cara">cara</button>',
     );
-    expect(recentHtml(['a1', 'b2', 'c3', 'd4', 'e5', 'f6', 'g7']).match(/<button/g)).toHaveLength(5);
+    expect(recentHtml(singles('a1', 'b2', 'c3', 'd4', 'e5', 'f6', 'g7')).match(/<button/g)).toHaveLength(5);
   });
 
-  it('escapes a stored name, which anything on this origin could have written', () => {
-    expect(recentHtml(['"><img src=x onerror=1>'])).toBe(
-      'Recent: <button type="button" data-u="&quot;&gt;&lt;img src=x onerror=1&gt;">&quot;&gt;&lt;img src=x onerror=1&gt;</button>',
+  it('escapes a stored report, which anything on this origin could have written', () => {
+    expect(recentHtml([{ q: '"><img src=x onerror=1>', label: '<b>' }])).toBe(
+      'Recent: <button type="button" data-q="&quot;&gt;&lt;img src=x onerror=1&gt;">&lt;b&gt;</button>',
     );
   });
 });
@@ -412,28 +593,9 @@ describe("the sample report's notes", () => {
     expect(sampleLookupHtml()).not.toContain('Looking up');
   });
 
-  it('say while it builds that the games are synthetic and nothing is downloaded', () => {
-    const h = sampleLoadingHtml({
-      name: 'Sample Player',
-      games: 1500,
-      done: 25,
-      total: 50,
-      label: 'Jun 2024',
-      cached: 0,
-    });
-    expect(h).toContain('<h2>Building the sample report</h2>');
-    expect(h).toContain('<p><b>1,500</b> games so far · 25 of 50 months · Jun 2024</p>');
-    expect(h).toContain('aria-valuenow="50"');
-    expect(h).toContain(
-      '<p>These games are synthetic and are written in your browser. Nothing is downloaded from chess.com.</p>',
-    );
-    expect(h).not.toContain('chess.com serves one month per request');
-    expect(h).not.toContain('Sample Player');
-  });
-
   it('say above the report that it is a sample, with the number of games', () => {
     expect(sampleBannerHtml(3000)).toBe(
-      '<p class="warn sample-note" id="sample-note"><b>This is a sample report.</b> Its 3,000 games are synthetic: a generator wrote them, and there is no real player or opponent behind any of them. They are analyzed exactly as a real account\'s games would be. Enter a chess.com username above to see your own.</p>',
+      '<p class="warn sample-note" id="sample-note"><b>This is a sample report.</b> Its 3,000 games are synthetic: a generator wrote them, and there is no real player or opponent behind any of them. They are analyzed exactly as a real account\'s games would be. Enter a chess.com or Lichess username above to see your own.</p>',
     );
   });
 });

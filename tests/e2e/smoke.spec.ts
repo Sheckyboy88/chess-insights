@@ -4,7 +4,18 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { networkInterfaces } from 'node:os';
-import { expect, lose, NEW, note, openReport, PARTS, runEngine, test, USERS } from './support/site.ts';
+import {
+  expect,
+  lose,
+  NEW,
+  note,
+  openReport,
+  PARTS,
+  reportDone,
+  runEngine,
+  test,
+  USERS,
+} from './support/site.ts';
 
 test('a request the stand-ins do not answer never leaves the browser', async ({ browser }, info) => {
   // Which browser this run is in. A machine can hold another build than CI downloads, and a
@@ -58,9 +69,12 @@ test('the home page opens with its own fonts and nothing in the console', async 
   // that ran the script too late would be told here that the page did not finish loading.
   await expect(page.locator('#status')).toBeHidden();
   await expect(page.locator('#go button')).toHaveText('Analyze games');
-  await expect(page.locator('.note.legal')).toContainText('Not affiliated with Chess.com.');
+  // A username is looked up on the site chosen beside it, and a PGN file can be read instead.
+  await expect(page.locator('#site option')).toHaveText(['chess.com', 'Lichess']);
+  await expect(page.locator('#pgn')).toBeAttached();
+  await expect(page.locator('.note.legal')).toContainText('Not affiliated with Chess.com or Lichess.');
   await expect(page.locator('footer')).toContainText(
-    'Chess Insights is not affiliated with or endorsed by Chess.com.',
+    'Chess Insights is not affiliated with or endorsed by Chess.com or Lichess.',
   );
   await page.evaluate(() => document.fonts.ready);
   expect(
@@ -72,6 +86,7 @@ test('the home page opens with its own fonts and nothing in the console', async 
   expect(net.console.filter((l) => /^(error|warning):/.test(l))).toEqual([]);
   expect(net.fonts).toEqual([]);
   expect(net.api.log).toEqual([]);
+  expect(net.lichess.requests).toEqual([]);
   await expect(page.locator('#status')).toBeHidden();
 });
 
@@ -80,7 +95,7 @@ test('the sample report opens and Stockfish checks five of its losses', async ({
   const { page, net } = await visitor();
   await page.goto(NEW);
   await page.locator('.note.sample a').click();
-  await expect(page.locator('#report')).toBeVisible({ timeout: 120_000 });
+  await reportDone(page, 120_000);
   await expect(page.locator('#who h2')).toHaveText('Sample Player');
   await expect(page.locator('#body .card')).toHaveCount(8);
   const started = Date.now();
@@ -88,10 +103,11 @@ test('the sample report opens and Stockfish checks five of its losses', async ({
   note(info, 'engine', `five losses checked in ${Date.now() - started} ms`);
   await expect(page.locator('#eng .eg')).toHaveCount(5);
   expect(net.api.log).toEqual([]);
+  expect(net.lichess.requests).toEqual([]);
   expect(net.console.filter((l) => l.startsWith('error:'))).toEqual([]);
 });
 
-test("a username opens its report, and a second visit reads the browser's cache", async ({
+test('a username opens its report, and a second visit reads the games the browser kept', async ({
   visitor,
 }, info) => {
   const { page, net } = await visitor();
@@ -99,7 +115,7 @@ test("a username opens its report, and a second visit reads the browser's cache"
   await page.goto(NEW);
   await page.locator('#user').fill(user);
   await page.locator('#go button').click();
-  await expect(page.locator('#report')).toBeVisible({ timeout: 120_000 });
+  await reportDone(page, 120_000);
   await expect(page.locator('#who p')).toContainText('300 games from Jan 2026 to Dec 2026');
   expect(page.url()).toBe(`${NEW}?u=${user}`);
   // The profile, the list of months and twelve months.
@@ -107,8 +123,8 @@ test("a username opens its report, and a second visit reads the browser's cache"
 
   await openReport(page, NEW, user);
   const again = net.api.log.slice(14).filter((p) => /\/games\/\d{4}\/\d\d$/.test(p));
-  note(info, 'cache', `${again.length} of 12 months downloaded again on the second visit`);
-  // A browser may refuse the cache to a private window. The site then downloads everything
+  note(info, 'kept', `${again.length} of 12 months downloaded again on the second visit`);
+  // A browser may refuse its database to a private window. The site then downloads everything
   // again, which is what the old page did too. Chromium does not refuse.
   if (page.context().browser()?.browserType().name() === 'chromium')
     expect(again).toEqual([`/pub/player/${user}/games/2026/12`]);
@@ -132,7 +148,7 @@ test('a worker that does not arrive is said to be missing, and "Try again" asks 
   expect(lost.asked).toBe(1);
   expect(net.api.log).toEqual([]);
   await page.locator('#retry').click();
-  await expect(page.locator('#report')).toBeVisible({ timeout: 120_000 });
+  await reportDone(page, 120_000);
   await expect(page.locator('#who h2')).toHaveText(USERS[300]);
   expect(lost.asked).toBe(2);
 });
@@ -150,7 +166,7 @@ test('a script that does not arrive is said to be missing, and the link there lo
   expect(lost.asked).toBe(1);
   expect(net.api.log).toEqual([]);
   await page.locator('#status a').click();
-  await expect(page.locator('#report')).toBeVisible({ timeout: 120_000 });
+  await reportDone(page, 120_000);
   await expect(page.locator('#who h2')).toHaveText(USERS[300]);
   expect(page.url()).toBe(`${NEW}?u=${USERS[300]}`);
   expect(lost.asked).toBe(2);

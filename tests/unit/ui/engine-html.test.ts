@@ -1,6 +1,7 @@
 // The engine check's card: what it says while it runs, when it fails, and about what it found.
 
 import { describe, expect, it } from 'vitest';
+import { family } from '../../../src/core/openings.ts';
 import type { BlunderReport, EngineMove } from '../../../src/core/types.ts';
 import {
   engineErrorHtml,
@@ -25,13 +26,17 @@ const report = (moves: EngineMove[], winning = false): BlunderReport => ({
   winning,
   blunders: moves.filter((m) => m.drop >= 0.3),
 });
-const checked = (an: BlunderReport, over: Partial<CheckedGame> = {}): CheckedGame => ({
-  g: record({ r: 0, c: 'w', t: Date.UTC(2026, 10, 9, 20) / 1000, e: 'Sicilian-Defense-Najdorf-Variation' }),
-  san: Array.from({ length: 80 }, (_, i) => `M${i}`),
-  opp: { username: 'Clever Rook 3313', rating: 1250 },
-  an,
-  ...over,
-});
+/** A checked game, with its opening's family named as the worker names it (host.ts, moves). */
+const checked = (an: BlunderReport, over: Partial<CheckedGame> = {}): CheckedGame => {
+  const c = {
+    g: record({ r: 0, c: 'w', t: Date.UTC(2026, 10, 9, 20) / 1000, e: 'Sicilian-Defense-Najdorf-Variation' }),
+    san: Array.from({ length: 80 }, (_, i) => `M${i}`),
+    opp: { username: 'Clever Rook 3313', rating: 1250 },
+    an,
+    ...over,
+  };
+  return { fam: family(c.g.e), ...c };
+};
 
 describe('an evaluation, as the card writes it', () => {
   it.each([

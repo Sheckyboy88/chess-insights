@@ -1,30 +1,85 @@
 /// <reference lib="webworker" />
-// The worker that loads a real account: it fetches from chess.com's public API,
-// parses each month into compact records and keeps finished months in IndexedDB.
+// The worker that loads real accounts: it asks chess.com and Lichess, reads PGN files, keeps
+// everything in IndexedDB, and writes the report.
 
-import { CHESS_COM_API, sameOriginOnly, sleep, type Net } from '../data/api.ts';
-import { idbCache } from '../data/cache.ts';
+import {
+  CHESS_COM_POLICY,
+  createClient,
+  leaseTurn,
+  LICHESS_POLICY,
+  sleep,
+  type Fetch,
+} from '../data/client.ts';
 import type { ToWorker } from '../data/protocol.ts';
-import { createHost } from './host.ts';
+import { lazyStore, openStore, type IdbEnv } from '../data/store.ts';
+import { createHost, type HostEnv } from './host.ts';
+import { sitesOf } from './sites.ts';
 
 declare const self: DedicatedWorkerGlobalScope;
 
-// In development the site talks to the mock API that the dev server provides, and to nothing else:
-// a request for any other origin is refused here. Cloud machines must not send requests to
-// chess.com, and this makes that the default. A build has no mock, and talks to chess.com.
-const mock = import.meta.env.VITE_API_BASE;
-const api = mock || CHESS_COM_API;
-const cache = idbCache(() => ({ indexedDB: self.indexedDB, IDBKeyRange }));
-const ask: Net['fetch'] = (url, init) => fetch(url, init);
-const request = mock ? sameOriginOnly(ask, self.location.href) : ask;
+/** The browser's fetch: the one place this worker asks the network for anything. */
+const net = (url: string, init: RequestInit): Promise<Response> => fetch(url, init);
+const ask: Fetch = net;
+// Where each site is asked: the site itself, or in development its stand-in, and then nothing
+// but the machine this worker came from (src/worker/sites.ts). A build has no stand-ins.
+const { fetch: request, chessCom, lichess } = sitesOf(ask, self.location.href);
+
+/**
+ * Which site an address is on, by where that site is asked. In development both stand-ins are
+ * on the development server, so the server's own name would put them in one line.
+ */
+const hostOf = (url: string): string => {
+  const href = new URL(url, self.location.href).href;
+  const under = (base: string): boolean => {
+    const b = new URL(base, self.location.href).href;
+    return href === b || href.startsWith(b.endsWith('/') ? b : `${b}/`);
+  };
+  if (under(lichess)) return 'lichess.org';
+  if (under(chessCom)) return 'api.chess.com';
+  return new URL(href).host;
+};
+
+const store = lazyStore(openStore(self as unknown as IdbEnv));
+/** This tab, among the tabs that share the store's lease on each site. */
+const tab = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+const now = (): number => Date.now();
+
+const env: HostEnv = {
+  store,
+  client: createClient({
+    fetch: request,
+    sleep,
+    hostOf,
+    policy: (host) => (host === 'lichess.org' ? LICHESS_POLICY : CHESS_COM_POLICY),
+    // Did the site's own server answer? Then the browser is online, and the trouble is the other site's.
+    probe: () =>
+      net(self.location.href, { method: 'HEAD', cache: 'no-store' }).then(
+        () => true,
+        () => false,
+      ),
+    turn: leaseTurn(store, tab, now, sleep),
+    // To read a Retry-After given as a date.
+    now,
+  }),
+  now,
+  sleep,
+  setTimeout: (fn, ms) => setTimeout(fn, ms),
+  clearTimeout: (id) => clearTimeout(id as ReturnType<typeof setTimeout>),
+  chessCom,
+  lichess,
+  read: (file, start, end) => Promise.resolve(new FileReaderSync().readAsArrayBuffer(file.slice(start, end))),
+};
 
 const handle = createHost(
-  () => ({
-    net: { fetch: request, sleep },
-    cache,
-    api,
-    clock: () => Date.now(),
-  }),
+  () => env,
   (m) => self.postMessage(m),
 );
-self.onmessage = (e: MessageEvent<ToWorker>) => handle(e.data);
+/** The sites a turn is taken on, by the names `hostOf` gives them. */
+const HOSTS = ['api.chess.com', 'lichess.org'];
+self.onmessage = (e: MessageEvent<ToWorker>) => {
+  const m = e.data;
+  if (m.type !== 'gone') return handle(m);
+  // The workers of pages that have closed: a turn one of them holds is given back now.
+  for (const t of m.tabs) if (t !== tab) for (const h of HOSTS) store.release(h, t).catch(() => undefined);
+};
+self.postMessage({ type: 'ready', tab });

@@ -1,10 +1,11 @@
 // Development mode, in a real browser: `npm run dev` serves the fixtures in place of
-// chess.com, and the page asks this machine for everything. Later steps are built in this
-// mode, so it is checked like the rest.
+// chess.com and Lichess, and the page asks this machine for everything. Later steps are built
+// in this mode, so it is checked like the rest.
 
-import { test as base, expect, type Page } from '@playwright/test';
+import { test as base, expect, type Page, type Request } from '@playwright/test';
 import { FIXTURES } from '../../src/fixtures/standard.ts';
 import { DEV } from './support/address.ts';
+import { DB, putStored, storeEntries } from './support/site.ts';
 
 interface Seen {
   /** Every address asked for on the development server, without its origin. */
@@ -41,8 +42,11 @@ const test = base.extend<{ seen: Seen }>({
 });
 
 const mock = (seen: Seen): string[] => seen.here.filter((p) => p.startsWith('/mock-api/'));
+const mockLichess = (seen: Seen): string[] => seen.here.filter((p) => p.startsWith('/mock-lichess/'));
+/** The report, once every game is in: the line above it, which says how far loading has got, has gone. */
 const reportOn = async (page: Page): Promise<void> => {
   await expect(page.locator('#report')).toBeVisible({ timeout: 90_000 });
+  await expect(page.locator('#strip')).toBeHidden({ timeout: 90_000 });
 };
 
 test('a fixture loads from the mock API on this machine, the engine checks it, and nothing asks for chess.com', async ({
@@ -56,24 +60,23 @@ test('a fixture loads from the mock API on this machine, the engine checks it, a
   await expect(page.locator('#who h2')).toHaveText(user);
   await expect(page.locator('#who p')).toContainText('300 games from Jan 2026 to Dec 2026');
   await expect(page.locator('#body .card')).toHaveCount(8);
-  // The profile, the list of months and the twelve months, each asked for once.
+  // The profile, the list of months and the twelve months, each asked for once, newest first.
   const asked = mock(seen).map((p) => p.replace(`/mock-api/pub/player/${user}`, ''));
-  expect(asked.slice(0, 2)).toEqual(['', '/games/archives']);
-  expect(asked.slice(2).sort()).toEqual(
-    Array.from({ length: 12 }, (_, i) => `/games/2026/${String(i + 1).padStart(2, '0')}`),
-  );
+  expect(asked).toEqual([
+    '',
+    '/games/archives',
+    ...Array.from({ length: 12 }, (_, i) => `/games/2026/${String(12 - i).padStart(2, '0')}`),
+  ]);
 
-  // The engine is served from public/engine/, and the moves of the losses come from the mock too.
+  // The engine is served from public/engine/, and the moves of the losses from what the browser
+  // keeps: nothing more is asked of the mock.
   const before = mock(seen).length;
   await page.locator('#eng-n').selectOption('5');
   await page.locator('#eng-go').click();
   await expect(page.locator('#eng .eng-games')).toBeVisible({ timeout: 240_000 });
   await expect(page.locator('#eng .eg')).toHaveCount(5);
   expect(seen.here).toContain('/engine/stockfish-18-lite-single.js');
-  const again = mock(seen).slice(before);
-  expect(again.length).toBeGreaterThan(0);
-  for (const path of again)
-    expect(path).toMatch(new RegExp(`^/mock-api/pub/player/${user}/games/2026/\\d\\d$`));
+  expect(mock(seen).slice(before)).toEqual([]);
   expect(seen.errors).toEqual([]);
 });
 
@@ -88,7 +91,7 @@ test('a name the mock does not know is not found, in the words the site uses for
   expect(mock(seen)).toEqual(['/mock-api/pub/player/nobody-by-this-name']);
 });
 
-test('a month whose address is on another machine is refused before any request is made', async ({
+test("a month is asked for at the mock's own address, whatever the list of months names", async ({
   page,
   seen,
 }) => {
@@ -107,15 +110,14 @@ test('a month whose address is on another machine is refused before any request 
     });
   });
   await page.goto(`${DEV}?u=${user}`);
-  // The page tries a month five times, a little longer apart each time, before it gives it up.
   await reportOn(page);
-  await expect(page.locator('.warn')).toContainText(
-    "Couldn't load 1 month (2026/05), so those games are missing.",
-  );
-  // Eleven months came from the mock. The twelfth was asked of nobody: the worker refused it
-  // itself, so not even an attempt reached the browser's network, where this test would have
-  // seen it and stopped it.
-  expect(mock(seen).filter((p) => /\/games\/2026\/\d\d$/.test(p))).toHaveLength(11);
+  // Before step 3 the page asked for each month at the address the list gave it, and refused
+  // one on another machine. The new page reads only which months the list names, and asks for
+  // each at the account's own address (src/data/chesscom.ts): all twelve came from the mock,
+  // and nothing was asked of chess.com.
+  expect(mock(seen).filter((p) => /\/games\/2026\/\d\d$/.test(p))).toHaveLength(12);
+  expect(mock(seen)).toContain(`/mock-api/pub/player/${user}/games/2026/05`);
+  await expect(page.locator('#report')).not.toContainText("Couldn't load");
   expect(seen.elsewhere).toEqual([]);
 });
 
@@ -126,5 +128,127 @@ test('the sample report is built without asking even the mock API', async ({ pag
   await expect(page.locator('#who h2')).toHaveText('Sample Player');
   await expect(page.locator('#sample-note')).toBeVisible();
   expect(mock(seen)).toEqual([]);
+  expect(seen.errors).toEqual([]);
+});
+
+/**
+ * Keep a month in the browser as the month in progress is kept: open, so that the next visit asks
+ * for it again. In development the worker that loads games reads the machine's own clock, which a
+ * test can set only by routing the worker's script, and from 3 January 2027 that clock has
+ * December 2026, the fixtures' last month, finished: the first visit then keeps it as finished, and
+ * a second visit asks for no month. Until then the month is open already, and this changes nothing.
+ */
+async function keepOpen(page: Page, key: string): Promise<void> {
+  const kept = new Map(await storeEntries(page, DB.now, 'months')).get(key);
+  expect(kept, `the browser keeps ${key}`).toBeTruthy();
+  await putStored(page, 'months', key, { ...(kept as object), done: false });
+}
+
+test('a second visit asks again for the month in progress, the browser revalidates it with If-None-Match and takes a 304, and the report is the same', async ({
+  context,
+}) => {
+  // Nothing is routed in this browser profile, not even to watch (this test does not take `seen`):
+  // Playwright's routing turns the browser's cache off, and with it what this test is about.
+  // Development's own fence keeps the page on this machine (src/worker/sites.ts), and so does the
+  // proxy where nothing listens (playwright.config.ts). The test checks at the end that nothing was
+  // asked of another machine.
+  const asked: Request[] = [];
+  context.on('request', (r) => asked.push(r));
+  const user = FIXTURES[300].user;
+  const fromMock = (from: number): Request[] =>
+    asked.slice(from).filter((r) => new URL(r.url()).pathname.startsWith('/mock-api/'));
+
+  const first = await context.newPage();
+  await first.goto(`${DEV}?u=${user}`);
+  await reportOn(first);
+  const visit = fromMock(0);
+  expect(visit).toHaveLength(14);
+  // Each request is made with `cache: 'no-cache'`, which the browser marks, as the Fetch standard
+  // says, with Cache-Control: max-age=0. It holds nothing yet, so each is an ordinary request,
+  // answered 200 with an ETag.
+  const etags = new Map<string, string>();
+  for (const r of visit) {
+    const sent = await r.allHeaders();
+    expect(sent['cache-control'], r.url()).toBe('max-age=0');
+    expect(sent['if-none-match'], r.url()).toBeUndefined();
+    const answer = (await r.response())!;
+    expect(answer.status(), r.url()).toBe(200);
+    etags.set(r.url(), (await answer.allHeaders()).etag);
+  }
+  await keepOpen(first, `chess.com:${user}|2026/12`);
+
+  // A second visit, in a new tab of the same browser: a tab that brought an account up to date in
+  // the last five minutes does not ask again. The browser's own record of what went over the
+  // network, from Chromium's DevTools protocol, has the status that came back. Playwright, like the
+  // page, is handed what the browser makes of a 304: the copy it kept, with status 200.
+  const second = await context.newPage();
+  const cdp = await context.newCDPSession(second);
+  const wire = new Map<string, { inm?: string; status?: number }>();
+  const exchange = (id: string): { inm?: string; status?: number } =>
+    wire.get(id) ?? wire.set(id, {}).get(id)!;
+  cdp.on('Network.requestWillBeSentExtraInfo', (e) => {
+    exchange(e.requestId).inm = Object.entries(e.headers).find(
+      ([name]) => name.toLowerCase() === 'if-none-match',
+    )?.[1];
+  });
+  cdp.on('Network.responseReceivedExtraInfo', (e) => {
+    exchange(e.requestId).status = e.statusCode;
+  });
+  await cdp.send('Network.enable');
+  const before = asked.length;
+  await second.goto(`${DEV}?u=${user}`);
+  await reportOn(second);
+  const again = fromMock(before);
+  expect(again.map((r) => new URL(r.url()).pathname)).toEqual([
+    `/mock-api/pub/player/${user}`,
+    `/mock-api/pub/player/${user}/games/archives`,
+    `/mock-api/pub/player/${user}/games/2026/12`,
+  ]);
+  for (const r of again) {
+    const etag = etags.get(r.url())!;
+    // The page set no header of its own, so nothing asked chess.com's leave first. The browser
+    // added the ETag it had been given.
+    expect(r.headers()['if-none-match'], r.url()).toBeUndefined();
+    const sent = await r.allHeaders();
+    expect(sent['cache-control'], r.url()).toBe('max-age=0');
+    expect(sent['if-none-match'], r.url()).toBe(etag);
+    // Answered 304, with no body: the body the page read is the copy the browser kept.
+    await expect
+      .poll(() => [...wire.values()].filter((x) => x.inm === etag).map((x) => x.status), { message: r.url() })
+      .toEqual([304]);
+    expect((await r.sizes()).responseBodySize, r.url()).toBe(0);
+    expect((await r.response())!.status(), r.url()).toBe(200);
+  }
+  await expect(second.locator('#who p')).toContainText('300 games from Jan 2026 to Dec 2026');
+  expect(await second.locator('#report').innerText()).toBe(await first.locator('#report').innerText());
+
+  const here = new URL(DEV).origin;
+  const elsewhere = asked
+    .map((r) => r.url())
+    .filter((u) => !/^(data|blob):/.test(u) && new URL(u).origin !== here);
+  expect(elsewhere, 'requests for somewhere other than this machine').toEqual([]);
+});
+
+test('a Lichess stream cut off half way through a game is picked up where it stopped', async ({
+  page,
+  seen,
+}) => {
+  test.setTimeout(180_000);
+  // The development server sends a Lichess export a game at a time, at Lichess's pace, and for
+  // this account drops the connection half way through the 151st game of its first export since
+  // the server started (src/fixtures/dev-server.ts). The browser sees a stream that stops in the
+  // middle of a line with a network error, as it would from Lichess.
+  const user = 'synthetic-lichess-stream-cut';
+  await page.goto(`${DEV}?l=${user}`);
+  await reportOn(page);
+  // The name as the account's profile spells it.
+  await expect(page.locator('#who h2')).toHaveText('Synthetic-Lichess-Stream-Cut');
+  await expect(page.locator('#who p')).toContainText('300 games from Jan 2026 to Dec 2026');
+  const exports = mockLichess(seen).filter((p) => p.startsWith(`/mock-lichess/api/games/user/${user}?`));
+  expect(exports).toHaveLength(2);
+  // The first asked for everything. The second, a second later, for what is older than the
+  // last month that was whole when the stream stopped.
+  expect(new URL(exports[0], DEV).searchParams.has('until')).toBe(false);
+  expect(new URL(exports[1], DEV).searchParams.has('until')).toBe(true);
   expect(seen.errors).toEqual([]);
 });

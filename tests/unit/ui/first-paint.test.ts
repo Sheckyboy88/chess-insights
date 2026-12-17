@@ -5,17 +5,18 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { askedFor } from '../../../src/data/accounts.ts';
 import {
   acceptUsername,
   boot,
   firstPaint,
   holdPage,
-  linkTarget,
   paintLoading,
   paintRecent,
   showStatus,
   takePage,
 } from '../../../src/ui/first-paint.ts';
+import { OLD_RECENT_KEY, RECENT_KEY } from '../../../src/ui/recent.ts';
 import { fillPage } from '../../../tools/page.ts';
 
 const PAGE = fillPage(
@@ -41,7 +42,16 @@ afterEach(() => {
 });
 
 const el = (id: string): HTMLElement => doc.getElementById(id)!;
-const holding = (stored: string | null) => (): Pick<Storage, 'getItem'> => ({ getItem: () => stored });
+/** The browser's storage, holding these values. */
+const holding =
+  (values: Record<string, string> = {}) =>
+  (): Pick<Storage, 'getItem'> => ({ getItem: (k) => values[k] ?? null });
+/** The recent list as the page keeps it: the query that opens each report, and its name. */
+const careers = (...list: [q: string, label: string][]): Record<string, string> => ({
+  [RECENT_KEY]: JSON.stringify(list.map(([q, label]) => ({ q, label }))),
+});
+/** The list of usernames the page kept before step 3. */
+const users = (json: string): Record<string, string> => ({ [OLD_RECENT_KEY]: json });
 /** The page as a visitor sees it: what is folded away, what is hidden, what the status says. */
 const state = (): {
   compact: boolean;
@@ -49,42 +59,70 @@ const state = (): {
   report: boolean;
   status: string | null;
   box: string;
+  site: string;
 } => ({
   compact: el('hero').classList.contains('compact'),
   whatGone: el('what').classList.contains('gone'),
   report: !el('report').hidden,
   status: el('status').hidden ? null : el('status').textContent,
   box: (el('user') as HTMLInputElement).value,
+  site: (el('site') as HTMLSelectElement).value,
 });
-const HOME = { compact: false, whatGone: false, report: false, status: null, box: '' };
+const HOME = { compact: false, whatGone: false, report: false, status: null, box: '', site: 'chess.com' };
+const FILE = '0123456789abcdef';
 
 describe('what the address asks for', () => {
+  const chess = (name: string) => ({ site: 'chess.com', name });
+  const lichess = (name: string) => ({ site: 'lichess', name });
+
   it.each([
     ['', null],
     ['?', null],
-    ['?u=someone', { user: 'someone' }],
-    ['?u=Some%20One', { user: 'Some One' }],
+    ['?u=someone', { career: [chess('someone')] }],
+    ['?u=SomeOne', { career: [chess('someone')] }],
     ['?sample', { sample: true }],
     ['?sample=1', { sample: true }],
     ['?sample=', { sample: true }],
     ['?other=1', null],
   ])('"%s" is %o', (search, target) => {
-    expect(linkTarget(search)).toEqual(target);
+    expect(askedFor(search)).toEqual(target);
   });
 
   it('is the player when the address names a player and the sample', () => {
-    expect(linkTarget('?sample&u=someone')).toEqual({ user: 'someone' });
+    expect(askedFor('?sample&u=someone')).toEqual({ career: [chess('someone')] });
   });
 
   it('is the sample when the player it names is nobody', () => {
-    expect(linkTarget('?u=&sample')).toEqual({ sample: true });
-    expect(linkTarget('?u=')).toBeNull();
+    expect(askedFor('?u=&sample')).toEqual({ sample: true });
+    expect(askedFor('?u=')).toBeNull();
   });
 
   it('reads the names of its parts exactly', () => {
-    expect(linkTarget('?U=someone')).toBeNull();
-    expect(linkTarget('?Sample')).toBeNull();
-    expect(linkTarget('?samples')).toBeNull();
+    expect(askedFor('?U=someone')).toBeNull();
+    expect(askedFor('?L=someone')).toBeNull();
+    expect(askedFor('?Sample')).toBeNull();
+    expect(askedFor('?samples')).toBeNull();
+  });
+
+  it('is a Lichess account under "l", and a file this page has read under "p"', () => {
+    expect(askedFor('?l=Ben_K')).toEqual({ career: [lichess('ben_k')] });
+    expect(askedFor('?l=https%3A%2F%2Flichess.org%2F%40%2FBen_K')).toEqual({ career: [lichess('ben_k')] });
+    expect(askedFor(`?p=${FILE.toUpperCase()}`)).toEqual({ career: [{ site: 'file', name: FILE }] });
+  });
+
+  it('is every account it names, in the order given, each once and four at most', () => {
+    expect(askedFor(`?l=ben&u=anna&p=${FILE}&U=x&u=Anna&l=cara&u=dan`)).toEqual({
+      career: [lichess('ben'), chess('anna'), { site: 'file', name: FILE }, lichess('cara')],
+    });
+    // The same name on two sites is two accounts.
+    expect(askedFor('?u=anna&l=anna')).toEqual({ career: [chess('anna'), lichess('anna')] });
+  });
+
+  it('is the site of the first name that cannot be an account there, whatever else it names', () => {
+    // Before step 3 the address gave the name as it was, and the page then said it was not one.
+    expect(askedFor('?u=Some%20One')).toEqual({ bad: 'chess.com' });
+    expect(askedFor('?u=anna&l=a&u=b')).toEqual({ bad: 'lichess' });
+    expect(askedFor('?p=games.pgn&sample')).toEqual({ bad: 'file' });
   });
 });
 
@@ -98,21 +136,34 @@ describe('the status area', () => {
 });
 
 describe('the recent list under the form', () => {
+  const queries = (): (string | undefined)[] =>
+    [...el('recent').querySelectorAll('button')].map((b) => b.dataset.q);
+
   it('is drawn from what the browser holds', () => {
-    paintRecent(doc, holding('["anna","ben"]')());
+    paintRecent(doc, holding(careers(['u=anna&l=ben', 'anna + ben'], ['u=cara', 'cara']))());
+    expect(el('recent').textContent).toBe('Recent: anna + bencara');
+    expect(queries()).toEqual(['u=anna&l=ben', 'u=cara']);
+  });
+
+  it('is drawn from the list of names the page kept before step 3, while there is no other', () => {
+    paintRecent(doc, holding(users('["anna","ben"]'))());
     expect(el('recent').textContent).toBe('Recent: annaben');
-    expect([...el('recent').querySelectorAll('button')].map((b) => b.dataset.u)).toEqual(['anna', 'ben']);
+    expect(queries()).toEqual(['u=anna', 'u=ben']);
+    // Once the page keeps a list of its own, the old one is not read.
+    paintRecent(doc, holding({ ...users('["anna","ben"]'), ...careers(['l=cara', 'cara']) })());
+    expect(queries()).toEqual(['l=cara']);
   });
 
   it('is empty when the browser holds nothing', () => {
-    paintRecent(doc, holding(null)());
+    paintRecent(doc, holding()());
     expect(el('recent').innerHTML).toBe('');
   });
 });
 
 describe('the start of a lookup', () => {
-  it('folds the hero away, hides the list of what the report holds and the old report, and shows a status', () => {
+  it('folds the hero away, hides the list of what the report holds, the old report and the line above it, and shows a status', () => {
     el('report').hidden = false;
+    el('strip').hidden = false;
     paintLoading(doc, '<h2>Looking up someone…</h2>');
     expect(state()).toEqual({
       compact: true,
@@ -120,7 +171,9 @@ describe('the start of a lookup', () => {
       report: false,
       status: 'Looking up someone…',
       box: '',
+      site: 'chess.com',
     });
+    expect(el('strip').hidden).toBe(true);
   });
 });
 
@@ -150,6 +203,14 @@ describe('a username as it was typed', () => {
       expect((el('user') as HTMLInputElement).value).toBe(typed);
     },
   );
+
+  it('is read as a Lichess username when Lichess is the site, a pasted Lichess address included', () => {
+    expect(acceptUsername(doc, ' https://lichess.org/@/Ben_K ', false, 'lichess')).toBe('ben_k');
+    expect((el('user') as HTMLInputElement).value).toBe('ben_k');
+    // A chess.com address is not a Lichess name.
+    expect(acceptUsername(doc, 'https://www.chess.com/member/SomeOne', false, 'lichess')).toBeNull();
+    expect(el('status').textContent).toBe("That doesn't look like a Lichess username.");
+  });
 });
 
 describe('a username that a link carries, when the app opens the link', () => {
@@ -178,42 +239,105 @@ describe('a username that a link carries, when the app opens the link', () => {
 });
 
 describe('before the first paint', () => {
+  const LOADING = { compact: true, whatGone: true, report: false };
+
   it('leaves the home page as it is, with the recent list filled in', () => {
-    firstPaint(doc, '', holding('["anna"]'));
+    firstPaint(doc, '', holding(careers(['u=anna', 'anna'])));
     expect(state()).toEqual(HOME);
     expect(el('recent').textContent).toBe('Recent: anna');
   });
 
   it('opens a link to a report in its loading state, with the name in the box', () => {
-    firstPaint(doc, '?u=SomeOne', holding(null));
+    firstPaint(doc, '?u=SomeOne', holding());
     expect(state()).toEqual({
-      compact: true,
-      whatGone: true,
-      report: false,
+      ...LOADING,
       status: 'Looking up someone…\u00a0Cancel',
       box: 'someone',
+      site: 'chess.com',
     });
     expect(el('status').querySelector('#cancel')).not.toBeNull();
   });
 
-  it('opens a link to the sample saying that a sample is being built', () => {
-    firstPaint(doc, '?sample', holding(null));
+  it('opens a link to a Lichess account with the name in the box and Lichess chosen', () => {
+    firstPaint(doc, '?l=Ben', holding());
     expect(state()).toEqual({
-      compact: true,
-      whatGone: true,
-      report: false,
-      status: 'Building the sample report…\u00a0Cancel',
-      box: '',
+      ...LOADING,
+      status: 'Looking up ben…\u00a0Cancel',
+      box: 'ben',
+      site: 'lichess',
     });
   });
 
+  it('opens a link to several accounts, or to a file, with the box left empty', () => {
+    // The box takes one name on one site, and a file has none.
+    firstPaint(doc, '?u=anna&l=ben', holding());
+    expect(state()).toEqual({
+      ...LOADING,
+      status: 'Looking up anna + ben…\u00a0Cancel',
+      box: '',
+      site: 'chess.com',
+    });
+    const { window } = new JSDOM(PAGE);
+    doc = window.document;
+    firstPaint(doc, `?p=${FILE}`, holding());
+    expect(state()).toEqual({
+      ...LOADING,
+      status: 'Looking up PGN file…\u00a0Cancel',
+      box: '',
+      site: 'chess.com',
+    });
+  });
+
+  it('opens a link to the sample saying that a sample is being built', () => {
+    firstPaint(doc, '?sample', holding());
+    expect(state()).toEqual({
+      ...LOADING,
+      status: 'Building the sample report…\u00a0Cancel',
+      box: '',
+      site: 'chess.com',
+    });
+  });
+
+  it.each([['?code=abc&state=xyz'], ['?error=access_denied&error_description=No&state=xyz']])(
+    'says that the Lichess sign-in is being looked up on the way back from Lichess: %s',
+    (search) => {
+      firstPaint(doc, search, holding());
+      expect(state()).toEqual({
+        ...LOADING,
+        status: 'Looking up your Lichess sign-in…\u00a0Cancel',
+        box: '',
+        site: 'chess.com',
+      });
+    },
+  );
+
+  it('reads an address with a code but no state as no sign-in', () => {
+    firstPaint(doc, '?code=abc', holding());
+    expect(state()).toEqual(HOME);
+  });
+
+  it.each([['?code=&state=xyz'], ['?error=&state=xyz'], ['?code=abc&state='], ['?code=&error=&state=xyz']])(
+    'reads an address with an empty code, error or state as no sign-in, as the app does: %s',
+    (search) => {
+      firstPaint(doc, search, holding());
+      expect(state()).toEqual(HOME);
+    },
+  );
+
   it('says so when a link carries something that is not a username, and leaves the home page up', () => {
-    firstPaint(doc, '?u=not%20a%20name', holding(null));
+    firstPaint(doc, '?u=not%20a%20name', holding());
     expect(state()).toEqual({ ...HOME, status: "That doesn't look like a chess.com username." });
   });
 
+  it('says so, by the site, when a link carries a Lichess name or a file that cannot be one', () => {
+    firstPaint(doc, '?u=anna&l=a', holding());
+    expect(state()).toEqual({ ...HOME, status: "That doesn't look like a Lichess username." });
+    firstPaint(doc, '?p=games.pgn', holding());
+    expect(state()).toEqual({ ...HOME, status: "That address doesn't name a file this page has read." });
+  });
+
   it('never puts what a link carries into the page as markup', () => {
-    firstPaint(doc, '?u=%3Cimg%20src%3Dx%20onerror%3Dalert(1)%3E', holding(null));
+    firstPaint(doc, '?u=%3Cimg%20src%3Dx%20onerror%3Dalert(1)%3E', holding());
     expect(doc.querySelector('img')).toBeNull();
     expect(state().status).toBe("That doesn't look like a chess.com username.");
   });
@@ -226,10 +350,12 @@ describe('before the first paint', () => {
     expect(state().status).toBe('Looking up someone…\u00a0Cancel');
   });
 
-  it('stops, as the page always has, when what is stored under "ci-users" is not a list', () => {
-    // A defect kept on purpose in this step, and listed in the roadmap.
-    expect(() => firstPaint(doc, '?u=someone', holding('null'))).toThrow(TypeError);
-    expect(state()).toEqual(HOME);
+  it('opens the link all the same, with no recent list, when what is stored under "ci-users" is not a list', () => {
+    // Before step 3 painting stopped there, as the page always had, and the roadmap listed it.
+    // The recent list now reads such a value as an empty list.
+    firstPaint(doc, '?u=someone', holding(users('null')));
+    expect(el('recent').innerHTML).toBe('');
+    expect(state().status).toBe('Looking up someone…\u00a0Cancel');
   });
 });
 
@@ -281,8 +407,9 @@ describe('the page, until the app is there to take it', () => {
       report: false,
       status: LOOKING('someone'),
       box: 'someone',
+      site: 'chess.com',
     });
-    expect(takePage(doc)).toEqual({ user: 'someone' });
+    expect(takePage(doc)).toEqual({ q: 'u=someone' });
   });
 
   it('keeps the last name when several are submitted', () => {
@@ -290,7 +417,15 @@ describe('the page, until the app is there to take it', () => {
     submit('anna');
     submit('ben');
     expect(state().status).toBe(LOOKING('ben'));
-    expect(takePage(doc)).toEqual({ user: 'ben' });
+    expect(takePage(doc)).toEqual({ q: 'u=ben' });
+  });
+
+  it('keeps a Lichess name when Lichess is the site chosen', () => {
+    hold();
+    (el('site') as HTMLSelectElement).value = 'lichess';
+    expect(submit('https://lichess.org/@/Ben')).toBe(false);
+    expect(state().status).toBe(LOOKING('ben'));
+    expect(takePage(doc)).toEqual({ q: 'l=ben' });
   });
 
   it('keeps nothing that is not a username, and says so', () => {
@@ -308,36 +443,49 @@ describe('the page, until the app is there to take it', () => {
     hold();
     submit('anna');
     submit('two words');
-    expect(takePage(doc)).toEqual({ user: 'anna' });
+    expect(takePage(doc)).toEqual({ q: 'u=anna' });
   });
 
-  it('keeps a name pressed in the recent list, as it keeps one that is submitted', () => {
-    paintRecent(doc, holding('["anna","ben"]')());
+  it('keeps a report pressed in the recent list, as it keeps a name that is submitted', () => {
+    paintRecent(doc, holding(careers(['u=anna', 'anna'], ['u=ben&l=cara', 'ben + cara']))());
     hold();
-    press('#recent [data-u="ben"]');
+    press('#recent [data-q="u=ben&l=cara"]');
+    // The box is left as it is: a report on the list can be several accounts.
     expect(state()).toEqual({
       compact: true,
       whatGone: true,
       report: false,
-      status: LOOKING('ben'),
-      box: 'ben',
+      status: LOOKING('ben + cara'),
+      box: '',
+      site: 'chess.com',
     });
-    expect(takePage(doc)).toEqual({ user: 'ben' });
+    expect(takePage(doc)).toEqual({ q: 'u=ben&l=cara' });
   });
 
   it('does nothing when something that asks for nothing is pressed', () => {
-    paintRecent(doc, holding('["anna"]')());
+    paintRecent(doc, holding(careers(['u=anna', 'anna'], ['nonsense', 'nobody']))());
     hold();
     press('h1');
     press('#recent');
     press('.note.sample a');
+    // A report on the list whose query names no account.
+    press('#recent [data-q="nonsense"]');
     expect(state()).toEqual(HOME);
+    expect(takePage(doc)).toBeNull();
+  });
+
+  it('says so when a report on the list names an account that cannot be one, as the app does, and keeps nothing', () => {
+    // Anything on this site's origin can write the list.
+    paintRecent(doc, holding(careers(['l=a', 'a']))());
+    hold();
+    press('#recent [data-q="l=a"]');
+    expect(state()).toEqual({ ...HOME, status: "That doesn't look like a Lichess username." });
     expect(takePage(doc)).toBeNull();
   });
 
   it('stops a link that opened in its loading state when "Cancel" is pressed, and tells the app so', () => {
     hold();
-    firstPaint(doc, '?u=someone', holding(null));
+    firstPaint(doc, '?u=someone', holding());
     expect(state().status).toBe(LOOKING('someone'));
     press('#cancel');
     // As the page looks after any lookup is stopped: folded away, with the name still in the box.
@@ -347,6 +495,7 @@ describe('the page, until the app is there to take it', () => {
       report: false,
       status: STOPPED,
       box: 'someone',
+      site: 'chess.com',
     });
     expect(form().dataset.held).toBe('');
     expect(takePage(doc)).toEqual({ stopped: true });
@@ -354,7 +503,7 @@ describe('the page, until the app is there to take it', () => {
 
   it('stops a link to the sample in the same way', () => {
     hold();
-    firstPaint(doc, '?sample', holding(null));
+    firstPaint(doc, '?sample', holding());
     press('#cancel');
     expect(state().status).toBe(STOPPED);
     expect(takePage(doc)).toEqual({ stopped: true });
@@ -370,26 +519,26 @@ describe('the page, until the app is there to take it', () => {
 
   it('keeps a name that is asked for after "Cancel"', () => {
     hold();
-    firstPaint(doc, '?u=someone', holding(null));
+    firstPaint(doc, '?u=someone', holding());
     press('#cancel');
     submit('another');
     expect(state().status).toBe(LOOKING('another'));
-    expect(takePage(doc)).toEqual({ user: 'another' });
+    expect(takePage(doc)).toEqual({ q: 'u=another' });
   });
 
   it('is handed over whole: the app finds what was asked once, and the page is no longer held', () => {
-    paintRecent(doc, holding('["anna"]')());
+    paintRecent(doc, holding(careers(['u=anna', 'anna']))());
     hold();
     submit('someone');
-    expect(form().dataset.held).toBe('someone');
-    expect(takePage(doc)).toEqual({ user: 'someone' });
+    expect(form().dataset.held).toBe('u=someone');
+    expect(takePage(doc)).toEqual({ q: 'u=someone' });
     expect(form().onsubmit).toBeNull();
     expect(doc.onclick).toBeNull();
     expect(form().hasAttribute('data-held')).toBe(false);
     expect(takePage(doc)).toBeNull();
     // From here the page is the app's: these lines stand aside.
     expect(submit('another')).toBe(true);
-    press('#recent [data-u="anna"]');
+    press('#recent [data-q="u=anna"]');
     press('#cancel');
     expect(state()).toEqual({
       compact: true,
@@ -397,6 +546,7 @@ describe('the page, until the app is there to take it', () => {
       report: false,
       status: LOOKING('someone'),
       box: 'another',
+      site: 'chess.com',
     });
     expect(takePage(doc)).toBeNull();
   });
@@ -420,10 +570,17 @@ describe('the page, until the app is there to take it', () => {
 
   it('says so in place of "Looking up" on a link to a report whose script never came', () => {
     const loaded = hold();
-    firstPaint(doc, '?u=someone', holding(null));
+    firstPaint(doc, '?u=someone', holding());
     expect(state().status).toBe(LOOKING('someone'));
     loaded();
-    expect(state()).toEqual({ compact: true, whatGone: true, report: false, status: BROKEN, box: 'someone' });
+    expect(state()).toEqual({
+      compact: true,
+      whatGone: true,
+      report: false,
+      status: BROKEN,
+      box: 'someone',
+      site: 'chess.com',
+    });
     // The page's own address already carries the name.
     expect(reload()).toBe('');
   });
@@ -457,19 +614,31 @@ describe('the page, until the app is there to take it', () => {
       report: false,
       status: BROKEN,
       box: ' SomeOne',
+      site: 'chess.com',
     });
     expect(form().dataset.held).toBeUndefined();
     // The link opens the name, so that it is not typed twice.
     expect(reload()).toBe('?u=someone');
+    // On the site chosen.
+    (el('site') as HTMLSelectElement).value = 'lichess';
+    submit('Ben');
+    expect(reload()).toBe('?l=ben');
   });
 
-  it('says so under the form when a recent name is pressed after that, with a link that opens it', () => {
-    paintRecent(doc, holding('["anna","ben"]')());
+  it('says so under the form when a recent report is pressed after that, with a link that opens it', () => {
+    paintRecent(doc, holding(careers(['u=anna', 'anna'], ['u=ben&l=cara', 'ben + cara']))());
     const loaded = hold();
     loaded();
-    press('#recent [data-u="ben"]');
-    expect(state()).toEqual({ compact: true, whatGone: true, report: false, status: BROKEN, box: '' });
-    expect(reload()).toBe('?u=ben');
+    press('#recent [data-q="u=ben&l=cara"]');
+    expect(state()).toEqual({
+      compact: true,
+      whatGone: true,
+      report: false,
+      status: BROKEN,
+      box: '',
+      site: 'chess.com',
+    });
+    expect(reload()).toBe('?u=ben&l=cara');
   });
 
   it('offers the page as it is when what was submitted after that is not a username', () => {
@@ -492,20 +661,21 @@ describe('the page, until the app is there to take it', () => {
     it('opens a link in its loading state and holds the page', () => {
       const w = win();
       (w.win.location as { search: string }).search = '?u=SomeOne';
-      boot(doc, w.win, holding('["anna"]'));
+      boot(doc, w.win, holding(careers(['u=anna', 'anna'])));
       expect(state().status).toBe(LOOKING('someone'));
       expect(el('recent').textContent).toBe('Recent: anna');
       expect(submit('ben')).toBe(false);
-      expect(takePage(doc)).toEqual({ user: 'ben' });
+      expect(takePage(doc)).toEqual({ q: 'u=ben' });
     });
 
-    it('holds the page even when painting stops on what the browser has stored', () => {
-      // What is stored under "ci-users" is not a list. Painting stops there, as the page always
-      // has (the roadmap lists it). The page must be held before that, or a name submitted
-      // while the script is on its way would be sent off by the browser, and a script that
-      // never came would never be said.
+    it('holds the page even when painting stops', () => {
+      // The page must be held before it is painted, or a name submitted while the script is on
+      // its way would be sent off by the browser, and a script that never came would never be
+      // said. Before step 3 what the browser stored could make painting stop; nothing stored
+      // can now, so a page whose recent list is missing stands in for a paint that stops.
+      el('recent').remove();
       const w = win();
-      expect(() => boot(doc, w.win, holding('null'))).toThrow(TypeError);
+      expect(() => boot(doc, w.win, holding())).toThrow(TypeError);
       expect(submit('someone')).toBe(false);
       expect(state().status).toBe(LOOKING('someone'));
       w.loaded();

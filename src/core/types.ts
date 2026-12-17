@@ -70,7 +70,7 @@ export interface GameRecord {
   r: Result;
   /** How it ended: the loser's result code, or the player's own for a draw. */
   m: string;
-  /** Time class: bullet, blitz, rapid or daily. */
+  /** Time class: bullet, blitz, rapid or daily, and from Lichess also ultrabullet or classical. */
   k: string;
   /** Time control as chess.com writes it: "300", "180+2", "1/86400". */
   tc: string;
@@ -91,6 +91,37 @@ export interface GameRecord {
    * their moves 10, 20 and 30, the opponent's after theirs, then each side's last reading.
    */
   ck: number[];
+}
+
+/** Where a game was played: chess.com, Lichess, or a file that does not say. */
+export type Site = 'chess.com' | 'lichess' | 'file';
+
+/**
+ * What is kept of a game besides its compact record: what the report does not read on every
+ * redraw. It is stored apart from the records, so that drawing a report reads only the records.
+ * Like the record, the short names are the stored format.
+ */
+export interface GameDetail {
+  /** The game's address: the record's `u`, which pairs the two. */
+  u: string;
+  /** Where it was played. */
+  site: Site;
+  /** The opponent's name as the site writes it. '' when it is not known. */
+  o: string;
+  /** Every move, in chess.com's move code (tcn), castling as the king's move of two squares. '' when the moves could not be read. */
+  mv: string;
+  /** The clock after each ply in tenths of a second, -1 where there is no reading. Empty when the game has no clock readings at all. */
+  cl: number[];
+  /** The final position, as FEN. '' when it is not known. */
+  f: string;
+  /** The start position, as FEN, when it is not the usual one. */
+  sf?: string;
+  /** Accuracy scores, the player's and the opponent's, where the site gives them. */
+  ac?: [number, number];
+  /** How it ended for White and for Black, in chess.com's result codes ("win", "checkmated", "agreed", ...). */
+  rs: [string, string];
+  /** The opening: chess.com's opening address, or the opening's code and name ("B90 Sicilian Defense: Najdorf Variation"). '' when none. */
+  op: string;
 }
 
 /** A game with its place in a sitting. */
@@ -182,6 +213,8 @@ export interface RatingStats {
   nowT: number;
   n: number;
   years: Map<number, number>;
+  /** Set only when the games come from more than one site: the one whose rating this is (see the `pool` argument of `stats`). */
+  site?: 'chess.com' | 'Lichess' | 'file';
 }
 
 export interface TiltStats {

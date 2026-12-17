@@ -91,6 +91,46 @@ describe('the rating scale', () => {
     expect(labels.every((v) => v % step === 0)).toBe(true);
   });
 
+  it.each([
+    [0, 6000, 2000],
+    [-8499, 9999, 5000],
+    [1500, 99_999_999, 20_000_000],
+  ])('from %d to %d, further apart than any two ratings, is marked every %d', (lo, hi, step) => {
+    const labels = gridLabels(
+      ratingChart(rating({ months: [month(2026, 1, lo, hi, hi)], peak: { v: hi, t: at(2026, 1) } }), 600)
+        .markup,
+    );
+    expect(labels[1] - labels[0]).toBe(step);
+    expect(labels[0]).toBeLessThanOrEqual(lo);
+    expect(labels.at(-1)).toBeGreaterThanOrEqual(hi);
+  });
+
+  it('draws no more than eight lines across, however far apart the ratings are', () => {
+    // From the security review: a file's rating of 99,999,999 beside one of 1,500 drew 110,000
+    // lines, and one of 99,999,999,999 built markup until the engine refused it.
+    for (const top of [2500, 5001, 99_999, 99_999_999, 99_999_999_999, Number.MAX_VALUE / 2]) {
+      const R = rating({
+        months: [month(2020, 1, 1500, 1500, 1500), month(2020, 2, top, top, top)],
+        peak: { v: top, t: at(2020, 2) },
+        now: top,
+      });
+      const { markup } = ratingChart(R, 600);
+      expect((markup.match(/stroke="var\(--line\)"/g) ?? []).length, String(top)).toBeLessThanOrEqual(8);
+    }
+  });
+
+  it('draws nothing, not even the surface the pointer moves over, for ratings that are not numbers', () => {
+    for (const [lo, hi] of [
+      [1500, Infinity],
+      [-Infinity, 1500],
+      [NaN, 1500],
+      [1500, Number.MAX_VALUE],
+    ]) {
+      const R = rating({ months: [month(2026, 1, lo, hi, 1500)], peak: { v: 1500, t: at(2026, 1) } });
+      expect(ratingChart(R, 600).markup, `${lo} to ${hi}`).toBe('');
+    }
+  });
+
   it('gives a rating that never moved a span of 50 to sit in', () => {
     expect(
       gridLabels(
@@ -169,6 +209,22 @@ describe('the years along the bottom', () => {
     expect(yearLabels(ratingChart(years(2010, 2026), 390).markup)).toEqual([2010, 2015, 2020, 2025]);
   });
 
+  it('fall back to every tenth year, as the old page did, for a career of up to two centuries', () => {
+    // An archive can hold a game dated 1970 (a time of 0). On a phone the old page marked every
+    // tenth year, more than the width has room for, and so does this page.
+    expect(yearLabels(ratingChart(years(1970, 2026), 390).markup)).toEqual([
+      1970, 1980, 1990, 2000, 2010, 2020,
+    ]);
+    expect(yearLabels(ratingChart(years(1827, 2026), 390).markup)).toHaveLength(20);
+  });
+
+  it('thin out to round steps for a career that spans centuries, as the dates in a file can', () => {
+    expect(yearLabels(ratingChart(years(1000, 2026), 600).markup)).toEqual([
+      1000, 1200, 1400, 1600, 1800, 2000,
+    ]);
+    expect(yearLabels(ratingChart(years(1000, 2026), 390).markup)).toEqual([1000, 1500, 2000]);
+  });
+
   it('are all marked when there is room', () => {
     expect(yearLabels(ratingChart(years(2022, 2026), 600).markup)).toEqual([2022, 2023, 2024, 2025, 2026]);
   });
@@ -207,6 +263,14 @@ describe('the peak and the present', () => {
     expect(c.markup).toContain(
       'text-anchor="start" style="fill:var(--ink);font-weight:600">Peak 1020</text>',
     );
+  });
+
+  it('says the peak is the peak so far while games are still arriving, and draws the rest as it is', () => {
+    const whole = ratingChart(three(), 600);
+    const soFar = ratingChart(three(), 600, true);
+    expect(soFar.markup).toContain('>Peak so far: 1300</text>');
+    expect(whole.markup).not.toContain('so far');
+    expect(soFar.markup.replace('>Peak so far: 1300<', '>Peak 1300<')).toBe(whole.markup);
   });
 });
 

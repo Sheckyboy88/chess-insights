@@ -1,7 +1,7 @@
 // The numbers behind the report, on small sets of games where every answer can be counted by hand.
 
 import { describe, expect, it } from 'vitest';
-import { stats } from '../../../src/core/stats.ts';
+import { filePool, stats, type RatingPool } from '../../../src/core/stats.ts';
 import type { Agg, Result, SessionGame } from '../../../src/core/types.ts';
 import { placed } from '../../support/records.ts';
 
@@ -313,5 +313,82 @@ describe('the rating', () => {
     const S = stats([rated(at(2026, 1, 1), 0), rated(at(2026, 1, 2), 900)]);
     expect(S.rating!.n).toBe(1);
     expect(stats([rated(at(2026, 1, 1), 0)]).rating).toBeNull();
+  });
+});
+
+describe('the rating of a career on more than one site', () => {
+  // Two sites rate on two scales, so one line never joins them. The pool says whose rating a
+  // game carries; here it is read off the game's address, as a file's games are.
+  const at = (d: number): number => Date.UTC(2026, 0, d, 12) / 1000;
+  const on = (site: 'c' | 'l', d: number, me: number, k = 'blitz'): SessionGame =>
+    placed({
+      t: at(d),
+      me,
+      k,
+      u: site === 'c' ? `https://www.chess.com/game/live/${d}` : `https://lichess.org/g${d}`,
+    });
+  const pool = (g: SessionGame): RatingPool => filePool(g.u);
+
+  it('is the rating of the site with the most rated games of the time class, and says which', () => {
+    const games = [on('l', 1, 1900), on('c', 2, 1200), on('l', 3, 1910), on('c', 4, 1210), on('c', 5, 1190)];
+    const R = stats(games, null, pool).rating!;
+    expect(R).toMatchObject({ site: 'chess.com', n: 3, now: 1190, peak: { v: 1210, t: at(4) } });
+    expect(R.months).toEqual([{ key: 2026 * 12, lo: 1190, hi: 1210, close: 1190, n: 3 }]);
+  });
+
+  it('goes to the site of the oldest such game when two sites have as many', () => {
+    const games = [on('l', 1, 1900), on('c', 2, 1200), on('c', 3, 1210), on('l', 4, 1910)];
+    expect(stats(games, null, pool).rating).toMatchObject({ site: 'Lichess', n: 2, now: 1910 });
+  });
+
+  it('counts only the games of the time class that have a rating', () => {
+    const games = [
+      on('c', 1, 1200),
+      on('c', 2, 1210),
+      on('l', 3, 0),
+      on('l', 4, 0),
+      on('l', 5, 0),
+      on('l', 6, 1500, 'rapid'),
+      on('l', 7, 1510, 'rapid'),
+      on('l', 8, 1900),
+    ];
+    expect(stats(games, { cls: 'blitz', tc: 'all' }, pool).rating).toMatchObject({ site: 'chess.com', n: 2 });
+    // The rapid games are all on Lichess: one site, so none is named.
+    const rapid = stats(games, { cls: 'rapid', tc: 'all' }, pool).rating!;
+    expect(rapid).toMatchObject({ cls: 'rapid', n: 2, now: 1510 });
+    expect(rapid.site).toBeUndefined();
+  });
+
+  it('is what it was before careers could span sites when the games are from one', () => {
+    const games = [on('c', 1, 1200), on('c', 2, 1210), on('c', 3, 1190)];
+    const R = stats(games, null, pool).rating!;
+    expect(R).toEqual(stats(games).rating);
+    expect('site' in R).toBe(false);
+  });
+
+  it('leaves the rest of the numbers alone: only the rating is one site’s', () => {
+    const games = [on('l', 1, 1900), on('c', 2, 1200), on('c', 3, 1210)];
+    const pooled = stats(games, null, pool);
+    const plain = stats(games);
+    expect({ ...pooled, rating: null }).toEqual({ ...plain, rating: null });
+  });
+});
+
+describe('the pool of a game read from a PGN file', () => {
+  it.each([
+    ['https://www.chess.com/game/live/123', 'chess.com'],
+    ['http://chess.com/game/daily/1', 'chess.com'],
+    ['https://WWW.Chess.com/game/live/1', 'chess.com'],
+    ['https://lichess.org/abcdEFGH', 'Lichess'],
+    ['https://en.lichess.org/abcdEFGH', 'Lichess'],
+    ['https://chess.com.example/game/1', 'file'],
+    ['https://notchess.com/game/1', 'file'],
+    ['https://lichess.org.example/abc', 'file'],
+    ['https://example.com/?from=https://lichess.org/abc', 'file'],
+    ['www.chess.com/game/live/1', 'file'],
+    ['file:0123456789abcdef#12', 'file'],
+    ['', 'file'],
+  ])('of a game at "%s" is %s', (u, want) => {
+    expect(filePool(u)).toBe(want);
   });
 });

@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { download, json, standardPlayer } from '../support/archives.ts';
 import { newProfile } from '../support/browser.ts';
-import { openNew, openOld, snapshot, Twin, ui, SITE, type Side, type Visit } from '../support/twin.ts';
+import { busy, openNew, openOld, snapshot, Twin, ui, SITE, type Side, type Visit } from '../support/twin.ts';
 
 const U300 = 'synthetic-player-300-games';
 const U3000 = 'synthetic-player-3000-games';
@@ -15,45 +15,82 @@ const options = (t: Twin, selector: string): string[] =>
 const chips = (t: Twin): string[] =>
   [...t.old.doc.querySelectorAll<HTMLElement>('#filters [data-cls]')].map((b) => b.dataset.cls!);
 
-/** Go through every control of the filter bar: each class, and within it each control and each period. */
-async function walk(t: Twin): Promise<{ steps: number; empty: number }> {
+/**
+ * The clock card of games with no time control, which neither page has a clock for. The old page
+ * said of them that daily games have no clock. The new page says that only of daily games (step 3,
+ * from its review), and synthetic-awkward-archive-1 has a blitz game whose time control is
+ * missing. Under the control "" the two pages differ in that one line of the report.
+ */
+const NO_CLOCK = {
+  now: '<p class="empty">No clock data for this selection.</p>',
+  before: '<p class="empty">No clock data for this selection (daily games have no clock).</p>',
+};
+
+/**
+ * Do the same thing to both pages and compare them, as `t.act` does. Under the control "" the
+ * report is compared with the new page's clock card read as the old page's words (NO_CLOCK), and
+ * everything else in it as it is. Whether the clock card was read so.
+ */
+async function act(t: Twin, what: string, f: (s: Side) => void): Promise<boolean> {
+  await t.both(what, f);
+  for (const side of [t.old, t.neu]) expect(busy(side), `${what}: the ${side.kind} page is busy`).toBe(false);
+  if (t.old.doc.querySelector<HTMLSelectElement>('#f-tc')?.value !== '') {
+    t.compare(what);
+    return false;
+  }
+  t.compare(what, {
+    report: 'Compared below, with the clock card of games with no time control as the old words.',
+  });
+  const [o, n] = [snapshot(t.old).report, snapshot(t.neu).report];
+  expect(
+    n.map((line) => (line === NO_CLOCK.now ? NO_CLOCK.before : line)),
+    `${what}: the report`,
+  ).toEqual(o);
+  return n.includes(NO_CLOCK.now);
+}
+
+/**
+ * Go through every control of the filter bar: each class, and within it each control and each
+ * period. `noClock` counts the settings at which the clock card was read as the old words.
+ */
+async function walk(t: Twin): Promise<{ steps: number; empty: number; noClock: number }> {
   let steps = 0;
   let empty = 0;
-  const did = (): void => {
+  let noClock = 0;
+  const did = (read: boolean): void => {
     steps++;
     if (t.has('#body > .empty')) empty++;
+    if (read) noClock++;
   };
   for (const cls of chips(t)) {
-    await t.act(`class ${cls}`, (s) => ui.click(s, `[data-cls="${cls}"]`));
-    did();
-    for (const tc of options(t, '#f-tc')) {
-      await t.act(`class ${cls}, control ${tc}`, (s) => ui.choose(s, '#f-tc', tc));
-      did();
-    }
+    did(await act(t, `class ${cls}`, (s) => ui.click(s, `[data-cls="${cls}"]`)));
+    for (const tc of options(t, '#f-tc'))
+      did(await act(t, `class ${cls}, control ${tc}`, (s) => ui.choose(s, '#f-tc', tc)));
     for (const per of options(t, '#f-per')) {
-      await t.act(`class ${cls}, period ${per}`, (s) => ui.choose(s, '#f-per', per));
-      did();
+      did(await act(t, `class ${cls}, period ${per}`, (s) => ui.choose(s, '#f-per', per)));
       if (per === '3m' || per === '12m') {
-        await t.act(`class ${cls}, period ${per}, rated only`, (s) => ui.check(s, '#f-rated', true));
-        did();
-        await t.act(`class ${cls}, period ${per}, rated or not`, (s) => ui.check(s, '#f-rated', false));
-        did();
+        did(await act(t, `class ${cls}, period ${per}, rated only`, (s) => ui.check(s, '#f-rated', true)));
+        did(await act(t, `class ${cls}, period ${per}, rated or not`, (s) => ui.check(s, '#f-rated', false)));
       }
     }
     // Leave the last control and the last period chosen, so that the next class starts from them.
   }
-  return { steps, empty };
+  return { steps, empty, noClock };
 }
 
 describe('the filters', () => {
   it.each([[U300], [U3000], [AWKWARD]])('give the same report at every setting, for %s', async (user) => {
     const t = await Twin.open({ url: `${SITE}?u=${user}` });
     await t.finish();
-    const { steps, empty } = await walk(t);
+    const asked = [t.old.net.log.length, t.neu.net.log.length];
+    const { steps, empty, noClock } = await walk(t);
     expect(steps).toBeGreaterThan(40);
     // Some settings leave no games at all, and the page has to say so.
     expect(empty).toBeGreaterThan(0);
-    expect(t.old.net.log.length).toBeLessThan(60);
+    // Only the archive with a game of no time control reaches the clock card the pages word differently.
+    expect(noClock > 0, 'settings at which the clock card was read as the old words').toBe(user === AWKWARD);
+    // Neither page asks for anything to filter what it has.
+    expect([t.old.net.log.length, t.neu.net.log.length]).toEqual(asked);
     await t.close();
   });
 
@@ -120,13 +157,18 @@ describe('the rating chart', () => {
   it('is drawn again when the window changes width, and only then', async () => {
     const t = await Twin.open({ url: `${SITE}?u=${U3000}`, screen: { body: 1440, chart: 1100 } });
     await t.finish();
-    const before = t.old.writes.length;
+    // What each page writes from here on: the chart, each time it is drawn, and nothing else.
+    const before = { old: t.old.writes.length, new: t.neu.writes.length };
+    const both = (n: number): void => {
+      expect(t.old.writes.length - before.old, 'old').toBe(n);
+      expect(t.neu.writes.length - before.new, 'new').toBe(n);
+    };
     await t.act('the first report of a size', (s) => ui.resize(s, { body: 1440, chart: 1100 }));
-    expect(t.old.writes.length).toBe(before + 1);
+    both(1);
     await t.act('the same width again', (s) => ui.resize(s, { body: 1440, chart: 1100 }));
-    expect(t.old.writes.length).toBe(before + 1);
+    both(1);
     await t.act('a phone held upright', (s) => ui.resize(s, { body: 390, chart: 340 }));
-    expect(t.old.writes.length).toBe(before + 2);
+    both(2);
     await t.act('a phone on its side', (s) => ui.resize(s, { body: 844, chart: 790 }));
     await t.act('a chart box that reports no width', (s) => ui.resize(s, { body: 500, chart: 0 }));
     expect(t.old.doc.querySelector('#rchart svg')!.getAttribute('viewBox')).toBe('0 0 600 228');
@@ -249,7 +291,19 @@ describe('changed on purpose', () => {
     expect(tile(neu).querySelector('i')).toBeNull();
 
     // And that is all that differs between the two pages, on such an archive.
-    const whole = (side: Side): string => snapshot(side).body.join('\n');
+    const whole = (side: Side): string => {
+      const { url, title, page, status, report, engine, recent } = snapshot(side);
+      return [
+        url,
+        title,
+        ...page,
+        ...(status ?? ['(no status)']),
+        ...report,
+        ...engine,
+        ...recent.shown,
+        JSON.stringify(recent.kept),
+      ].join('\n');
+    };
     expect(whole(old)).toContain('<span>\n<i>x</i> rating now</span>');
     expect(whole(neu)).toBe(
       whole(old).replace(
