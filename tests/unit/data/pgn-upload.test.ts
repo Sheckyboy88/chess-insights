@@ -231,6 +231,22 @@ describe('the games a file gives', () => {
     expect(((await env.store.account(keyOf(r)))?.plan as { other: number }).other).toBe(2);
   });
 
+  it('leave out a line of text that is no game, which is not counted as a game someone else played', async () => {
+    const env = fileEnv();
+    const file = new Blob([
+      'Downloaded from the club website.\n\n',
+      pgn({ white: 'Someone', black: 'Ann', date: '2026.10.02' }),
+      'eggs, milk\n\n',
+      pgn({ white: 'Someone', black: 'Bob', date: '2026.11.20' }),
+      pgn({ white: 'Gus', black: 'Hal', date: '2026.10.06' }),
+    ]);
+    const r = ok(await read(file, env));
+    expect(r.games).toBe(2);
+    const months = await env.store.months(keyOf(r));
+    expect(months.get('2026/11')).toMatchObject({ v: 0, x: 0 });
+    expect(((await env.store.account(keyOf(r)))?.plan as { other: number }).other).toBe(1);
+  });
+
   it('count a game of more than 12,000 plies with the games that cannot be read, and keep none of it', async () => {
     const knights = ['Nf3', 'Nf6', 'Ng1', 'Ng8'];
     const plies = (n: number): string =>
@@ -655,8 +671,20 @@ describe('a file it will not read', () => {
       });
   });
 
+  it('is one with no chess in it at all, which has no games, and not games that name no players', async () => {
+    for (const text of [
+      'Shopping: eggs, milk.\nCall the club about Tuesday.\n',
+      'Some words that are not PGN\n',
+      'eggs 1-0\n',
+    ])
+      expect(await read(new Blob([text]))).toEqual({
+        message:
+          'That file has no games in it that this page can read. It reads PGN, the format chess sites export.',
+      });
+  });
+
   it('is one whose games name no players', async () => {
-    for (const text of ['[Event "Casual game"]\n\n1. e4 e5 1-0\n', 'Some words that are not PGN\n'])
+    for (const text of ['[Event "Casual game"]\n\n1. e4 e5 1-0\n', '1. e4 e5 1-0\n'])
       expect(await read(new Blob([text]))).toEqual({
         message: "The games in that file don't name their players, so there is no telling whose they are.",
       });

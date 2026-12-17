@@ -93,6 +93,12 @@ async function eachGame(
   for (const g of reader.end()) onGame(g);
 }
 
+/**
+ * Whether what the reader gave is a game: it has tags or moves. Text that is no game's, a line of
+ * notes say, comes from the reader as a game with neither, and is passed over.
+ */
+const isGame = (g: PgnGame): boolean => g.san.length > 0 || Object.keys(g.tags).length > 0;
+
 /** The names on the two sides of a game, as spelt: none for a side whose name is missing or "?". */
 function spelt(g: PgnGame): string[] {
   const out: string[] = [];
@@ -175,6 +181,7 @@ export async function readFile(
     env,
     signal,
     (g) => {
+      if (!isGame(g)) return;
       total++;
       for (const name of spelt(g)) {
         const low = name.toLowerCase();
@@ -256,6 +263,7 @@ export async function readFile(
       env,
       signal,
       (g) => {
+        if (!isGame(g)) return;
         const k = fromPgn(g, me);
         if (k === 'other') {
           other++;
