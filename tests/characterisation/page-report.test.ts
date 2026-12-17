@@ -49,11 +49,13 @@ describe('the filters', () => {
   it.each([[U300], [U3000], [AWKWARD]])('give the same report at every setting, for %s', async (user) => {
     const t = await Twin.open({ url: `${SITE}?u=${user}` });
     await t.finish();
+    const asked = [t.old.net.log.length, t.neu.net.log.length];
     const { steps, empty } = await walk(t);
     expect(steps).toBeGreaterThan(40);
     // Some settings leave no games at all, and the page has to say so.
     expect(empty).toBeGreaterThan(0);
-    expect(t.old.net.log.length).toBeLessThan(60);
+    // Neither page asks for anything to filter what it has.
+    expect([t.old.net.log.length, t.neu.net.log.length]).toEqual(asked);
     await t.close();
   });
 
@@ -120,13 +122,18 @@ describe('the rating chart', () => {
   it('is drawn again when the window changes width, and only then', async () => {
     const t = await Twin.open({ url: `${SITE}?u=${U3000}`, screen: { body: 1440, chart: 1100 } });
     await t.finish();
-    const before = t.old.writes.length;
+    // What each page writes from here on: the chart, each time it is drawn, and nothing else.
+    const before = { old: t.old.writes.length, new: t.neu.writes.length };
+    const both = (n: number): void => {
+      expect(t.old.writes.length - before.old, 'old').toBe(n);
+      expect(t.neu.writes.length - before.new, 'new').toBe(n);
+    };
     await t.act('the first report of a size', (s) => ui.resize(s, { body: 1440, chart: 1100 }));
-    expect(t.old.writes.length).toBe(before + 1);
+    both(1);
     await t.act('the same width again', (s) => ui.resize(s, { body: 1440, chart: 1100 }));
-    expect(t.old.writes.length).toBe(before + 1);
+    both(1);
     await t.act('a phone held upright', (s) => ui.resize(s, { body: 390, chart: 340 }));
-    expect(t.old.writes.length).toBe(before + 2);
+    both(2);
     await t.act('a phone on its side', (s) => ui.resize(s, { body: 844, chart: 790 }));
     await t.act('a chart box that reports no width', (s) => ui.resize(s, { body: 500, chart: 0 }));
     expect(t.old.doc.querySelector('#rchart svg')!.getAttribute('viewBox')).toBe('0 0 600 228');
@@ -249,7 +256,19 @@ describe('changed on purpose', () => {
     expect(tile(neu).querySelector('i')).toBeNull();
 
     // And that is all that differs between the two pages, on such an archive.
-    const whole = (side: Side): string => snapshot(side).body.join('\n');
+    const whole = (side: Side): string => {
+      const { url, title, page, status, report, engine, recent } = snapshot(side);
+      return [
+        url,
+        title,
+        ...page,
+        ...(status ?? ['(no status)']),
+        ...report,
+        ...engine,
+        ...recent.shown,
+        JSON.stringify(recent.kept),
+      ].join('\n');
+    };
     expect(whole(old)).toContain('<span>\n<i>x</i> rating now</span>');
     expect(whole(neu)).toBe(
       whole(old).replace(
