@@ -237,11 +237,15 @@ export const test = base.extend<Fixtures>({
   },
 });
 
-/** The site's own files that a page fetches after the HTML: its script and its two workers. */
+/**
+ * The site's own files that a page fetches after the HTML: its script, its two workers, and the
+ * career section's script.
+ */
 export const PARTS = {
   script: /\/chess-insights\/assets\/index-[^/]*\.js$/,
   loader: /\/chess-insights\/assets\/loader\.worker-[^/]*\.js$/,
   sample: /\/chess-insights\/assets\/sample\.worker-[^/]*\.js$/,
+  career: /\/chess-insights\/assets\/career-[^/]*\.js$/,
 } as const;
 
 /**

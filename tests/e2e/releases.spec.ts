@@ -7,8 +7,19 @@ import { reading } from './support/compare.ts';
 import { cachedMonths, expect, NEW, OLD, openReport, storedFor, test, USERS } from './support/site.ts';
 
 const U = USERS[300];
-/** The part of a page that is the report. */
-const report = (page: Page): Promise<string> => page.locator('#report').innerHTML();
+/**
+ * The part of a page that is the report. The career section is left out, with the white space
+ * before it: only the new page has it (tests/README.md, "Deliberate differences").
+ */
+const report = (page: Page): Promise<string> =>
+  page.locator('#report').evaluate((el) => {
+    const copy = el.cloneNode(true) as HTMLElement;
+    const career = copy.querySelector('#career');
+    const before = career?.previousSibling;
+    if (before?.nodeType === Node.TEXT_NODE && !before.textContent?.trim()) before.remove();
+    career?.remove();
+    return copy.innerHTML;
+  });
 const monthsAsked = (log: string[], from: number): string[] =>
   log.slice(from).filter((p) => /\/games\/\d{4}\/\d\d$/.test(p));
 test('months the old page stored are read by the new page, and the report is the same', async ({

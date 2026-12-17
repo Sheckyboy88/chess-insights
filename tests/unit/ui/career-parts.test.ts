@@ -1,0 +1,669 @@
+// The career section's pure parts: the picture's geometry and drawing, the charts, the words,
+// the record tiles, the section's markup in each of its three modes, and which mode a report is
+// in. The view that puts them into a page is tested in career-view.test.ts.
+
+import { describe, expect, it } from 'vitest';
+import { career, type Career, type Tz } from '../../../src/core/records.ts';
+import type { GameRecord } from '../../../src/core/types.ts';
+import { PAYMENTS } from '../../../src/config/payments.ts';
+import {
+  busiestHour,
+  calendarHtml,
+  calendarStart,
+  ratingLine,
+  resultBar,
+  shade,
+  shadeRanges,
+  shades,
+  streakChart,
+  streakTable,
+  weekHtml,
+  yearsHtml,
+} from '../../../src/ui/career/charts.ts';
+import {
+  FREE,
+  NAMES,
+  PAID,
+  sectionHtml,
+  tileHtml,
+  tiles,
+  type SectionInput,
+} from '../../../src/ui/career/html.ts';
+import { passMode, wantsPreview } from '../../../src/ui/career/pass.ts';
+import {
+  draw,
+  hit,
+  layout,
+  lineOf,
+  maxHeight,
+  monthKey,
+  step,
+  type Ctx,
+  type Paint,
+} from '../../../src/ui/career/picture.ts';
+import {
+  clock12,
+  count,
+  dayTxt,
+  daysTxt,
+  duration,
+  ending,
+  gameLines,
+  gameLink,
+  hourTxt,
+  monthKeyTxt,
+} from '../../../src/ui/career/words.ts';
+import { download, loadNew, standardPlayer } from '../../support/archives.ts';
+import { record } from '../../support/records.ts';
+
+const UTC: Tz = () => 0;
+const DAY = 86400;
+const day = (y: number, m: number, d: number): number => Date.UTC(y, m, d) / 1000 / DAY;
+const FIXTURE = loadNew(download(standardPlayer(300))).games;
+const C300 = career(FIXTURE, FIXTURE, UTC, null);
+
+/** Each game's local month, as the view works it out. */
+const monthsOf = (c: Career): Int32Array =>
+  Int32Array.from(c.games, (g) => {
+    const d = new Date(g.t * 1000);
+    return monthKey(d.getUTCFullYear(), d.getUTCMonth());
+  });
+
+// ---------- the picture ----------
+
+describe('the picture', () => {
+  it('has nothing to lay out without games, or in a box too narrow for it', () => {
+    expect(layout([], 800)).toBeNull();
+    expect(layout([monthKey(2024, 0)], 119)).toBeNull();
+    expect(layout([monthKey(2024, 0)], 120)).not.toBeNull();
+  });
+
+  it('puts a month a row, leaves a thin row for a month without games, and labels each year', () => {
+    const jan = monthKey(2024, 0);
+    const L = layout([jan - 1, jan - 1, jan, jan, jan, jan + 2], 800)!;
+    expect(L.s).toBe(16);
+    expect(L.p).toBe(18);
+    expect(L.x0).toBe(48);
+    // December, January, an empty February, March.
+    expect(L.lines.map((l) => [l.month, l.first, l.n])).toEqual([
+      [jan - 1, 0, 2],
+      [jan, 2, 3],
+      [jan + 2, 5, 1],
+    ]);
+    expect(L.empty.map((e) => e.month)).toEqual([jan + 1]);
+    expect(L.years.map((y) => y.year)).toEqual([2023, 2024]);
+    expect(Array.from(L.x)).toEqual([48, 66, 48, 66, 84, 48]);
+    // January starts lower than a month would, because a new year begins there.
+    expect(L.lines[1].y - L.lines[0].y).toBeGreaterThan(L.p + 2);
+    expect(L.y[0]).toBe(0);
+    expect(L.H).toBe(Math.ceil(L.lines[2].y + L.p - 2));
+  });
+
+  it('runs a month over more lines when it has more games than fit in one', () => {
+    const m = monthKey(2024, 5);
+    const L = layout(new Array<number>(100).fill(m), 400)!;
+    expect(L.lines.length).toBe(Math.ceil(100 / L.cols));
+    expect(L.lines.reduce((a, l) => a + l.n, 0)).toBe(100);
+    // The lines of one month touch: a month reads as one block.
+    expect(L.lines[1].y - L.lines[0].y).toBe(L.p);
+  });
+
+  it.each([
+    [300, 1100],
+    [300, 390],
+    [3000, 1100],
+    [3000, 390],
+    [20000, 1100],
+    [20000, 320],
+  ])('gives each of %s games a square of its own inside a box %s wide, and stays short enough', (n, W) => {
+    // Games spread over about five years, more of them in some months than in others.
+    const months = Array.from({ length: n }, (_, i) => monthKey(2021, 0) + Math.floor((i / n) ** 1.3 * 60));
+    const L = layout(months, W)!;
+    expect(L.W).toBe(W);
+    if (L.s > 2) expect(L.H).toBeLessThanOrEqual(maxHeight(W));
+    const seen = new Set<string>();
+    for (let i = 0; i < n; i++) {
+      expect(L.x[i]).toBeGreaterThanOrEqual(L.x0);
+      expect(L.x[i] + L.s).toBeLessThanOrEqual(W);
+      expect(L.y[i] + L.s).toBeLessThanOrEqual(L.H);
+      seen.add(`${L.x[i]},${L.y[i]}`);
+    }
+    expect(seen.size).toBe(n);
+  });
+
+  it('makes the squares as large as the height allows', () => {
+    const months = Array.from({ length: 3000 }, (_, i) => monthKey(2021, 0) + Math.floor(i / 60));
+    const L = layout(months, 1100)!;
+    const bigger = [16, 14, 12, 10, 8, 7, 6, 5, 4, 3].find((s) => s > L.s && s - L.s <= 2) ?? 0;
+    // One size up would have been too tall.
+    if (bigger) expect(L.H).toBeLessThanOrEqual(maxHeight(1100));
+    expect(L.s).toBeGreaterThanOrEqual(6);
+  });
+
+  it('finds the game under a point, and none between squares, months or past the end of a line', () => {
+    const L = layout(monthsOf(C300), 700)!;
+    for (let i = 0; i < C300.games.length; i++) expect(hit(L, L.x[i] + L.s / 2, L.y[i] + L.s / 2)).toBe(i);
+    expect(hit(L, L.x0 - 1, L.y[0] + 1)).toBe(-1);
+    expect(hit(L, 5, -5)).toBe(-1);
+    expect(hit(L, L.x0 + 1, L.H + 50)).toBe(-1);
+    const short = L.lines.find((l) => l.n < L.cols)!;
+    expect(hit(L, L.x0 + short.n * L.p + 1, short.y + 1)).toBe(-1);
+    // In the space between two months.
+    const a = L.lines.findIndex(
+      (l, i) => i > 0 && l.month !== L.lines[i - 1].month && l.y > L.lines[i - 1].y + L.p,
+    );
+    expect(hit(L, L.x0 + 1, L.lines[a].y - 1)).toBe(-1);
+  });
+
+  it('moves the cursor with the arrow keys, Home and End', () => {
+    const m = monthKey(2024, 0);
+    // A box with room for 10 squares a line: January has 13 games (10 and 3), February 5.
+    const L = layout([...new Array<number>(13).fill(m), ...new Array<number>(5).fill(m + 1)], 48 + 10 * 18)!;
+    expect(L.cols).toBe(10);
+    expect(L.lines.map((l) => [l.first, l.n])).toEqual([
+      [0, 10],
+      [10, 3],
+      [13, 5],
+    ]);
+    expect(step(L, 4, 'ArrowRight')).toBe(5);
+    expect(step(L, 17, 'ArrowRight')).toBe(17);
+    expect(step(L, 0, 'ArrowLeft')).toBe(0);
+    expect(step(L, 4, 'Home')).toBe(0);
+    expect(step(L, 4, 'End')).toBe(17);
+    // Down from the fifth square goes to the shorter line's last; down again to the fifth of February.
+    expect(step(L, 4, 'ArrowDown')).toBe(12);
+    expect(step(L, 11, 'ArrowDown')).toBe(14);
+    expect(step(L, 14, 'ArrowDown')).toBe(14);
+    expect(step(L, 14, 'ArrowUp')).toBe(11);
+    expect(step(L, 3, 'ArrowUp')).toBe(3);
+    expect(step(L, 3, 'a')).toBe(-1);
+    expect([0, 9, 10, 12, 13, 17].map((i) => lineOf(L, i))).toEqual([0, 0, 1, 1, 2, 2]);
+  });
+
+  describe('drawn', () => {
+    const m = monthKey(2024, 0);
+    const L = layout([m, m, m, m + 2], 800)!;
+    const paint = (over: Partial<Paint> = {}): Paint => ({
+      fill: ['red', 'gray', 'green'],
+      rule: 'rule',
+      label: 'label',
+      bg: 'white',
+      font: '12px sans-serif',
+      only: null,
+      cursor: -1,
+      upTo: Infinity,
+      ring: 'ink',
+      ...over,
+    });
+    /** A canvas context that writes down what is drawn. */
+    const fake = (): { ctx: Ctx; log: string[] } => {
+      const log: string[] = [];
+      const ctx = {
+        fillStyle: '',
+        strokeStyle: '',
+        lineWidth: 1,
+        font: '',
+        textBaseline: 'alphabetic',
+        globalAlpha: 1,
+        clearRect: () => log.push('clear'),
+        fillRect: (x: number, y: number, w: number, h: number) =>
+          log.push(`fillRect ${ctx.fillStyle} ${x},${y},${w},${h}`),
+        strokeRect: (x: number, y: number, w: number, h: number) =>
+          log.push(`strokeRect ${ctx.strokeStyle} ${x},${y},${w},${h}`),
+        fillText: (t: string) => log.push(`text ${ctx.fillStyle} ${t}`),
+        beginPath: () => undefined,
+        rect: (x: number, y: number) => log.push(`rect ${x},${y}`),
+        fill: () => log.push(`fill ${ctx.fillStyle} ${ctx.globalAlpha}`),
+        setTransform: () => undefined,
+      };
+      return { ctx: ctx as unknown as Ctx, log };
+    };
+
+    it('draws the year labels, a rule for the empty month, and each game in the colour of its result', () => {
+      const { ctx, log } = fake();
+      draw(ctx, L, [1, 0, 0.5, 1], paint());
+      expect(log.filter((l) => l.startsWith('text'))).toEqual(['text label 2024']);
+      expect(log.filter((l) => l.startsWith('fillRect'))).toHaveLength(1);
+      expect(log.find((l) => l.startsWith('fillRect'))).toMatch(/^fillRect rule 48,/);
+      // Losses, then draws, then wins, each in one go.
+      expect(log.filter((l) => l.startsWith('rect') || l.startsWith('fill '))).toEqual([
+        'rect 66,0',
+        'fill red 1',
+        'rect 84,0',
+        'fill gray 1',
+        'rect 48,0',
+        `rect 48,${L.y[3]}`,
+        'fill green 1',
+      ]);
+      expect(log.some((l) => l.startsWith('strokeRect'))).toBe(false);
+    });
+
+    it('draws only the games filled in so far', () => {
+      const { ctx, log } = fake();
+      draw(ctx, L, [1, 0, 0.5, 1], paint({ upTo: 2 }));
+      expect(log.filter((l) => l.startsWith('rect'))).toEqual(['rect 66,0', 'rect 48,0']);
+    });
+
+    it('fades the games a record does not cover, and rings the cursor', () => {
+      const { ctx, log } = fake();
+      draw(ctx, L, [1, 0, 0.5, 1], paint({ only: Uint8Array.from([0, 1, 0, 0]), cursor: 1 }));
+      const fills = log.filter((l) => l.startsWith('fill '));
+      expect(fills.slice(0, 3)).toEqual(['fill red 0.16', 'fill gray 0.16', 'fill green 0.16']);
+      expect(fills.slice(3)).toEqual(['fill red 1', 'fill gray 1', 'fill green 1']);
+      expect(log.filter((l) => l.startsWith('strokeRect'))).toEqual([
+        'strokeRect white 65,-1,18,18',
+        'strokeRect ink 63,-3,22,22',
+      ]);
+    });
+  });
+});
+
+// ---------- the charts ----------
+
+describe('shades', () => {
+  it('have nothing to cut when there are no counts, or every count is the same', () => {
+    expect(shades([])).toEqual([]);
+    expect(shades([0, 0])).toEqual([]);
+    expect(shades([3, 3, 3])).toEqual([]);
+    expect(shade(0, [])).toBe(0);
+    expect(shade(3, [])).toBe(3);
+  });
+
+  it.each([
+    [[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]],
+    [[1, 1, 1, 1, 1, 1, 1, 1, 2, 40]],
+    [[5, 5, 5, 6]],
+    [[1, 2]],
+    [[0, 0, 7, 1, 1, 1, 1, 30, 2, 2, 3, 3, 3, 3, 12]],
+    [FIXTURE.map((g) => g.n)],
+  ])(
+    'go from light to dark, the largest count is the darkest, and the legend says the same: %#',
+    (counts) => {
+      const cuts = shades(counts);
+      const max = Math.max(...counts);
+      let last = 0;
+      for (let n = 1; n <= max; n++) {
+        const q = shade(n, cuts);
+        expect(q).toBeGreaterThanOrEqual(last);
+        last = q;
+        // The legend's range for n has n's shade.
+        const range = shadeRanges(cuts).find((r) => {
+          const [a, b] = r.text.replace(/,/g, '').split(/–|\+/);
+          return n >= +a && (r.text.endsWith('+') || n <= +(b || a));
+        })!;
+        expect(range.q, `${n}`).toBe(q);
+      }
+      expect(shade(max, cuts)).toBe(cuts.length ? 5 : 3);
+      expect(shade(1, cuts)).toBe(cuts.length ? 1 : 3);
+    },
+  );
+});
+
+describe('the calendar', () => {
+  it('starts each year on the Monday on or before 1 January', () => {
+    // 1 January 2024 was a Monday, 1 January 2023 a Sunday.
+    expect(calendarStart(2024)).toBe(day(2024, 0, 1));
+    expect(calendarStart(2023)).toBe(day(2022, 11, 26));
+  });
+
+  it('draws a year a row, newest first, a square for every day of it, and says the busiest day', () => {
+    const at = (d: number, n: number): GameRecord[] =>
+      Array.from({ length: n }, (_, i) => record({ t: d * DAY + 3600 * (i + 1) }));
+    const c = career(
+      [...at(day(2023, 6, 4), 2), ...at(day(2024, 1, 29), 5), ...at(day(2024, 2, 1), 1)],
+      [],
+      UTC,
+      null,
+    );
+    const h = calendarHtml(c);
+    const svgs = [...h.matchAll(/<svg class="cr-cal"[^>]*aria-label="([^"]*)">(.*?)<\/svg>/g)];
+    expect(svgs.map((s) => s[1])).toEqual([
+      '2024: 2 days played. Busiest: Feb 29, 2024, 5 games.',
+      '2023: 1 day played. Busiest: Jul 4, 2023, 2 games.',
+    ]);
+    expect([...svgs[0][2].matchAll(/<rect/g)]).toHaveLength(366);
+    expect([...svgs[1][2].matchAll(/<rect/g)]).toHaveLength(365);
+    // The 29th of February is the darkest square.
+    expect(svgs[0][2]).toContain('class="q5"');
+    // The same numbers as a table.
+    expect(h).toContain('<summary>Games each month, as a table</summary>');
+    expect(h).toMatch(
+      /<th scope="row">2024<\/th><td class="num">0<\/td><td class="num">5<\/td><td class="num">1<\/td>/,
+    );
+    expect(calendarHtml(career([], [], UTC, null))).toBe('');
+  });
+});
+
+describe('when you play', () => {
+  it('is a week of hours, with every count written for a screen reader', () => {
+    const h = weekHtml(C300);
+    expect([...h.matchAll(/<tr><th scope="row">/g)]).toHaveLength(7);
+    expect([...h.matchAll(/<td class="q\d"/g)]).toHaveLength(168);
+    const counted = [...h.matchAll(/<td [^>]*><span class="sr">([\d,]+)<\/span><\/td>/g)].reduce(
+      (a, m) => a + +m[1].replace(',', ''),
+      0,
+    );
+    expect(counted).toBe(C300.weekN);
+    expect(h).toContain(
+      '<caption class="sr">Live games by the day of the week and the hour they began, in your time zone</caption>',
+    );
+  });
+
+  it('says so when there are no live games, and names the busiest hour when there are', () => {
+    const daily = career([record({ k: 'daily' })], [], UTC, null);
+    expect(weekHtml(daily)).toBe('<p class="empty">No live games in this selection.</p>');
+    expect(busiestHour(daily)).toBe('');
+    // Monday 4 March 2024, 21:10 UTC.
+    const one = career([record({ s: 1709586600, t: 1709587200 })], [], UTC, null);
+    expect(busiestHour(one)).toBe('Mondays between 9 PM and 10 PM');
+  });
+});
+
+describe('the streak chart', () => {
+  it('has a bar up for each length of run of wins and down for losses, and names both records', () => {
+    const svg = streakChart(C300, 600);
+    const win = C300.records.win!.n;
+    const loss = C300.records.loss!.n;
+    expect(svg).toContain(`>${win} wins</text>`);
+    expect(svg).toContain(`>${loss} losses</text>`);
+    expect([...svg.matchAll(/<rect class="w"/g)]).toHaveLength(
+      C300.runs.win.filter((n, i) => i > 0 && n > 0).length,
+    );
+    expect([...svg.matchAll(/<rect class="l"/g)]).toHaveLength(
+      C300.runs.loss.filter((n, i) => i > 0 && n > 0).length,
+    );
+    expect(svg).toContain(
+      `aria-label="Runs of wins and of losses by length. The longest run of wins was ${win} games, the longest run of losses ${loss}."`,
+    );
+    expect(svg).not.toContain('NaN');
+    expect(svg).toMatch(/^<svg class="cr-streaks" width="600" /);
+    // Never narrower than 260.
+    expect(streakChart(C300, 100)).toMatch(/^<svg class="cr-streaks" width="260" /);
+  });
+
+  it('is nothing for a career of draws, and its table lists only the lengths there were', () => {
+    const draws = career([record({ r: 0.5 }), record({ r: 0.5 })], [], UTC, null);
+    expect(streakChart(draws, 600)).toBe('');
+    const c = career(
+      [1, 1, 0, 1, 1, 1].map((r) => record({ r: r as GameRecord['r'] })),
+      [],
+      UTC,
+      null,
+    );
+    expect(streakTable(c)).toContain(
+      '<tbody><tr><th scope="row">1</th><td class="num">0</td><td class="num">1</td></tr><tr><th scope="row">2</th><td class="num">1</td><td class="num">0</td></tr><tr><th scope="row">3</th><td class="num">1</td><td class="num">0</td></tr></tbody>',
+    );
+  });
+});
+
+describe('year by year', () => {
+  it('is a row a year, newest first, with a bar of results whose label says the counts', () => {
+    expect(resultBar({ n: 6, w: 3, d: 1, l: 2 })).toBe(
+      '<span class="cr-bar" role="img" aria-label="3 wins, 1 draw, 2 losses"><i class="w" style="flex:3 1 0"></i><i class="d" style="flex:1 1 0"></i><i class="l" style="flex:2 1 0"></i></span>',
+    );
+    expect(resultBar({ n: 1, w: 0, d: 0, l: 1 })).toContain('aria-label="1 loss"');
+    expect(resultBar({ n: 0, w: 0, d: 0, l: 0 })).toBe('');
+    const h = yearsHtml(C300);
+    const years = [...h.matchAll(/<td class="nm" data-l="Year"><b>(\d+)<\/b>/g)].map((m) => +m[1]);
+    expect(years).toEqual(C300.years.map((y) => y.y).reverse());
+    expect(yearsHtml(career([record({ me: 0, k: 'daily' })], [], UTC, null))).toContain(
+      '<td class="num" data-l="Peak">–</td>',
+    );
+  });
+});
+
+describe('a rating line', () => {
+  it('is nothing with fewer than two ratings, and draws a stronger part only when it is given one', () => {
+    expect(ratingLine([1500], -1, -1)).toBe('');
+    const plain = ratingLine([1500, 1520, 1490], -1, -1);
+    expect(plain).not.toContain('class="hi"');
+    expect(plain).not.toContain('NaN');
+    expect(plain).toContain('points="0.00,20.67 50.00,2.00 100.00,30.00"');
+    expect(ratingLine([1500, 1520, 1490], 0, 1)).toContain(
+      '<polyline points="0.00,20.67 50.00,2.00" class="hi"/>',
+    );
+    expect(ratingLine([1500, 1500], 1, 1)).not.toContain('class="hi"');
+  });
+});
+
+// ---------- the words ----------
+
+describe('the words', () => {
+  it('write dates, spans of days, months, times and lengths of time', () => {
+    expect(dayTxt(day(2024, 2, 3))).toBe('Mar 3, 2024');
+    expect(daysTxt(day(2024, 2, 3), day(2024, 2, 3))).toBe('Mar 3, 2024');
+    expect(daysTxt(day(2024, 2, 3), day(2024, 3, 5))).toBe('Mar 3 to Apr 5, 2024');
+    expect(daysTxt(day(2023, 11, 30), day(2024, 0, 2))).toBe('Dec 30, 2023 to Jan 2, 2024');
+    expect(monthKeyTxt(monthKey(2024, 11))).toBe('Dec 2024');
+    expect(clock12(0)).toBe('12:00 AM');
+    expect(clock12(13 * 3600 + 5 * 60)).toBe('1:05 PM');
+    expect(clock12(-60)).toBe('11:59 PM');
+    expect([0, 9, 12, 23].map(hourTxt)).toEqual(['12 AM', '9 AM', '12 PM', '11 PM']);
+    expect([20, 59 * 60, 3600, 3720, 4 * 3600 + 30].map(duration)).toEqual([
+      '0 min',
+      '59 min',
+      '1 h',
+      '1 h 2 min',
+      '4 h 1 min',
+    ]);
+    expect([count(1, 'game'), count(2, 'game'), count(1200, 'loss', 'losses')]).toEqual([
+      '1 game',
+      '2 games',
+      '1,200 losses',
+    ]);
+  });
+
+  it('say how a game ended, and link only to a game on chess.com', () => {
+    expect(ending(record({ r: 1, m: 'checkmated' }))).toBe('by checkmate');
+    expect(ending(record({ r: 0, m: 'timeout' }))).toBe('on time');
+    expect(ending(record({ r: 0.5, m: 'repetition' }))).toBe('by repetition');
+    expect(ending(record({ r: 0.5, m: 'checkmated' }))).toBe('');
+    expect(ending(record({ r: 1, m: 'something-new' }))).toBe('');
+    expect(gameLink(record({ u: 'https://www.chess.com/game/live/1' }))).toBe(
+      'https://www.chess.com/game/live/1',
+    );
+    for (const u of [
+      'http://www.chess.com/game/live/1',
+      'https://www.chess.com.evil.test/',
+      'javascript:alert(1)',
+      'https://lichess.org/abc',
+    ])
+      expect(gameLink(record({ u }))).toBe('');
+  });
+
+  it('describe a game in a few lines, in local time', () => {
+    const g = record({
+      r: 1,
+      m: 'checkmated',
+      c: 'b',
+      n: 61,
+      t: Date.UTC(2024, 2, 4, 21, 41) / 1000,
+      k: 'blitz',
+      tc: '180+2',
+      ra: false,
+      me: 1520,
+      op: 1610,
+    });
+    expect(gameLines(g, UTC)).toEqual([
+      'Win as Black by checkmate, 31 moves',
+      'Mar 4, 2024, 9:41 PM',
+      'Blitz 3|2, unrated',
+      'Opponent 1,610, you 1,520 after it',
+    ]);
+    expect(gameLines(g, () => 180)[1]).toBe('Mar 5, 2024, 12:41 AM');
+    expect(gameLines(record({ n: 0, me: 0, op: 0, m: 'x' }), UTC)).toHaveLength(3);
+  });
+});
+
+// ---------- the records as tiles, and the section ----------
+
+describe('the records as tiles', () => {
+  it('always have the three free ones, saying so when the games have none', () => {
+    const t = tiles(career([record({ r: 0.5, me: 0 })], [], UTC, null), UTC);
+    expect(FREE.map((k) => [t.get(k)!.value, t.get(k)!.when])).toEqual([
+      ['0', 'No wins in this selection.'],
+      ['0', 'No losses in this selection.'],
+      ['–', 'No game in this selection has a rating.'],
+    ]);
+    expect(FREE.every((k) => !t.get(k)!.show)).toBe(true);
+  });
+
+  it('have each record the games have, and only those', () => {
+    const t = tiles(C300, UTC);
+    for (const k of PAID) expect(t.has(k), k).toBe(true);
+    const few = tiles(career([record({ r: 0 })], [], UTC, null), UTC);
+    expect(PAID.filter((k) => few.has(k))).toEqual(['days', 'longest', 'busiest', 'sitting']);
+  });
+
+  it('say each record in a number and a plain sentence', () => {
+    const t = tiles(C300, UTC);
+    const r = C300.records;
+    expect(t.get('win')).toMatchObject({
+      value: String(r.win!.n),
+      unit: 'wins in a row',
+      name: 'Longest winning streak',
+    });
+    expect(t.get('upset')!.value).toBe(`+${r.upset!.gap}`);
+    expect(t.get('worst')!.value).toBe(`\u2212${-r.worstDay!.delta}`);
+    expect(t.get('peak')!.game).toBe(C300.games[r.peak!.i]);
+    for (const tile of t.values()) {
+      expect(tile.when, tile.key).toMatch(/^[A-Z0-9].*\.$/);
+      expect(tile.value, tile.key).not.toMatch(/NaN|undefined|Infinity/);
+      expect(tile.when, tile.key).not.toMatch(/NaN|undefined|Infinity/);
+    }
+  });
+
+  it('are written with their heading at the level asked for, a button for the picture, and a link to the game', () => {
+    const tile = tiles(C300, UTC).get('upset')!;
+    const h = tileHtml(tile, 'upset', 3);
+    expect(h).toMatch(/^<li class="cr-rec" data-rec="upset"><h3>Biggest upset<\/h3>/);
+    expect(h).toContain(
+      '<button class="cr-show" type="button" data-show="upset" aria-pressed="true">Showing on the picture</button>',
+    );
+    expect(h).toContain(
+      `<a class="cr-open" href="${tile.game!.u}" target="_blank" rel="noopener">Open the game</a>`,
+    );
+    expect(tileHtml(tile, '', 4)).toContain('aria-pressed="false">Show on the picture</button>');
+    expect(tileHtml(tile, '', 4)).toContain('<h4>Biggest upset</h4>');
+    expect(tileHtml({ ...tile, game: record({ u: '"><script>' }) }, '', 4)).not.toContain('<a ');
+  });
+});
+
+describe('the section', () => {
+  const input = (over: Partial<SectionInput> = {}): SectionInput => ({
+    c: C300,
+    tz: UTC,
+    mode: 'off',
+    preview: false,
+    step: 'offer',
+    pressed: '',
+    ...over,
+  });
+  const paidValues = (h: string): string[] =>
+    [...h.matchAll(/data-rec="(\w+)"/g)]
+      .map((m) => m[1])
+      .filter((k) => !(FREE as readonly string[]).includes(k));
+
+  it('says how many games, over which months, on how many days, and how they went', () => {
+    const h = sectionHtml(input());
+    const [first, last] = [C300.games[0], C300.games[C300.games.length - 1]].map((g) => new Date(g.t * 1000));
+    const mon = (d: Date): string =>
+      `${d.toLocaleString('en-US', { month: 'short', timeZone: 'UTC' })} ${d.getUTCFullYear()}`;
+    expect(h).toContain(`<h2 id="cr-h">300 games, ${mon(first)} to ${mon(last)}</h2>`);
+    expect(h).toContain(
+      `<p class="cr-sub">${C300.days.size} days played. ${count(C300.all.w, 'win')}, ${count(C300.all.d, 'draw')}, ${count(C300.all.l, 'loss', 'losses')}.</p>`,
+    );
+    expect(h).toContain(
+      '<canvas id="cr-c" tabindex="0" role="application" aria-label="Every game as one square, 300 games in the order they were played',
+    );
+    expect(h).toContain(
+      '<p class="cr-about">Records follow the filters above. Dates and hours are in your time zone.',
+    );
+  });
+
+  it('with payments off shows the free records and nothing more: no offer, no locked part', () => {
+    const h = sectionHtml(input());
+    expect([...h.matchAll(/data-rec="(\w+)"/g)].map((m) => m[1])).toEqual([...FREE]);
+    expect(h).not.toMatch(/cr-full|cr-buy|cr-have|cr-key|Unlock|Locked|\$|€|£|price|pay/i);
+  });
+
+  it('locked shows the names of the records it holds, none of their values, and the offer', () => {
+    const h = sectionHtml(input({ mode: 'locked', preview: true }));
+    expect(paidValues(h)).toEqual([]);
+    const ghost = /<div class="cr-ghost" aria-hidden="true">(.*?)<\/div>/.exec(h)![1];
+    expect([...ghost.matchAll(/<h4>(.*?)<\/h4>/g)].map((m) => m[1])).toEqual(PAID.map((k) => NAMES[k]));
+    // Words only: no number of the player's.
+    expect(ghost.replace(/<[^>]*>/g, '')).not.toMatch(/\d/);
+    expect(h).toContain(
+      '<li>12 more records, such as your longest run without a loss and most days in a row</li>',
+    );
+    expect(h).toContain('<button class="btn pri" type="button" id="cr-buy">Unlock the full career</button>');
+    expect(h).toContain('<p class="cr-pass-note">Preview: no payment is taken and nothing is stored.</p>');
+    expect(h).not.toContain('id="cr-key"');
+    expect(h).not.toMatch(/\$|€|£|price/i);
+    // The cards of the full career are not in the page at all.
+    expect(h).not.toMatch(/cr-streaks-box|cr-cal"|cr-week"/);
+  });
+
+  it('locked names only the records these games have', () => {
+    const c = career([record({ r: 0 }), record({ r: 0 })], [], UTC, null);
+    const h = sectionHtml(input({ c, mode: 'locked', preview: true }));
+    const ghost = /<div class="cr-ghost" aria-hidden="true">(.*?)<\/div>/.exec(h)![1];
+    expect([...ghost.matchAll(/<h4>(.*?)<\/h4>/g)].map((m) => m[1])).toEqual([
+      'Most days in a row',
+      'Longest game',
+      'Busiest day',
+      'Longest sitting',
+    ]);
+    expect(h).toContain('<li>4 more records, such as your most days in a row and longest game</li>');
+  });
+
+  it('asks for the key at the second step, and fills in the preview key', () => {
+    const h = sectionHtml(input({ mode: 'locked', preview: true, step: 'key' }));
+    expect(h).toContain('<label for="cr-key-in">Your key</label>');
+    expect(h).toContain('value="PREVIEW"');
+    expect(h).not.toContain('id="cr-buy"');
+    expect(sectionHtml(input({ mode: 'locked', preview: false, step: 'key' }))).not.toContain('value=');
+  });
+
+  it('open shows every record the games have, the four cards, and says when it is the preview', () => {
+    const h = sectionHtml(input({ mode: 'open', preview: true }));
+    expect(paidValues(h)).toEqual([...PAID]);
+    expect([...h.matchAll(/<article class="card cr-card[^"]*" id="([\w-]+)"/g)].map((m) => m[1])).toEqual([
+      'cr-streaks',
+      'cr-years',
+      'cr-cal',
+      'cr-week',
+    ]);
+    expect(h).toContain('Preview: unlocked in this tab only, and no payment was taken.');
+    expect(sectionHtml(input({ mode: 'open', preview: false }))).not.toContain('Preview');
+    expect(h).not.toContain('NaN');
+  });
+
+  it('says when no game is left by the filters', () => {
+    expect(sectionHtml(input({ c: career([], [], UTC, null) }))).toBe(
+      '<header class="cr-head"><p class="cr-kick">The whole career</p><h2 id="cr-h">No games in this selection</h2><p class="cr-sub">Change the filters above to see the career.</p></header>',
+    );
+  });
+});
+
+describe('which mode a report is in', () => {
+  it('is off while payments are off, unless the address asks for the preview', () => {
+    expect(PAYMENTS.provider).toBe('none');
+    expect(passMode(PAYMENTS, '', false)).toEqual({ mode: 'off', preview: false });
+    expect(passMode(PAYMENTS, '?u=anna', true)).toEqual({ mode: 'off', preview: false });
+    expect(passMode(PAYMENTS, '?sample&pass=preview', false)).toEqual({ mode: 'locked', preview: true });
+    expect(passMode(PAYMENTS, '?pass=preview&u=anna', true)).toEqual({ mode: 'open', preview: true });
+    expect(passMode(PAYMENTS, '?pass=Preview', false).mode).toBe('off');
+  });
+
+  it('never opens a paid section for free once payments are on', () => {
+    const on = { provider: 'polar' } as unknown as typeof PAYMENTS;
+    expect(passMode(on, '?pass=preview', true)).toEqual({ mode: 'off', preview: false });
+  });
+
+  it('reads an address it cannot make sense of as no preview', () => {
+    expect(wantsPreview('%')).toBe(false);
+    expect(wantsPreview('?pass=preview')).toBe(true);
+  });
+});

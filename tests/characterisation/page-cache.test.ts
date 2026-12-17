@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import { account, API, json, withAccounts } from '../support/archives.ts';
 import { dumpCache, newProfile, seedCache, type Profile, type Trouble } from '../support/browser.ts';
-import { snapshot, Twin, ui, SITE, type Side, type Visit } from '../support/twin.ts';
+import { leaveOut, snapshot, Twin, ui, SITE, type Side, type Visit } from '../support/twin.ts';
 
 const U300 = 'synthetic-player-300-games';
 const LINK = `${SITE}?u=${U300}`;
@@ -26,8 +26,12 @@ const saidFromCache = (t: Twin, months: number): boolean =>
   );
 const day = (d: number, h = 12, m = 0, s = 0, ms = 0): number => Date.UTC(2026, 11, d, h, m, s, ms);
 
-/** The report a page is showing, as HTML. */
-const reportOf = (s: Side): string => s.doc.querySelector('#report')!.innerHTML;
+/**
+ * The report a page is showing, as HTML. The career section is left out: only the new page has
+ * it, and a page started without its code, as these are, leaves it hidden and empty.
+ */
+const reportOf = (s: Side): string =>
+  leaveOut(s.doc.querySelector('#report')!.innerHTML, s.doc.getElementById('career'));
 
 const visit = async (v: Visit, profiles?: Profiles): Promise<Twin> => {
   const t = await Twin.open(v, profiles);

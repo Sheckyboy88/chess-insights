@@ -1,8 +1,9 @@
 // The pictures the pull request shows, in tests/screenshots/: the home page and the report of
 // each of the three fixtures, before step 2 and after it, at 1440 pixels wide, at 390 pixels
 // wide and in the dark, each report with its engine card after a check of five losses. Then
-// what is new in step 2 and has no picture from before: the sample report, and what the page
-// says when a part of it does not arrive. `npm run screenshots` writes them again.
+// what is new since step 2 and has no picture from before: the sample report, what the page
+// says when a part of it does not arrive, and the career section, on its own, as every report
+// has it and in the preview of the lock. `npm run screenshots` writes them again.
 // They are a record for people to look at. What holds the two pages to the same pixels is
 // tests/e2e/parity.spec.ts, which compares them on every run.
 
@@ -44,6 +45,28 @@ async function save(page: Page, name: string): Promise<void> {
 }
 const reportShown = (page: Page): Promise<void> =>
   expect(page.locator('#report')).toBeVisible({ timeout: 120_000 });
+
+/**
+ * The career section alone, cut from a picture of the whole page taken from the top, where the
+ * row of filters, which stays in view as the page scrolls, is in its own place above it.
+ */
+async function section(page: Page, name: string): Promise<void> {
+  await expect(page.locator('#cr-c')).toHaveAttribute('data-drawn', '1', { timeout: 30_000 });
+  // No focus ring on whatever was pressed last.
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await capture(page, async () => {
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await settled(page);
+    const box = (await page.locator('#career').boundingBox())!;
+    const width = page.viewportSize()!.width;
+    return page.screenshot({
+      path: `${DIR}${name}.png`,
+      fullPage: true,
+      clip: { x: 0, y: Math.max(0, box.y - 16), width, height: box.height + 32 },
+      animations: 'disabled',
+    });
+  });
+}
 /** A phone's screen has two device pixels to each CSS pixel or more. The other pictures are one to one. */
 const scale = (look: Look): number => (look === 'phone' ? 2 : 1);
 
@@ -83,6 +106,25 @@ for (const look of Object.keys(NAMES) as Look[]) {
     await page.locator('.note.sample a').click();
     await reportShown(page);
     await save(page, `sample-${NAMES[look]}-after`);
+  });
+
+  test(`career section, ${NAMES[look]}`, async ({ visitor }) => {
+    const { page } = await visitor({ look, scale: scale(look) });
+    await page.goto(`${NEW}?sample`);
+    await reportShown(page);
+    await section(page, `career-free-${NAMES[look]}`);
+  });
+
+  test(`career section, preview of the lock, ${NAMES[look]}`, async ({ visitor }) => {
+    const { page } = await visitor({ look, scale: scale(look) });
+    await page.goto(`${NEW}?sample&pass=preview`);
+    await reportShown(page);
+    await section(page, `career-locked-${NAMES[look]}`);
+    await page.locator('#cr-buy').click();
+    await expect(page.locator('#cr-key-in')).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.cr-full:not(.cr-locked)')).toBeVisible();
+    await section(page, `career-open-${NAMES[look]}`);
   });
 
   test(`the worker that loads games does not arrive, ${NAMES[look]}`, async ({ visitor }) => {

@@ -10,7 +10,9 @@ import { monthOf } from '../data/months.ts';
 import type { FromWorker, ToWorker } from '../data/protocol.ts';
 import type { Engine } from '../engine/engine.ts';
 import type { Connect } from '../worker/connect.ts';
+import type * as CareerCode from './career/career.ts';
 import { engineErrorHtml, enginePhaseHtml, engineResultHtml, type CheckedGame } from './engine-html.ts';
+import { esc } from './esc.ts';
 import { filtersView } from './filters-html.ts';
 import {
   acceptUsername,
@@ -48,6 +50,12 @@ export interface AppEnv {
   /** The worker that writes the sample. It is started the first time the sample is asked for. */
   sampleLoader: Connect;
   engine: Engine;
+  /**
+   * The career section's code, fetched when the first lookup starts, so that a first visit to the
+   * home page does not pay for it. Left out, the page has no career section: the tests that hold
+   * the page to the one it replaced leave it out.
+   */
+  career?: () => Promise<typeof CareerCode>;
 }
 
 /** The username the sample's games are filed under. It has a space, so it can never be a real one. */
@@ -170,6 +178,7 @@ export function startApp(env: AppEnv): void {
     const send = sample ? (sendSample ??= env.sampleLoader(onMessage(true), onFailure(true))) : sendLoader;
     load = { id: ++seq, user, sample, send };
     going.set(load.id, { user, sample });
+    void loadCareer()?.catch(() => undefined);
     paintLoading(doc, sample ? sampleLookupHtml() : lookingUpHtml(user));
     send({ type: 'load', id: load.id, user, now: env.now() });
   }
@@ -193,6 +202,7 @@ export function startApp(env: AppEnv): void {
     if (sample) $('#who')!.insertAdjacentHTML('beforebegin', sampleBannerHtml(state.games.length));
     renderWho();
     renderFilters();
+    careerFresh = true;
     renderBody();
     env.log(`[CI] ${state.games.length} games in ${(m.seconds + (env.now() - arrived) / 1000).toFixed(1)}s`);
   }
@@ -217,10 +227,64 @@ export function startApp(env: AppEnv): void {
   }
 
   function renderBody(): void {
-    const v = reportView({ F: filtered(), f: state.f, variants: state.variants, failed: state.failed });
+    const F = filtered();
+    const v = reportView({ F, f: state.f, variants: state.variants, failed: state.failed });
     if (v.S) state.S = v.S;
     $('#body')!.innerHTML = v.html;
     if (v.S?.rating) drawRating();
+    renderCareer(F);
+  }
+
+  // ---------- the career section ----------
+  let careerCode: Promise<typeof CareerCode> | null = null;
+  let careerView: CareerCode.CareerView | null = null;
+  /** Whether the next drawing of the career section is a new report's, whose picture fills in. */
+  let careerFresh = false;
+  let careerSeq = 0;
+
+  /** The career section's code, fetched once. A fetch that fails is tried again the next time. */
+  function loadCareer(): Promise<typeof CareerCode> | null {
+    if (!env.career) return null;
+    return (careerCode ??= env.career().catch((e: unknown) => {
+      careerCode = null;
+      throw e;
+    }));
+  }
+
+  function renderCareer(F: SessionGame[]): void {
+    const box = $('#career');
+    const code = loadCareer();
+    if (!box || !code) return;
+    const input = {
+      shown: F,
+      every: state.games,
+      main: state.S?.rating?.cls ?? null,
+      search: env.location.search,
+      fresh: careerFresh,
+    };
+    careerFresh = false;
+    const want = ++careerSeq;
+    const say = (html: string): void => {
+      box.innerHTML = html;
+      box.hidden = false;
+    };
+    code.then(
+      (m) => {
+        if (want !== careerSeq) return;
+        try {
+          careerView = m.showCareer(box, input);
+        } catch (e) {
+          careerView = null;
+          say(`<p class="err">${esc((e as Error).message || String(e))}</p>`);
+        }
+      },
+      () => {
+        if (want === careerSeq)
+          say(
+            `<p class="err">Part of this page didn't download: the career section. Reload the page to try again.</p>`,
+          );
+      },
+    );
   }
 
   function drawRating(): void {
@@ -406,6 +470,7 @@ export function startApp(env: AppEnv): void {
     if (w !== rw) {
       rw = w;
       drawRating();
+      careerView?.resize();
     }
   });
   // What the visitor asked of the page before this script arrived comes before whatever the

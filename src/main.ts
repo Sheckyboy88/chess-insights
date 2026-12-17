@@ -30,6 +30,8 @@ startApp({
   // would otherwise ask for a worker file that is no longer there.
   loader: connect(loaderWorker),
   sampleLoader: connect(sampleWorker),
+  // Fetched when the first lookup starts. It brings its own stylesheet.
+  career: () => import('./ui/career/career.ts'),
   engine: createEngine({
     make: () => new Worker(new URL(ENGINE_FILE, location.href)) as unknown as EngineWorker,
     setTimeout: (fn, ms) => setTimeout(fn, ms),

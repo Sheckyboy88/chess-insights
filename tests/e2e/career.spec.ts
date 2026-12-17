@@ -1,0 +1,267 @@
+// The career section in a browser: drawn between the filters and the cards of every report, from
+// a script of its own that the page fetches when a lookup starts. The picture is read back pixel
+// by pixel, so a square drawn in the wrong colour, or a record shown on the wrong games, fails
+// here. The numbers themselves are tested in tests/unit/core/records.test.ts, and the markup and
+// the view in tests/unit/ui/career-*.test.ts.
+
+import type { Page } from '@playwright/test';
+import { expect, lose, NEW, note, openReport, PARTS, test, USERS } from './support/site.ts';
+
+/** Wait until the picture has filled in. */
+const drawn = (page: Page): Promise<void> =>
+  expect(page.locator('#cr-c')).toHaveAttribute('data-drawn', '1', { timeout: 30_000 });
+
+/** Wins, draws and losses, as the section's heading counts them. */
+async function counted(page: Page): Promise<{ w: number; d: number; l: number }> {
+  const text = await page.locator('.cr-sub').innerText();
+  const n = (word: RegExp): number => Number(word.exec(text)?.[1].replace(/,/g, '') ?? 0);
+  return { w: n(/([\d,]+) wins?\b/), d: n(/([\d,]+) draws?\b/), l: n(/([\d,]+) loss(?:es)?\b/) };
+}
+
+/**
+ * The picture's pixels at full strength in the colour of a win and of a loss. Squares are whole
+ * pixels, so each game's square adds the same number of them.
+ */
+function pixels(page: Page): Promise<{ win: number; loss: number }> {
+  return page.evaluate(() => {
+    const canvas = document.getElementById('cr-c') as HTMLCanvasElement;
+    const css = getComputedStyle(document.getElementById('career')!);
+    const rgb = (name: string): number[] => {
+      const probe = document.createElement('i');
+      probe.style.color = css.getPropertyValue(name).trim();
+      document.body.append(probe);
+      const c = getComputedStyle(probe).color;
+      probe.remove();
+      return c.match(/\d+/g)!.slice(0, 3).map(Number);
+    };
+    const want = { win: rgb('--cw'), loss: rgb('--cl') };
+    const { data } = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height);
+    const n = { win: 0, loss: 0 };
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 3] !== 255) continue;
+      for (const k of ['win', 'loss'] as const)
+        if (data[i] === want[k][0] && data[i + 1] === want[k][1] && data[i + 2] === want[k][2]) n[k]++;
+    }
+    return n;
+  });
+}
+
+test('is drawn between the filters and the cards, with every game on the picture in its colour', async ({
+  visitor,
+}) => {
+  const { page, net } = await visitor();
+  await openReport(page, NEW, USERS[3000]);
+  await expect(page.locator('#career')).toBeVisible();
+  expect(
+    await page.evaluate(() => [...document.getElementById('report')!.children].map((e) => e.id)),
+  ).toEqual(['who', 'filters', 'career', 'body']);
+  await expect(page.locator('#cr-h')).toHaveText(/^3,000 games, (Apr|May) 2022 to Dec 2026$/);
+  await drawn(page);
+  const c = await counted(page);
+  expect(c.w + c.d + c.l).toBe(3000);
+  const px = await pixels(page);
+  // Every win has a square of the same size, and so does every loss.
+  const side = Math.sqrt(px.win / c.w);
+  expect(Number.isInteger(side)).toBe(true);
+  expect(side).toBeGreaterThanOrEqual(4);
+  expect(px.loss).toBe(c.l * side * side);
+  // Payments are off: the three free records, and no offer.
+  await expect(page.locator('.cr-free .cr-rec h3')).toHaveText([
+    'Longest winning streak',
+    'Longest losing streak',
+    'Peak rating',
+  ]);
+  await expect(page.locator('.cr-full')).toHaveCount(0);
+  await expect(page.locator('#cr-buy')).toHaveCount(0);
+  expect(net.console.filter((l) => /^(error|warning):/.test(l))).toEqual([]);
+});
+
+test('shows a record on the picture: its games at full strength and the rest faded', async ({ visitor }) => {
+  const { page } = await visitor();
+  await openReport(page, NEW, USERS[3000]);
+  await drawn(page);
+  const before = await pixels(page);
+  const run = Number((await page.locator('[data-rec="win"] .cr-v b').innerText()).replace(/,/g, ''));
+  await page.locator('[data-rec="win"] .cr-show').click();
+  await expect(page.locator('#cr-hl')).toHaveText(
+    `Showing longest winning streak: ${run} games. Show every game`,
+  );
+  await expect(page.locator('[data-rec="win"] .cr-show')).toHaveAttribute('aria-pressed', 'true');
+  const shown = await pixels(page);
+  const c = await counted(page);
+  const square = before.win / c.w;
+  expect(shown.win).toBe(run * square);
+  expect(shown.loss).toBe(0);
+  await page.locator('#cr-hl button').click();
+  await expect(page.locator('#cr-hl')).toBeHidden();
+  expect(await pixels(page)).toEqual(before);
+});
+
+test('can be read with the keyboard alone, a game at a time', async ({ visitor }) => {
+  const { page } = await visitor();
+  await openReport(page, NEW, USERS[300]);
+  await drawn(page);
+  await page.evaluate(() => {
+    (window as unknown as { opened: string[] }).opened = [];
+    window.open = (u?: string | URL) => {
+      (window as unknown as { opened: string[] }).opened.push(String(u));
+      return null;
+    };
+  });
+  await page.locator('#cr-c').focus();
+  await page.keyboard.press('ArrowLeft');
+  await expect(page.locator('#cr-say')).toHaveText(/^Game 300 of 300\. (Win|Loss|Draw) as (White|Black)/);
+  await expect(page.locator('#cr-tip')).toBeVisible();
+  await page.keyboard.press('Home');
+  await expect(page.locator('#cr-say')).toHaveText(/^Game 1 of 300\. /);
+  await page.keyboard.press('ArrowDown');
+  await expect(page.locator('#cr-say')).not.toHaveText(/^Game 1 of 300\. /);
+  await page.keyboard.press('Enter');
+  const opened = await page.evaluate(() => (window as unknown as { opened: string[] }).opened);
+  expect(opened).toHaveLength(1);
+  expect(opened[0]).toMatch(/^https:\/\/www\.chess\.com\/game\//);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#cr-tip')).toBeHidden();
+  // Tab goes on from the picture to the records' buttons.
+  await page.keyboard.press('Tab');
+  await expect(page.locator('[data-rec="win"] .cr-show')).toBeFocused();
+});
+
+test('follows the filters', async ({ visitor }) => {
+  const { page } = await visitor();
+  await openReport(page, NEW, USERS[3000]);
+  await drawn(page);
+  await page.locator('#f-per').selectOption('3m');
+  await expect(page.locator('#cr-h')).not.toHaveText(/^3,000 games/);
+  const shown = Number((await page.locator('#body .kpi b').first().innerText()).replace(/,/g, ''));
+  await expect(page.locator('#cr-h')).toHaveText(new RegExp(`^${shown.toLocaleString('en-US')} games?, `));
+  await drawn(page);
+});
+
+test.describe('the preview of the lock', () => {
+  test('is locked, unlocks with the preview key, and stays unlocked in that tab only', async ({
+    visitor,
+  }) => {
+    const { page } = await visitor();
+    await page.goto(`${NEW}?sample&pass=preview`);
+    await expect(page.locator('#report')).toBeVisible({ timeout: 60_000 });
+    await drawn(page);
+    const locked = page.locator('.cr-full.cr-locked');
+    await expect(locked).toBeVisible();
+    await expect(locked.locator('.cr-pass h3')).toHaveText('See the rest of the career');
+    await expect(locked.locator('.cr-pass-note')).toHaveText(
+      'Preview: no payment is taken and nothing is stored.',
+    );
+    await page.locator('#cr-buy').click();
+    await expect(page.locator('#cr-key-in')).toBeFocused();
+    await expect(page.locator('#cr-key-in')).toHaveValue('PREVIEW');
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.cr-full:not(.cr-locked)')).toBeVisible();
+    await expect(page.locator('#cr-full-h')).toBeFocused();
+    await expect(page.locator('.cr-preview')).toContainText('Preview: unlocked in this tab only');
+    await expect(page.locator('.cr-wall .cr-rec')).toHaveCount(12);
+    await expect(page.locator('.cr-card h3')).toHaveText([
+      'Every streak',
+      'Year by year',
+      'Every day played',
+      'When you play',
+    ]);
+    // The streak chart is drawn at the width of its box, and the calendar has a row a year.
+    const box = await page.locator('#cr-streaks-box').evaluate((el) => el.clientWidth);
+    expect(Number(await page.locator('#cr-streaks-box svg').getAttribute('width'))).toBe(Math.max(260, box));
+    const years = await page.locator('.cr-years tbody tr').count();
+    await expect(page.locator('svg.cr-cal')).toHaveCount(years);
+    await expect(page.locator('.cr-week tbody tr')).toHaveCount(7);
+    // Nothing was kept: a reload is locked again.
+    expect(await page.evaluate(() => [localStorage.length, sessionStorage.length])).toEqual([0, 0]);
+    await page.reload();
+    await expect(page.locator('#report')).toBeVisible({ timeout: 60_000 });
+    await expect(page.locator('.cr-full.cr-locked')).toBeVisible();
+  });
+
+  test('fits a phone, unlocked, with nothing wider than the screen', async ({ visitor }) => {
+    const { page } = await visitor({ look: 'phone' });
+    await page.goto(`${NEW}?sample&pass=preview`);
+    await expect(page.locator('#report')).toBeVisible({ timeout: 60_000 });
+    await drawn(page);
+    await page.locator('#cr-buy').click();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.cr-full:not(.cr-locked)')).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    const canvas = await page.locator('#cr-c').boundingBox();
+    expect(canvas!.x).toBeGreaterThanOrEqual(0);
+    expect(canvas!.x + canvas!.width).toBeLessThanOrEqual(390);
+  });
+});
+
+test('draws in the colours of the dark scheme in the dark', async ({ visitor }) => {
+  const { page } = await visitor({ look: 'dark' });
+  await openReport(page, NEW, USERS[300]);
+  await drawn(page);
+  expect(
+    await page.locator('#career').evaluate((el) => getComputedStyle(el).getPropertyValue('--cw').trim()),
+  ).toBe('#47b777');
+  const px = await pixels(page);
+  const c = await counted(page);
+  expect(px.win).toBeGreaterThan(0);
+  expect(px.win * c.l).toBe(px.loss * c.w);
+});
+
+test('is fetched when a lookup starts, and not by a visit to the home page', async ({ visitor }) => {
+  const { page } = await visitor();
+  const asked: string[] = [];
+  page.on('request', (r) => asked.push(r.url()));
+  await page.goto(NEW);
+  await page.evaluate(() => document.fonts.ready);
+  expect(asked.filter((u) => PARTS.career.test(u))).toEqual([]);
+  await page.locator('#user').fill(USERS[300]);
+  await page.locator('#go button').click();
+  await expect(page.locator('#report')).toBeVisible({ timeout: 60_000 });
+  await drawn(page);
+  expect(asked.filter((u) => PARTS.career.test(u))).toHaveLength(1);
+});
+
+test('says so when its script does not arrive, and the report is all there', async ({ visitor }) => {
+  const { page, context } = await visitor();
+  const lost = await lose(context, PARTS.career, 1000);
+  await openReport(page, NEW, USERS[300]);
+  await expect(page.locator('#career')).toHaveText(
+    "Part of this page didn't download: the career section. Reload the page to try again.",
+  );
+  await expect(page.locator('#body .card')).toHaveCount(8);
+  expect(lost.asked).toBeGreaterThanOrEqual(1);
+  // Each drawing asks for it again. Whether the browser then fetches the file again, or answers
+  // from the failure it remembers until the page is reloaded, is the browser's own choice.
+  await page.locator('#f-rated').check();
+  await expect(page.locator('#career')).toHaveText(
+    "Part of this page didn't download: the career section. Reload the page to try again.",
+  );
+  await expect(page.locator('#body .card')).toHaveCount(8);
+});
+
+test('is drawn soon after the report of a 20,000-game account', async ({ visitor }, info) => {
+  test.setTimeout(240_000);
+  const { page } = await visitor();
+  // When the report appears, and when the picture has filled in, by the page's own clock.
+  await page.addInitScript(() => {
+    const t: { report?: number; drawn?: number } = {};
+    (window as unknown as { times: typeof t }).times = t;
+    new MutationObserver(() => {
+      const report = document.getElementById('report');
+      if (report && !report.hidden && t.report === undefined) t.report = performance.now();
+      if (document.getElementById('cr-c')?.dataset.drawn === '1' && t.drawn === undefined)
+        t.drawn = performance.now();
+    }).observe(document, { subtree: true, childList: true, attributes: true });
+  });
+  await openReport(page, NEW, USERS[20000], 180_000);
+  await expect(page.locator('#cr-h')).toHaveText(/^20,000 games, /);
+  await drawn(page);
+  const t = await page.evaluate(
+    () => (window as unknown as { times: { report: number; drawn: number } }).times,
+  );
+  const ms = Math.round(t.drawn - t.report);
+  note(info, 'career', `section drawn and picture filled in ${ms} ms after the report appeared`);
+  // The picture takes 650 ms to fill in. The rest is the section's own work.
+  expect(ms).toBeGreaterThanOrEqual(600);
+  expect(ms).toBeLessThan(5000);
+});

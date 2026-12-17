@@ -33,19 +33,22 @@ const MAIN = asset('index', 'js');
 const LOADER = asset('loader\\.worker', 'js');
 const SAMPLE = asset('sample\\.worker', 'js');
 const STYLES = asset('index', 'css');
-const SCRIPTS = [MAIN, LOADER, SAMPLE];
+/** The career section's script and stylesheet, fetched when the first lookup starts. */
+const CAREER = asset('career', 'js');
+const SCRIPTS = [MAIN, LOADER, SAMPLE, CAREER];
 const html = read('index.html');
 const doc = new JSDOM(html).window.document;
 const boot = doc.querySelector('body script:not([src])')?.textContent ?? '';
 
 describe('the files', () => {
-  it('are the page, its styles, three scripts, the fonts, the engine, the licences and a version stamp', () => {
+  it('are the page, its styles, four scripts, the fonts, the engine, the licences and a version stamp', () => {
     expect(files.filter((f) => !f.endsWith('.woff2'))).toEqual(
       [
         MAIN,
         STYLES,
         LOADER,
         SAMPLE,
+        CAREER,
         'engine/Copying.txt',
         'engine/README.md',
         'engine/stockfish-18-lite-single.js',
@@ -87,7 +90,9 @@ describe('the files', () => {
   it('have no source map and nothing left over from development', () => {
     expect(files.filter((f) => f.endsWith('.map'))).toEqual([]);
     for (const f of [...SCRIPTS, 'index.html']) {
-      expect(read(f), f).not.toMatch(/sourceMappingURL|mock-api|localhost:8000|import\.meta\.env|__vite/);
+      // __vitePreload is not development code: see the test of how the page fetches the career section.
+      const text = f === MAIN ? read(f).replace(/__vitePreload/g, '') : read(f);
+      expect(text, f).not.toMatch(/sourceMappingURL|mock-api|localhost:8000|import\.meta\.env|__vite/);
     }
   });
 });
@@ -161,6 +166,7 @@ describe('what the scripts can reach', () => {
   it('only the worker that loads real accounts can use the network, and it asks in one place', () => {
     expect(calls(MAIN, FETCH)).toBe(0);
     expect(calls(SAMPLE, FETCH)).toBe(0);
+    expect(calls(CAREER, FETCH)).toBe(0);
     expect(calls(LOADER, FETCH)).toBe(1);
     expect(boot.match(FETCH)).toBeNull();
     for (const f of SCRIPTS)
@@ -174,6 +180,8 @@ describe('what the scripts can reach', () => {
     expect(calls(MAIN, /indexedDB/g)).toBe(0);
     expect(calls(SAMPLE, /indexedDB|localStorage/g)).toBe(0);
     expect(calls(LOADER, /localStorage/g)).toBe(0);
+    // The career section keeps nothing: an unlocked preview lasts until the page is reloaded.
+    expect(calls(CAREER, /indexedDB|localStorage|sessionStorage|document\.cookie/g)).toBe(0);
   });
 
   it('the page starts workers and the engine from files of the site only', () => {
@@ -183,6 +191,24 @@ describe('what the scripts can reach', () => {
     expect(read(MAIN)).toContain(SAMPLE.replace('assets/', ''));
     expect(read(MAIN)).toContain('engine/stockfish-18-lite-single.js');
     expect(read(MAIN)).not.toMatch(/createObjectURL|Blob\(/);
+    expect(read(CAREER)).not.toMatch(/new Worker\(|createObjectURL|Blob\(/);
+  });
+
+  it('the page fetches one more script of its own, the career section, and nothing ahead of it', () => {
+    // Vite wraps every import() in a helper that can fetch a stylesheet or a shared script
+    // first. The section brings its stylesheet inside its script, and shares only the page's own
+    // script, which is already there, so the helper is given nothing to fetch first.
+    const imports = [...read(MAIN).matchAll(/import\(/g)];
+    expect(imports).toHaveLength(1);
+    expect(read(MAIN)).toContain(
+      `__vitePreload(()=>import(\`./${CAREER.replace('assets/', '')}\`),[],import.meta.url)`,
+    );
+    // The section's script asks for the page's script and for nothing else.
+    const asks = [...read(CAREER).matchAll(/(?:\bfrom|\bimport)\s*\(?\s*["'`]([^"'`]+)["'`]/g)].map(
+      (m) => m[1],
+    );
+    expect(asks).toEqual([`./${MAIN.replace('assets/', '')}`]);
+    expect(read(CAREER)).not.toMatch(/\bimport\(/);
   });
 
   it('the addresses written in them are chess.com, and example addresses inside the sample', () => {
@@ -199,6 +225,9 @@ describe('what the scripts can reach', () => {
       'www.chess.com',
     ]);
     expect(hosts(STYLES)).toEqual([]);
+    // The career section links a game to chess.com only when its address is a chess.com game.
+    expect(hosts(CAREER)).toEqual(['www']);
+    expect(read(CAREER)).toContain(String.raw`https:\/\/www\.chess\.com\/`);
   });
 });
 
@@ -207,6 +236,9 @@ describe('the browsers the scripts run in', () => {
   // Safari 13.1.
   // The compiler holds the source to the ES2018 library (tsconfig.app.json). These tests
   // hold the built scripts to ES2018 syntax, and to regular expressions those browsers read.
+  // One thing newer is allowed: import() in a module, which fetches the career section. Those
+  // browsers run it (Chrome 63, Firefox 67, Safari 11.1). A worker could not before Firefox 114
+  // and Safari 15, and the workers are classic scripts, so it stays refused in those.
   const K = ts.SyntaxKind;
   const tooNew = (path: string, code: string, module: boolean): string[] => {
     const found: string[] = [];
@@ -229,8 +261,8 @@ describe('the browsers the scripts run in', () => {
       else if (ts.isCatchClause(n) && !n.variableDeclaration) found.push(`a catch with no name: ${at(n)}`);
       else if (ts.isNumericLiteral(n) && n.getText(file).includes('_'))
         found.push(`a number with separators: ${at(n)}`);
-      else if (ts.isCallExpression(n) && n.expression.kind === K.ImportKeyword)
-        found.push(`import(): ${at(n)}`);
+      else if (ts.isCallExpression(n) && n.expression.kind === K.ImportKeyword && !module)
+        found.push(`import() in a classic script: ${at(n)}`);
       else if (ts.isMetaProperty(n) && !module) found.push(`import.meta in a classic script: ${at(n)}`);
       else if (ts.isAwaitExpression(n)) {
         let p: ts.Node | undefined = n.parent;
@@ -269,7 +301,7 @@ describe('the browsers the scripts run in', () => {
       'a class field',
       'a catch with no name',
       'a number with separators',
-      'import()',
+      'import() in a classic script',
       'import.meta in a classic script',
       'await outside a function',
       'look-behind',
@@ -288,13 +320,15 @@ describe('the browsers the scripts run in', () => {
         false,
       ),
     ).toEqual([]);
+    expect(tooNew('module.js', "import.meta.url; import('./x.js');", true)).toEqual([]);
   });
 
   it.each([
     [MAIN, true],
     [LOADER, false],
     [SAMPLE, false],
-  ])('%s uses nothing newer than ES2018', (path, module) => {
+    [CAREER, true],
+  ])('%s uses nothing newer than ES2018, apart from import() in a module', (path, module) => {
     expect(tooNew(path, read(path), module)).toEqual([]);
   });
 
@@ -337,6 +371,11 @@ describe('the weight of a first visit', () => {
     expect(gzip(SAMPLE)).toBeLessThan(230_000);
     // The page does not fetch it up front.
     expect(html).not.toContain(SAMPLE);
+  });
+
+  it('the career section costs one more file, fetched when the first lookup starts: under 20 KB compressed', () => {
+    expect(gzip(CAREER)).toBeLessThan(20_000);
+    expect(html).not.toContain(CAREER.replace('assets/', ''));
   });
 
   it('the two fonts a visitor reading English needs are 71 KB, as they were from Google', () => {

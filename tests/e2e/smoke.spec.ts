@@ -102,6 +102,16 @@ test("a username opens its report, and a second visit reads the browser's cache"
   await expect(page.locator('#report')).toBeVisible({ timeout: 120_000 });
   await expect(page.locator('#who p')).toContainText('300 games from Jan 2026 to Dec 2026');
   expect(page.url()).toBe(`${NEW}?u=${user}`);
+  // The career section comes in a script of its own, and draws its picture on a canvas.
+  await expect(page.locator('#cr-h')).toHaveText('300 games, Jan 2026 to Dec 2026');
+  await expect(page.locator('#cr-c')).toHaveAttribute('data-drawn', '1', { timeout: 30_000 });
+  const painted = await page.locator('#cr-c').evaluate((c: HTMLCanvasElement) => {
+    const { data } = c.getContext('2d')!.getImageData(0, 0, c.width, c.height);
+    let n = 0;
+    for (let i = 3; i < data.length; i += 4) if (data[i] === 255) n++;
+    return n;
+  });
+  expect(painted).toBeGreaterThan(300 * 16);
   // The profile, the list of months and twelve months.
   expect(net.api.log).toHaveLength(14);
 

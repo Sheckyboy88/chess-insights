@@ -1,0 +1,671 @@
+/* The career section. It arrives with the section's script, after the report is drawn, so a first
+   visit does not pay for it. Results use their own greens and reds here: the report's (--win and
+   --loss) are too close for readers with red-green colour blindness at the size of one square.
+   These were checked for that, for contrast and for colour-blind separation, in light and dark. */
+.career {
+  --cw: #036639;
+  --cd: #8c92a3;
+  --cl: #f05846;
+  --q0: var(--zone);
+  --q1: #cce3fd;
+  --q2: #84b9f3;
+  --q3: #338ced;
+  --q4: #1b64be;
+  --q5: #0e3d7e;
+  padding: 34px 0 30px;
+  border-bottom: 1px solid var(--line);
+}
+@media (prefers-color-scheme: dark) {
+  .career {
+    --cw: #47b777;
+    --cd: #69708a;
+    --cl: #cc3526;
+    --q1: #0e3d7e;
+    --q2: #1b64be;
+    --q3: #338ced;
+    --q4: #84b9f3;
+    --q5: #cce3fd;
+  }
+}
+.career[hidden] {
+  display: none;
+}
+.cr-kick {
+  margin: 0 0 8px;
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--mute);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.cr-head h2 {
+  font-size: clamp(26px, 3.4vw, 38px);
+  letter-spacing: -0.01em;
+  max-width: 30em;
+}
+.cr-sub {
+  margin: 10px 0 0;
+  color: var(--mute);
+  font-size: 16px;
+}
+
+/* the picture */
+.cr-pic {
+  margin: 22px 0 0;
+  padding: 18px 18px 16px;
+  background: var(--zone);
+  border-radius: 16px;
+}
+.cr-pic figcaption {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 20px;
+  align-items: center;
+  margin-bottom: 14px;
+}
+.cr-pic figcaption p {
+  margin: 0;
+  font-size: 14px;
+  color: var(--mute);
+  flex: 1 1 280px;
+}
+.cr-pic-box {
+  position: relative;
+}
+.cr-pic canvas {
+  display: block;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.cr-pic canvas:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 6px;
+  border-radius: 2px;
+}
+.cr-hl {
+  margin: 0 0 12px;
+  font-size: 14px;
+  font-weight: 600;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  align-items: center;
+}
+.cr-hl[hidden] {
+  display: none;
+}
+.cr-tip {
+  position: absolute;
+  z-index: 3;
+  transform: translateX(-50%);
+  width: max-content;
+  /* min() needs Chrome 79 and Firefox 75. Before them, the first line holds. */
+  max-width: 300px;
+  max-width: min(300px, calc(100vw - 56px));
+  background: var(--ink);
+  color: var(--bg);
+  font-size: 13px;
+  line-height: 1.45;
+  padding: 9px 12px;
+  border-radius: 10px;
+  pointer-events: none;
+  box-shadow: 0 10px 30px rgba(0, 0, 30, 0.28);
+}
+.cr-tip[hidden] {
+  display: none;
+}
+.cr-tip p {
+  margin: 0;
+}
+.cr-tip .cr-tip-t {
+  font-weight: 600;
+  font-size: 14px;
+}
+.cr-tip.pinned {
+  pointer-events: auto;
+}
+.cr-tip p.cr-tip-acts {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-top: 8px;
+}
+.cr-tip-acts button {
+  min-width: 36px;
+  min-height: 36px;
+  border: 0;
+  border-radius: 8px;
+  background: rgba(127, 127, 127, 0.28);
+  color: inherit;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+.cr-tip-acts button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.cr-tip-acts a {
+  flex: 1;
+  min-height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: inherit;
+  font-weight: 600;
+}
+
+/* legends and small marks */
+.cr-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  font-size: 13px;
+  color: var(--mute);
+  margin: 0 0 10px;
+}
+.cr-pic .cr-legend {
+  margin: 0;
+}
+.cr-legend i {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+  margin-right: 6px;
+  vertical-align: -1px;
+}
+.cr-legend .w,
+.cr-run.w i,
+.cr-bar .w {
+  background: var(--cw);
+}
+.cr-legend .d,
+.cr-bar .d {
+  background: var(--cd);
+}
+.cr-legend .l,
+.cr-run.l i,
+.cr-bar .l {
+  background: var(--cl);
+}
+.cr-legend .q1,
+.cr-week .q1 {
+  background: var(--q1);
+}
+.cr-legend .q2,
+.cr-week .q2 {
+  background: var(--q2);
+}
+.cr-legend .q3,
+.cr-week .q3 {
+  background: var(--q3);
+}
+.cr-legend .q4,
+.cr-week .q4 {
+  background: var(--q4);
+}
+.cr-legend .q5,
+.cr-week .q5 {
+  background: var(--q5);
+}
+.cr-week .q0 {
+  background: var(--q0);
+}
+.cr-run {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  align-items: center;
+  margin: 2px 0;
+}
+.cr-run i {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+}
+.cr-run em {
+  font-style: normal;
+  font-size: 12px;
+  color: var(--mute);
+  margin-left: 4px;
+}
+.cr-bar {
+  display: flex;
+  gap: 2px;
+  height: 10px;
+  border-radius: 3px;
+  overflow: hidden;
+  min-width: 80px;
+  margin: 4px 0;
+}
+.cr-bar i {
+  display: block;
+  min-width: 2px;
+}
+.cr-line {
+  display: block;
+  width: 100%;
+  height: 34px;
+  overflow: visible;
+  margin: 2px 0;
+}
+.cr-line .all {
+  fill: none;
+  stroke: var(--mute);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+  opacity: 0.55;
+}
+.cr-line .hi {
+  fill: none;
+  stroke: var(--you);
+  stroke-width: 2.5;
+  vector-effect: non-scaling-stroke;
+}
+
+/* the records */
+.cr-recs {
+  list-style: none;
+  margin: 16px 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr));
+  gap: 12px;
+}
+.cr-free {
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+}
+.cr-rec {
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.cr-rec h3,
+.cr-rec h4 {
+  font:
+    600 14px/1.3 Inter,
+    sans-serif;
+  color: var(--mute);
+  margin: 0;
+}
+.cr-v {
+  margin: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 4px 8px;
+  flex-wrap: wrap;
+}
+.cr-v b {
+  font:
+    700 38px/1 'Space Grotesk',
+    Inter,
+    sans-serif;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+.cr-free .cr-v b {
+  font-size: 46px;
+}
+.cr-v span {
+  font-size: 15px;
+  color: var(--mute);
+}
+.cr-when {
+  margin: 0;
+  font-size: 14px;
+}
+.cr-acts {
+  margin: auto 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 16px;
+  padding-top: 2px;
+}
+.cr-show,
+.cr-link {
+  background: none;
+  border: 0;
+  padding: 0;
+  min-height: 32px;
+  color: var(--you);
+  font:
+    600 14px Inter,
+    sans-serif;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.cr-show[aria-pressed='true'] {
+  color: var(--ink);
+  text-decoration: none;
+}
+.cr-show[aria-pressed='true']::before {
+  content: '';
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--you);
+  margin-right: 6px;
+  vertical-align: 1px;
+}
+.cr-open {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+/* the full career */
+.cr-full {
+  margin-top: 30px;
+}
+.cr-full-h {
+  font-size: 24px;
+}
+.cr-full-h:focus {
+  outline: none;
+}
+.cr-full-h:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 4px;
+}
+.cr-preview {
+  margin: 12px 0 0;
+}
+.cr-cards {
+  margin-top: 18px;
+}
+.cr-card .chart {
+  min-height: 40px;
+}
+.cr-streaks {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+.cr-streaks text {
+  fill: var(--mute);
+  font:
+    12px Inter,
+    sans-serif;
+}
+.cr-streaks .note {
+  fill: var(--ink);
+  font-weight: 600;
+}
+.cr-streaks .side {
+  font-weight: 600;
+}
+.cr-streaks .axis {
+  stroke: var(--line);
+}
+.cr-streaks .w {
+  fill: var(--cw);
+}
+.cr-streaks .l {
+  fill: var(--cl);
+}
+.cr-years .cr-bar {
+  height: 12px;
+  margin: 0;
+}
+.cr-k {
+  color: var(--mute);
+  font-size: 13px;
+}
+.cr-cals {
+  display: grid;
+  gap: 16px;
+}
+.cr-cal-y h4 {
+  font:
+    600 15px Inter,
+    sans-serif;
+  margin: 0 0 2px;
+}
+.cr-cal-y h4 span {
+  color: var(--mute);
+  font-weight: 400;
+  font-size: 13px;
+  margin-left: 6px;
+}
+.cr-cal-m {
+  position: relative;
+  height: 16px;
+  font-size: 11px;
+  color: var(--mute);
+}
+.cr-cal-m span {
+  position: absolute;
+  top: 0;
+}
+.cr-cal {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.cr-cal .q0 {
+  fill: var(--q0);
+}
+.cr-cal .q1 {
+  fill: var(--q1);
+}
+.cr-cal .q2 {
+  fill: var(--q2);
+}
+.cr-cal .q3 {
+  fill: var(--q3);
+}
+.cr-cal .q4 {
+  fill: var(--q4);
+}
+.cr-cal .q5 {
+  fill: var(--q5);
+}
+.cr-week {
+  border-collapse: separate;
+  border-spacing: 2px;
+  width: 100%;
+  min-width: 280px;
+  table-layout: fixed;
+  font-size: 12px;
+}
+.cr-week th {
+  font-size: 11px;
+  color: var(--mute);
+  font-weight: 500;
+  padding: 0 0 4px;
+  border: 0;
+  text-align: left;
+  white-space: nowrap;
+  overflow: visible;
+}
+.cr-week thead td {
+  width: 38px;
+  border: 0;
+  padding: 0;
+}
+.cr-week tbody th {
+  padding: 0 6px 0 0;
+  text-align: right;
+  vertical-align: middle;
+}
+.cr-week td {
+  padding: 0;
+  border: 0;
+  height: 20px;
+  border-radius: 3px;
+}
+.cr-table {
+  margin-top: 12px;
+  font-size: 14px;
+}
+.cr-table summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--you);
+  min-height: 32px;
+}
+.cr-table table {
+  margin-top: 6px;
+}
+.cr-about {
+  margin: 18px 0 0;
+  font-size: 13px;
+  color: var(--mute);
+}
+
+/* the locked part */
+.cr-lock-in {
+  margin-top: 14px;
+}
+.cr-pass {
+  background: var(--brand);
+  color: #fff;
+  border-radius: 16px;
+  padding: 24px;
+  display: grid;
+  gap: 14px;
+  justify-items: start;
+}
+.cr-pass h3 {
+  font-size: clamp(24px, 3vw, 30px);
+}
+.cr-pass-kick {
+  margin: 0;
+  font-weight: 600;
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  opacity: 0.85;
+}
+.cr-pass-list {
+  margin: 0;
+  padding-left: 20px;
+  display: grid;
+  gap: 4px;
+  max-width: 40em;
+}
+.cr-pass-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 20px;
+  align-items: center;
+}
+.cr-pass .btn.pri {
+  background: #fff;
+  border-color: #fff;
+  color: var(--brand);
+  min-height: 48px;
+  padding: 0 22px;
+  font-size: 16px;
+}
+.cr-pass .cr-link {
+  color: #fff;
+  min-height: 44px;
+}
+.cr-pass-note {
+  margin: 0;
+  font-size: 14px;
+  opacity: 0.9;
+}
+.cr-key {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+  max-width: 560px;
+}
+.cr-key p {
+  margin: 0;
+}
+.cr-key label {
+  font-weight: 600;
+}
+.cr-key-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.cr-key input {
+  flex: 1 1 200px;
+  min-height: 48px;
+  padding: 0 14px;
+  border-radius: 10px;
+  border: 2px solid transparent;
+  font-size: 16px;
+  background: #fff;
+  color: #0f1220;
+}
+.cr-key-msg {
+  min-height: 1.5em;
+  font-size: 14px;
+}
+.cr-ghost {
+  max-height: 340px;
+  overflow: hidden;
+  margin-top: 12px;
+  pointer-events: none;
+  user-select: none;
+  -webkit-mask-image: linear-gradient(#000 30%, transparent);
+  mask-image: linear-gradient(#000 30%, transparent);
+}
+.cr-ghost .cr-rec {
+  opacity: 0.7;
+}
+.cr-ghost .cr-v i {
+  display: block;
+  height: 34px;
+  border-radius: 6px;
+  background: var(--zone);
+}
+.cr-ghost .cr-when i {
+  display: block;
+  height: 12px;
+  width: 72%;
+  border-radius: 4px;
+  background: var(--zone);
+}
+@media (max-width: 600px) {
+  .cr-pic {
+    padding: 14px 12px 12px;
+    margin-left: -8px;
+    margin-right: -8px;
+  }
+  .cr-v b {
+    font-size: 34px;
+  }
+  .cr-free .cr-v b {
+    font-size: 40px;
+  }
+  .cr-pass {
+    padding: 20px;
+  }
+  .cr-wall {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .cr-wall .cr-rec {
+    padding: 12px;
+  }
+  .cr-wall .cr-v b {
+    font-size: 28px;
+  }
+  .cr-wall .cr-v span,
+  .cr-wall .cr-when,
+  .cr-wall .cr-show,
+  .cr-wall .cr-open {
+    font-size: 13px;
+  }
+  .cr-cal-m span:nth-child(even) {
+    display: none;
+  }
+}

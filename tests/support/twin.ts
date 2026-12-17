@@ -386,6 +386,12 @@ interface Watched {
    * of the page as served. The note comes and goes.
    */
   sampleLink: Element | null;
+  /**
+   * The career section (#career), which only the new page has. It is part of the page as served,
+   * hidden and empty. A page started without the section's code, as every page in these tests is,
+   * leaves it so. It is left out of the comparison whatever it holds.
+   */
+  career: Element | null;
 }
 
 /** An element as it appears in its parent's HTML, with the white space before it when that is all there is before it. */
@@ -401,6 +407,14 @@ function without(html: string, piece: string): string {
   if (at < 0)
     throw new Error(`The page's HTML does not hold this, which was to be left out: ${piece.slice(0, 80)}`);
   return html.slice(0, at) + html.slice(at + piece.length);
+}
+
+/**
+ * Some HTML of a page without one element of it, as it is written there, with the white space
+ * before it. An element that is not in the page leaves the HTML as it is.
+ */
+export function leaveOut(html: string, el: Element | null): string {
+  return el?.isConnected ? without(html, asWritten(el)) : html;
 }
 
 const watched = new WeakMap<Side, Watched>();
@@ -423,6 +437,7 @@ function look(s: Side): Watched {
       controls: [],
       scripts: [...s.doc.body.querySelectorAll('script')].map(asWritten),
       sampleLink: s.doc.body.querySelector('.note.sample'),
+      career: s.doc.getElementById('career'),
     };
     made.observer.observe(s.doc.body, {
       subtree: true,
@@ -439,7 +454,7 @@ function look(s: Side): Watched {
   let html = s.doc.body.innerHTML;
   for (const script of w.scripts) html = without(html, script);
   const note = s.doc.getElementById('sample-note');
-  for (const el of [w.sampleLink, note]) if (el?.isConnected) html = without(html, asWritten(el));
+  for (const el of [w.sampleLink, note, w.career]) html = leaveOut(html, el);
   w.body = html.trimEnd().split(/(?<=>)(?=<)/);
   w.controls = [...s.doc.querySelectorAll<HTMLInputElement | HTMLSelectElement>('input, select')];
   w.changed = false;

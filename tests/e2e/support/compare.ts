@@ -38,10 +38,11 @@ export interface Reading {
 }
 
 /**
- * The sample report is the one thing step 2 lets a visitor see that they could not see before:
- * a line under the form, and a banner on the sample itself. Comparisons leave both out.
+ * What the new page has and the old page never had. Step 2 added the sample report: a line
+ * under the form, and a banner on the sample itself. The career section came later, between
+ * the filters and the cards; career.spec.ts tests it. Comparisons leave all three out.
  */
-const NEW_ONLY = '.note.sample, #sample-note';
+const NEW_ONLY = '.note.sample, #sample-note, #career';
 
 /**
  * While months arrive, the status names the month that came in last. Four are asked for at a
@@ -208,7 +209,7 @@ export const test = base.extend<Fixtures>({
   pair: async ({ visitor, browser }, use, info) => {
     await use(async (look, rest, options = {}) => {
       const [o, n] = await Promise.all([visitor({ ...options, look }), visitor({ ...options, look })]);
-      // The new page's one new line is taken out of the layout on every page it opens, so that
+      // What only the new page has is taken out of the layout on every page it opens, so that
       // heights and pictures can match and a click lands in the same place on both.
       await n.context.addInitScript((css) => {
         document.addEventListener('DOMContentLoaded', () => {

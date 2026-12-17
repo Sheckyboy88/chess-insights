@@ -2,7 +2,7 @@
 
 The status board for the run-book in [PLAYBOOK.md](PLAYBOOK.md). Read it at the start of every session, after [CLAUDE.md](../CLAUDE.md) and the playbook.
 
-Last updated on 14 December 2026 by step 2.
+Last updated on 17 December 2026 by the career section, built at the owner's request.
 
 ## How to keep this file true
 
@@ -37,7 +37,7 @@ In the order the playbook runs them.
 
 | Step | What | State | Pull request | Open questions |
 |---|---|---|---|---|
-| 5 | Add the career layer | not started | | |
+| 5 | Add the career layer | not started | | Part of it was built early, at the owner's request: see "Outside the order" below, and "Notes for step 5". |
 | 6 | Take the engine to history scale | not started | | |
 | 7 | Add comparisons with players like you | not started | | |
 | 9a | Render three art directions | not started | | Leads to decision B |
@@ -51,6 +51,12 @@ In the order the playbook runs them.
 | 11 | Move to a real home | not started | | Waits for decision C |
 | 12 | Private | not started | | |
 | 13 | Private | not started | | |
+
+### Outside the order, at the owner's request
+
+| What | State | Pull request | Open questions |
+|---|---|---|---|
+| The career section: the career picture, records (the longest streaks and twelve more), every streak, a calendar of days played, year by year, when you play, and a preview of the part a visitor would pay for. The owner asked on 16 December 2026 for free stats with the rest paid for, more records, and spectacular visuals. | in review | | Decision E: payments are off, and the paid part can only be previewed. |
 
 ### Step 14, at three checkpoints
 
@@ -72,7 +78,7 @@ The places where the playbook stops work until the owner answers. The full wordi
 | B | Art direction | Step 9b. It does not start until the owner picks one. | Not reached |
 | C | Hosting | The move in step 11. Prepare everything else meanwhile. | Not reached |
 | D | Stored summaries | Step 10, part 3 (instant share pages). Build the other parts of step 10 meanwhile. | Not reached |
-| E | Charging | Collecting any email address in step 12's demand test, and any billing. | Not reached |
+| E | Charging | Collecting any email address in step 12's demand test, and any billing. Also the career section's paid part, which is off until then. | Asked on 17 December 2026 |
 | F | Launch | Publishing. Step 13 only produces drafts. | Not reached |
 
 Record each answer here with its date, and add it to the decisions log in `CLAUDE.md`. For A, E and F, record only that the owner answered, the date, and whatever already ships on the site.
@@ -174,6 +180,11 @@ Left by step 2. Delete each note once it is dealt with.
 - **Audit the loading code's tests before changing it.** `npm run audit:mutations -- src/data` makes small deliberate mistakes in the loading code and lists the ones no test notices. Step 2 ran the audit over the analysis (`src/core`) only. See "The mutation audit" in `tests/README.md`.
 - **How a part that does not arrive is handled.** `src/worker/connect.ts` starts a worker again after it has failed, and `src/ui/first-paint.ts` holds the form, the recent names and "Cancel" until the script takes them. Both are small and both are step 2's answer to a page that now comes in five files (the page, its stylesheet, its script and two workers). Step 3 moves more work into the worker: keep the tests in `tests/e2e/parts.spec.ts` passing, or replace them with ones for what it builds. What is left as it is about those files is listed above under "The page's own files".
 
+## Notes for step 3, from the career section
+
+- **The first visit has about 0.5 KB left.** The page, its stylesheet, its script and the loading worker came to 31,528 bytes compressed of the 32,000 that `tests/build/dist.test.ts` allows, after the career section added its wiring to `src/ui/app.ts`. A change to the page's own script that needs more has to move something out of it or ask the owner to raise the limit.
+- **The career section is drawn from `renderBody()`**, with the games the filters keep and all the player's games, and its script is fetched in `start()`. A new loader that hands the page its games another way should keep both calls.
+
 ## Notes for step 4
 
 Left by step 2.
@@ -182,3 +193,12 @@ Left by step 2.
 - **The golden files pin today's numbers.** When step 4 changes a number on purpose, retire the golden comparison for it as `tests/README.md` describes. Do not rewrite a golden file from the new code.
 - **Score a rule against the chance each result was drawn from, not against the planted sizes.** A group of games shows the planted effect, plus whatever else falls on the same games, plus the rating's own mark, plus chance. In the 3,000-game fixture the sixth game of a sitting or later scores 10.1 points below the first, where 3 were planted: 4.6 planted in all, 0.1 from the rating, 5.4 chance. `truth.p` beside each game is the chance its result was drawn from, and `truth.elo` is the part that is not planted. `src/fixtures/README.md` has the figures, and `tests/unit/fixtures/document.test.ts` works them out.
 - **The clock's planted pace shows as much less.** The player spends thinking time 1.2 times as fast, and over a career has used about 1.07 times the opponents' time, because a clock stops at zero. And the site records the last clock of a side that lost on time as zero, whatever the archive shows. A rule about clocks has both to deal with. The clock comparisons in `tests/unit/fixtures/career.test.ts` rest on the three fixtures and one career with nothing planted. Run them over other seeds (`seededFixture`, `nullFixture`) before trusting a rule about clocks.
+
+## Notes for step 5
+
+Left by the career section, which built part of this step early at the owner's request.
+
+- **Built:** records (longest winning and losing streaks, the longest run without a loss, most days in a row, the biggest upset, the quickest checkmate, the longest game, the busiest day, the longest sitting, the best and worst days for rating, the biggest climb, the longest break, hours at the board, the peak rating), every streak by length, year by year, a calendar of every day played, live games by weekday and hour in the visitor's time zone, and the signature picture: every game a square in the order played, a month a row, coloured by result, and any game opened from it on chess.com. `src/core/records.ts` and `src/ui/career/`.
+- **Not built:** eras, rivals and the repertoire, the "total hours" record over daily games, and a picture that can be shared.
+- **Free and paid.** `FREE` and `PAID` in `src/ui/career/html.ts` say which records anyone sees and which the pass adds. Payments are off, so today every report shows the free part only. See the decisions log.
+- **Colours.** The section's greens and reds pass a check for red-green colour blindness and the report's older ones do not. Step 9b sets one palette for both.
