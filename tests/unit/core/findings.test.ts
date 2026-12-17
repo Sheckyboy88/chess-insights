@@ -246,6 +246,23 @@ describe('the rating', () => {
     expect(kinds(plain({ rating: rating({}) }))).toEqual(['base', 'rating']);
     expect(kinds(plain({ rating: rating({ n: 19 }) }))).toEqual(['base']);
   });
+
+  it('says whose rating it is when the games come from more than one site, as the rating card does', () => {
+    expect(said(plain({ rating: rating({ site: 'chess.com' }) }))).toContain(
+      "On chess.com, your blitz peak was 1540 in Jun 2026; you're at 1493 now.",
+    );
+    expect(said(plain({ rating: rating({ site: 'Lichess', now: 1540 }) }))).toContain(
+      "On Lichess, you're at your blitz peak right now: 1540.",
+    );
+    expect(said(plain({ rating: rating({ site: 'file' }) }))).toContain(
+      "In the PGN files, your blitz peak was 1540 in Jun 2026; you're at 1493 now.",
+    );
+  });
+
+  it('weighs and places a rating that names its site as it does any other', () => {
+    expect(kinds(plain({ rating: rating({ site: 'Lichess' }) }))).toEqual(['base', 'rating']);
+    expect(kinds(plain({ rating: rating({ site: 'Lichess', n: 19 }) }))).toEqual(['base']);
+  });
 });
 
 describe('the order', () => {
