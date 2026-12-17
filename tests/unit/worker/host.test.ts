@@ -1161,6 +1161,8 @@ describe('the moves of losses, for the engine check', () => {
     const before = w.requests.length;
     const games = await asked(w, h, 3, { ...ALL, cls: 'blitz' });
     expect(w.requests).toHaveLength(before);
+    // The surroundings of the lookup are used again: nothing new is made for the moves.
+    expect(h.nows).toEqual([NOW]);
     expect(games.map((x) => x.g.u)).toEqual(await newestLosses(w.store, KEY, 3, (k) => k === 'blitz'));
     for (const x of games) {
       const ym = new Date(x.g.t * 1000).toISOString().slice(0, 7).replace('-', '/');
