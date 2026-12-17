@@ -363,6 +363,8 @@ export interface ReportInput {
   notes?: readonly string[];
   /** Whose rating each game carries, for a career on more than one site. See `stats`. */
   pool?: (g: SessionGame) => RatingPool;
+  /** This browser is not keeping the games, which a site will send again on the next visit: the report says so. */
+  notKept?: boolean;
 }
 
 /** The headline while games are still arriving. */
@@ -387,6 +389,7 @@ export function reportView({
   unreadable = 0,
   notes = [],
   pool,
+  notKept,
 }: ReportInput): ReportView {
   if (!F.length) return { html: noGamesHtml(), S: null };
   const S = stats(F, f, pool);
@@ -413,6 +416,9 @@ export function reportView({
     );
   for (const n of notes) more(esc(n));
   if (warn) html += `<p class="warn">${warn}</p>`;
+  // A note of its own: it is about this browser, and not about what the report is missing.
+  if (notKept)
+    html += `<p class="warn" id="not-kept">This browser isn't keeping these games, so the next visit downloads them again.</p>`;
   html += '<div class="grid">';
   html +=
     ratingCard(S, partial) +

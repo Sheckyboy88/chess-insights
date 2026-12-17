@@ -441,6 +441,11 @@ export function createHost(
       unreadable: x,
       notes: notesOf(j, final),
       pool,
+      // The store could not be used, or has stopped being usable: the footer's "kept in your
+      // browser" is then not true, and the report says so. Not of the sample, which keeps nothing
+      // by design, nor of files alone, which no site sends again. Read at every drawing, since a
+      // store can stop keeping part-way, and says it keeps until its database has answered.
+      notKept: !e.sample && !e.store.kept && j.career.some((a) => a.site !== 'file'),
     });
     post({
       type: 'report',

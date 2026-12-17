@@ -86,6 +86,7 @@ export interface WorldOptions {
   latency?: number;
   /** How long Lichess's export takes over each line, in ms. 0: the whole export arrives at once. */
   every?: number;
+  /** The browser's database. `keptStore()` unless the test says. */
   store?: Store;
   /** What the client's probe of the page's own server says, after the last request that had no answer. */
   probe?: ClientDeps['probe'];
@@ -116,6 +117,14 @@ export interface World {
   /** A PGN file, as the page hands one to the worker. */
   file(text: string, name: string): File;
 }
+
+/**
+ * A store in memory that stands in for the browser's database: it keeps what it is given for as
+ * long as the test's world lasts, across a reload, and says that it keeps. A store from
+ * `memoryStore()` alone is a browser that keeps nothing past the page, as the loader worker has
+ * where the database cannot be used.
+ */
+export const keptStore = (): Store => ({ ...memoryStore(), kept: true });
 
 const aborted = (): DOMException => new DOMException('The operation was aborted.', 'AbortError');
 
@@ -169,7 +178,7 @@ function streamOf(
 
 export function world(o: WorldOptions = {}): World {
   const clock = new VirtualClock(NOW);
-  const store = o.store ?? memoryStore();
+  const store = o.store ?? keptStore();
   const chessCom = createMockApi(API, o.chessCom ?? []);
   const lichess = createMockLichess(LICHESS, o.lichess ?? [], { now: NOW, ...o.lichessOptions });
   const requests: Request[] = [];

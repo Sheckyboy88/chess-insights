@@ -5,8 +5,8 @@
 // the page says when a part of it does not arrive; from step 3, a report while its months
 // arrive, a report of a chess.com account and a Lichess account together, the same report while
 // Lichess's games load with the offer to sign in, the form that adds an account, a Lichess account
-// that was told to slow down, the report of a PGN file, and the home page with Lichess chosen.
-// `npm run screenshots` writes them again.
+// that was told to slow down, the report of a PGN file, the home page with Lichess chosen, and a
+// report in a browser that keeps nothing. `npm run screenshots` writes them again.
 // They are a record for people to look at. What holds the two pages to the same pixels is
 // tests/e2e/parity.spec.ts, which compares them on every run.
 
@@ -20,6 +20,7 @@ import {
   LICHESS_USERS,
   lose,
   NEW,
+  newerRelease,
   OLD,
   PARTS,
   reportDone,
@@ -156,6 +157,16 @@ for (const look of Object.keys(NAMES) as Look[]) {
     await page.locator('#pgn').setInputFiles(pgnFile(USERS[300]));
     await reportShown(page);
     await save(page, `pgn-${NAMES[look]}-after`);
+  });
+
+  test(`a report in a browser that keeps nothing, ${NAMES[look]}`, async ({ visitor }) => {
+    const { page, context } = await visitor({ look, scale: scale(look) });
+    // A newer release has the database, so this one keeps the games in memory, and says so.
+    await newerRelease(context);
+    await page.goto(`${NEW}?u=${USERS[300]}`);
+    await reportShown(page);
+    await expect(page.locator('#not-kept')).toBeVisible();
+    await save(page, `not-kept-${NAMES[look]}-after`);
   });
 
   test(`home with Lichess chosen, ${NAMES[look]}`, async ({ visitor }) => {

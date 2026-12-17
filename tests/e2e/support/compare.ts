@@ -39,6 +39,7 @@ export const NEW_PARTS = [
   '#say',
   '#add',
   '#add-open',
+  '#not-kept',
 ] as const;
 const NEW_SELECTOR = NEW_PARTS.join(', ');
 

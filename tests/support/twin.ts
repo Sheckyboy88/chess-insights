@@ -418,6 +418,10 @@ const NEW_PARTS: readonly (readonly [selector: string, why: string])[] = [
   ['#say', 'What is said to a screen reader as loading goes. New in step 3.'],
   ['#add', 'The form that adds an account to the report. New in step 3.'],
   ['#add-open', 'The button at the top of a report that opens that form. New in step 3.'],
+  [
+    '#not-kept',
+    'The note under a report in a browser that keeps nothing, which says so. The old page said nothing. New in step 3.',
+  ],
 ];
 const NEW_SELECTOR = NEW_PARTS.map(([s]) => s).join(', ');
 

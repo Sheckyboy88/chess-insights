@@ -118,12 +118,24 @@ const visit = async (v: Visit, profiles?: Profiles): Promise<Twin> => {
   return t;
 };
 
+/** What the new page says under its report in a browser that keeps nothing. */
+const NOT_KEPT = "This browser isn't keeping these games, so the next visit downloads them again.";
+/**
+ * What the new page says under its report about keeping the games: '' when it says nothing. The
+ * old page never says it, and the comparison leaves it out (NEW_PARTS in tests/support/twin.ts).
+ */
+const notKept = (t: Twin): string => {
+  expect(t.old.doc.querySelector('#not-kept')).toBeNull();
+  return t.neu.doc.querySelector('#not-kept')?.textContent ?? '';
+};
+
 describe('a second visit', () => {
   it('takes the finished months from the cache and asks only for the month in progress', async () => {
     const first = await visit({ url: LINK });
     expect(first.old.net.log).toHaveLength(14);
     expect(first.neu.net.log).toHaveLength(14);
     expect(saidFromCache(first, 0)).toBe(false);
+    expect(notKept(first)).toBe('');
     const report = reportOf(first.old);
     await first.close();
     expect(await keys(first.profiles.old)).toEqual(FINISHED);
@@ -132,6 +144,7 @@ describe('a second visit', () => {
     expect(asked(second)).toEqual(['', '/games/archives', '/games/2026/12']);
     expect(asked(second, 'neu')).toEqual(['', '/games/archives', '/games/2026/12']);
     expect(saidFromCache(second, 11)).toBe(true);
+    expect(notKept(second)).toBe('');
     // The report made from the cache is the report made from the network.
     expect(reportOf(second.old)).toEqual(report);
     await second.close();
@@ -447,13 +460,14 @@ describe('a cache that neither page wrote', () => {
       rq.onerror = () => rej(rq.error ?? new Error('The database did not open.'));
     });
 
-  it('carries on without a cache when the database is from a later version of the site', async () => {
+  it('carries on without a cache when the database is from a later version of the site, where the new page says that this browser is not keeping the games', async () => {
     const profiles = await seeded({ s: 3, g: [], v: 0 }, { version: 2 });
     await ownDatabase(profiles.neu, DB_VERSION + 1, 'months');
     const t = await visit({ url: LINK }, profiles);
     expect(t.old.net.log).toHaveLength(14);
     expect(t.neu.net.log).toHaveLength(14);
     expect(t.text('#who p')).toMatch(/^300 games/);
+    expect(notKept(t)).toBe(NOT_KEPT);
     await t.close();
     // Nothing was read and nothing was written, and each database is left at its later version.
     expect(await keys(t.profiles.old)).toEqual([MAY]);
@@ -461,16 +475,18 @@ describe('a cache that neither page wrote', () => {
     const again = await visit({ url: LINK }, t.profiles);
     expect(again.old.net.log).toHaveLength(14);
     expect(again.neu.net.log).toHaveLength(14);
+    expect(notKept(again)).toBe(NOT_KEPT);
     await again.close();
   });
 
-  it('carries on without a cache when the database has no store for months', async () => {
+  it('carries on without a cache when the database has no store for months, where the new page says that this browser is not keeping the games', async () => {
     const profiles = await seeded({ s: 3, g: [], v: 0 }, { store: 'something-else' });
     await ownDatabase(profiles.neu, DB_VERSION, 'something-else');
     const t = await visit({ url: LINK }, profiles);
     expect(t.old.net.log).toHaveLength(14);
     expect(t.neu.net.log).toHaveLength(14);
     expect(t.text('#who p')).toMatch(/^300 games/);
+    expect(notKept(t)).toBe(NOT_KEPT);
     await t.close();
     expect(await keys(t.profiles.old)).toEqual([]);
     expect(await ownDatabaseOf(t.profiles.neu)).toEqual({ version: DB_VERSION, stores: ['something-else'] });
@@ -478,6 +494,7 @@ describe('a cache that neither page wrote', () => {
     const again = await visit({ url: LINK }, t.profiles);
     expect(again.old.net.log).toHaveLength(14);
     expect(again.neu.net.log).toHaveLength(14);
+    expect(notKept(again)).toBe(NOT_KEPT);
     await again.close();
   });
 });
@@ -489,17 +506,19 @@ describe('a browser that will not store', () => {
   });
 
   it.each([['missing' as const], ['throws' as const], ['fails' as const]])(
-    'loads the report on every visit when IndexedDB is %s',
+    'loads the report on every visit when IndexedDB is %s, where the new page says that this browser is not keeping the games',
     async (indexedDB) => {
       const first = await visit({ url: LINK }, troubled({ indexedDB }));
       expect(first.old.net.log).toHaveLength(14);
       expect(first.neu.net.log).toHaveLength(14);
       expect(first.text('#who p')).toMatch(/^300 games/);
+      expect(notKept(first)).toBe(NOT_KEPT);
       await first.close();
       const second = await visit({ url: LINK }, first.profiles);
       expect(second.old.net.log).toHaveLength(14);
       expect(second.neu.net.log).toHaveLength(14);
       expect(saidFromCache(second, 11)).toBe(false);
+      expect(notKept(second)).toBe(NOT_KEPT);
       await second.close();
     },
   );
