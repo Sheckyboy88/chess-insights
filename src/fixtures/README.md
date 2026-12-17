@@ -92,7 +92,7 @@ To test an analysis against the truth, compare what it reports with `game.truth`
 |---|---|
 | The three fixtures | They load. |
 | `synthetic-no-games-yet` | A profile with no archives. |
-| `synthetic-two-months-fail` | Two months answer 500 every time, so the report says games are missing. Loading takes 34 seconds of retries. |
+| `synthetic-two-months-fail` | Two months answer 500 every time, so the report says games are missing. Loading takes 14 seconds of retries. |
 | `synthetic-archives-refused` | Every month is refused with the 403 and the text chess.com sends to cloud machines. |
 | `synthetic-rate-limited-once` | Every month answers 429 once and then succeeds. |
 | `synthetic-connection-drops` | Every month's first request is cut off. The second succeeds. |
