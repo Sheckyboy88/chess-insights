@@ -1,5 +1,5 @@
 // The career section in a browser: drawn between the filters and the cards of every report, from
-// a script of its own that the page fetches when a lookup starts, and worked out by a worker of
+// a script of its own that the page fetches with a lookup's first report, and worked out by a worker of
 // its own once every game is in. The picture is read back pixel by pixel, so a square drawn in
 // the wrong colour, or a record shown on the wrong games, fails here. The numbers themselves are
 // tested in tests/unit/core/records.test.ts, and the markup, the view and what passes between the
@@ -254,13 +254,22 @@ test('draws in the colours of the dark scheme in the dark', async ({ visitor }) 
 });
 
 test('is fetched with a lookup’s first report, and not by a visit to the home page', async ({ visitor }) => {
-  const { page } = await visitor();
+  const { page, net } = await visitor();
   const asked: string[] = [];
-  page.on('request', (r) => asked.push(r.url()));
+  let script!: () => void;
+  const scriptAsked = new Promise<void>((r) => (script = r));
+  page.on('request', (r) => {
+    asked.push(r.url());
+    if (PARTS.career.test(r.url())) script();
+  });
   await page.goto(NEW);
   await page.evaluate(() => document.fonts.ready);
   const fetched = (part: RegExp): number => asked.filter((u) => part.test(u)).length;
   expect([fetched(PARTS.career), fetched(PARTS.careerWorker)]).toEqual([0, 0]);
+  // Every month after the first waits until the script has been asked for: a page that asked for it
+  // only once every game was in would wait here for ever.
+  let months = 0;
+  net.before = (path) => (/\/games\/\d{4}\/\d{2}$/.test(path) && ++months > 1 ? scriptAsked : undefined);
   await page.locator('#user').fill(USERS[300]);
   await page.locator('#go button').click();
   await expect(page.locator('#report')).toBeVisible({ timeout: 60_000 });
@@ -277,15 +286,18 @@ test('says so when its script does not arrive, and the report is all there', asy
   const { page, context } = await visitor();
   const lost = await lose(context, PARTS.career, 1000);
   await openReport(page, NEW, USERS[300]);
-  await expect(page.locator('#career')).toHaveText(
+  await expect(page.locator('#career .err')).toHaveText(
     "Part of this page didn't download: the career section. Reload the page to try again.",
   );
+  // Under the section's heading, which names the section.
+  await expect(page.locator('#cr-h')).toHaveText('The whole career');
+  await expect(page.getByRole('region', { name: 'The whole career' })).toBeVisible();
   await expect(page.locator('#body .card')).toHaveCount(8);
   expect(lost.asked).toBeGreaterThanOrEqual(1);
   // Each drawing asks for it again. Whether the browser then fetches the file again, or answers
   // from the failure it remembers until the page is reloaded, is the browser's own choice.
   await page.locator('#f-rated').check();
-  await expect(page.locator('#career')).toHaveText(
+  await expect(page.locator('#career .err')).toHaveText(
     "Part of this page didn't download: the career section. Reload the page to try again.",
   );
   await expect(page.locator('#body .card')).toHaveCount(8);
@@ -295,11 +307,25 @@ test('says so when its worker does not arrive, and the report is all there', asy
   const { page, context } = await visitor();
   const lost = await lose(context, PARTS.careerWorker, 1000);
   await openReport(page, NEW, USERS[300]);
-  await expect(page.locator('#career')).toHaveText(
+  await expect(page.locator('#career .err')).toHaveText(
     "Part of this page didn't download: the career section. Reload the page to try again.",
   );
+  await expect(page.locator('#cr-h')).toHaveText('The whole career');
   await expect(page.locator('#body .card')).toHaveCount(8);
   expect(lost.asked).toBeGreaterThanOrEqual(1);
+});
+
+test('says how many months have not loaded, and draws nothing of part of a career', async ({ visitor }) => {
+  // Two months fail every time: the page asks four times, with waits of 7 seconds in all.
+  test.setTimeout(120_000);
+  const { page } = await visitor();
+  await openReport(page, NEW, 'synthetic-two-months-fail');
+  await expect(page.locator('.warn', { hasText: "Couldn't load 2 months" })).toBeVisible();
+  await expect(page.locator('#career .cr-sub')).toHaveText(
+    "The picture of every game and the records need every game, and 2 months haven't loaded.",
+  );
+  await expect(page.locator('#cr-c')).toHaveCount(0);
+  await expect(page.locator('#career .cr-rec')).toHaveCount(0);
 });
 
 test('says the career comes once every game is in, and is drawn soon after, for a 20,000-game account', async ({

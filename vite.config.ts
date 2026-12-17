@@ -41,6 +41,28 @@ function page(): Plugin {
   };
 }
 
+/**
+ * Ships the stylesheet without its comments, and with nothing else changed: it is not minified
+ * (`cssMinify` below says why). What draws the page is held under 26 KB compressed
+ * (tests/build/dist.test.ts), and the comments were about 190 bytes of it. Only a comment that
+ * begins a line is taken out, so nothing inside a string or an address can be: a test of the
+ * build checks that none is left, and that the rest is the stylesheet as written.
+ */
+function stylesheetWithoutComments(): Plugin {
+  return {
+    name: 'chess-insights:stylesheet-comments',
+    apply: 'build',
+    enforce: 'post',
+    generateBundle(_, bundle) {
+      for (const file of Object.values(bundle))
+        if (file.type === 'asset' && file.fileName.endsWith('.css'))
+          file.source = (
+            typeof file.source === 'string' ? file.source : new TextDecoder().decode(file.source)
+          ).replace(/^\/\*[\s\S]*?\*\/\n/gm, '');
+    },
+  };
+}
+
 /** Writes version.json beside the page: which commit this build is. The live check after a deploy waits for it. */
 function versionStamp(): Plugin {
   return {
@@ -204,7 +226,14 @@ export default defineConfig(({ command }) => ({
   // The site lives under /chess-insights/ on GitHub Pages, and may move: relative addresses work anywhere.
   base: './',
   publicDir: 'public',
-  plugins: [importWithoutHelper(), page(), versionStamp(), mockApiServer(), mockLichessServer()],
+  plugins: [
+    importWithoutHelper(),
+    page(),
+    stylesheetWithoutComments(),
+    versionStamp(),
+    mockApiServer(),
+    mockLichessServer(),
+  ],
   define: {
     // `npm run dev` talks to the mock API. LIVE_API=1 points it at chess.com, for use on a personal machine only.
     'import.meta.env.VITE_API_BASE': JSON.stringify(apiBase(command, process.env.LIVE_API)),
@@ -215,7 +244,8 @@ export default defineConfig(({ command }) => ({
     outDir: 'dist',
     target: TARGET,
     // Vite's CSS minifier rewrites (max-width:820px) into range syntax, which Safari before 16.4
-    // ignores. The stylesheet ships as written, and a test checks it against the page it came from.
+    // ignores. The stylesheet ships as written, less its comments (`stylesheetWithoutComments`),
+    // and a test checks it against the page it came from.
     cssMinify: false,
     // Fonts stay files: inlined, the Latin fonts alone would add 90 KB to the stylesheet.
     assetsInlineLimit: 0,

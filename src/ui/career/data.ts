@@ -82,10 +82,12 @@ export interface DataInput {
   /** Whether to write the paid part: payments are on, or the owner is previewing them. */
   paid: boolean;
   preview: boolean;
+  /** The sample report's career, whose games a generator wrote. */
+  sample?: boolean;
 }
 
 /** Everything the page needs to show a career. */
-export function careerData({ c, tz, paid, preview }: DataInput): CareerData {
+export function careerData({ c, tz, paid, preview, sample }: DataInput): CareerData {
   const n = c.games.length;
   const months = new Int32Array(n);
   const results = new Float32Array(n);
@@ -103,7 +105,7 @@ export function careerData({ c, tz, paid, preview }: DataInput): CareerData {
   });
   noteAt[n] = at;
   return {
-    ...parts({ c, tz, paid, preview }),
+    ...parts({ c, tz, paid, preview, sample }),
     months,
     results,
     notes: notes.join(''),

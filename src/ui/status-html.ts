@@ -21,6 +21,9 @@ export const PART_MISSING = "Part of this page didn't download. Try again, or re
 export const CAREER_MISSING =
   "Part of this page didn't download: the career section. Reload the page to try again.";
 
+/** The same, under the section's heading, which names the section and takes the keyboard when it must. */
+export const CAREER_MISSING_HTML = `<header class="cr-head"><h2 id="cr-h">The whole career</h2></header><p class="err">${CAREER_MISSING}</p>`;
+
 /**
  * Said when the script that runs the page never started. Nothing on the page works without
  * it, so this offers the one thing that can help: a link that loads the page again. An empty

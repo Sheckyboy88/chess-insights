@@ -9,11 +9,13 @@ import { gameRows } from '../../../src/data/protocol.ts';
 import type { ToCareer } from '../../../src/ui/career/protocol.ts';
 import { careerWork } from '../../../src/ui/career/work.ts';
 import { download, loadNew, standardPlayer } from '../../support/archives.ts';
+import { record } from '../../support/records.ts';
 
 const GAMES = loadNew(download(standardPlayer(300))).games;
 const ALL: Filters = { cls: 'all', tc: 'all', per: 'all', rated: false };
 const NOW = Math.max(...GAMES.map((g) => g.t)) * 1000 + 86_400_000;
 const UTC = (): number => 0;
+const DAY = 86_400;
 
 /** What the page hands the worker: the games as the worker that loads games writes them, each with its site. */
 const ask = (
@@ -30,6 +32,7 @@ const ask = (
   site: null,
   paid: false,
   preview: false,
+  sample: false,
   ...over,
 });
 /** The number of games the section's heading counts. */
@@ -92,6 +95,41 @@ describe('the career section’s worker', () => {
     expect(about(GAMES, (g) => (half.has(g) ? 'Lichess' : 'chess.com'))).toContain(
       "a site's are compared only with its own",
     );
+  });
+
+  it('numbers sittings over every game, and not only those the filters keep', () => {
+    // Three games, each begun 15 minutes after the one before ended: one sitting. The middle one is
+    // unrated, and without it the other two are 35 minutes apart.
+    const t = Date.UTC(2026, 10, 2, 18) / 1000;
+    const three = [0, 1, 2].map((i) =>
+      record({ s: t + i * 1200, t: t + i * 1200 + 300, ra: i !== 1, me: 1500 + i }),
+    );
+    const sitting = (f: Filters): string => {
+      const a = careerWork(UTC)(ask(three, { f, now: (t + DAY) * 1000, paid: true }));
+      if (a.type !== 'shown') throw new Error(JSON.stringify(a));
+      return /data-rec="sitting".*?<p class="cr-v"><b>(\d+)<\/b>/.exec(a.data.open)?.[1] ?? 'none';
+    };
+    expect(sitting(ALL)).toBe('3');
+    // Rated games only: two of the sitting's games, and still one sitting.
+    expect(sitting({ ...ALL, rated: true })).toBe('2');
+  });
+
+  it('shows the peak of the rating card’s site, as the page names it', () => {
+    // Two blitz games on chess.com, and one on Lichess rated far higher.
+    const t = Date.UTC(2026, 10, 2, 18) / 1000;
+    const games = [1500, 1550, 2100].map((me, i) => record({ t: t + i * 3600, k: 'blitz', me }));
+    const site = (g: GameRecord): RatingPool => (g.me === 2100 ? 'Lichess' : 'chess.com');
+    const peak = (named: string | null): string => {
+      const a = careerWork(UTC)(ask(games, { main: 'blitz', site: named, now: (t + DAY) * 1000 }, site));
+      if (a.type !== 'shown') throw new Error(JSON.stringify(a));
+      return /data-rec="peak".*?<p class="cr-v"><b>([\d,]+)<\/b> <span>([^<]*)<\/span>/
+        .exec(a.data.top)!
+        .slice(1)
+        .join(' ');
+    };
+    expect(peak('Lichess')).toBe('2,100 blitz rating on Lichess');
+    // Named by no card, it is the site with the most games in the class.
+    expect(peak(null)).toBe('1,550 blitz rating on chess.com');
   });
 
   it('says why when the games cannot be read, and goes on answering', () => {

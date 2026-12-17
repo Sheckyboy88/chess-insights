@@ -145,9 +145,20 @@ export type FromWorker =
   /**
    * Every game of the career, in the order they ended, as `gameRows` writes them. With the filters
    * and the clock the last report was drawn with, so that the career section keeps the games the
-   * report keeps. `games` is '' when the lookup is not the worker's newest, or has had no report.
+   * report keeps, and whether it is the sample. Sent only for a whole career: for one with games
+   * missing, `games` is '' and `lack` says what is missing. `games` is '' too when the lookup is not
+   * the worker's newest (`newer` when a newer one has taken its place), or has had no report.
    */
-  | { type: 'career'; req: number; games: string; f?: Filters; now?: number }
+  | {
+      type: 'career';
+      req: number;
+      games: string;
+      f?: Filters;
+      now?: number;
+      sample?: boolean;
+      lack?: Lack;
+      newer?: boolean;
+    }
   | { type: 'moves-error'; req: number; message: string }
   /** A file has been read: the account its games are kept under, or why there is none. */
   | { type: 'file'; id: number; account: Account | null; message: string }
@@ -158,6 +169,18 @@ export type FromWorker =
    * forgets it, and gives nothing back for it. The lookup carries on without it.
    */
   | { type: 'signed-out'; token: string };
+
+/**
+ * What a career lacks once loading has ended: the months that haven't loaded (failed, cut short, or
+ * never asked for), the months chess.com no longer has, and whether some account's months are not
+ * even known, as when it was stopped before its list of months came, or is a file this browser
+ * doesn't hold.
+ */
+export interface Lack {
+  months: number;
+  gone: number;
+  unknown: boolean;
+}
 
 /** A game as `career` sends it: the fields of its record that the career section reads, in order, and its site. */
 type GameRow = [

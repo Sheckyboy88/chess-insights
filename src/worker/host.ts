@@ -29,6 +29,7 @@ import {
   REPORT_CHANGED,
   type EngineGame,
   type FromWorker,
+  type Lack,
   type ToWorker,
 } from '../data/protocol.ts';
 import { cleanProfile, type Feed, type Outcome, type SourceEnv } from '../data/source.ts';
@@ -364,6 +365,24 @@ export function createHost(
     const all = new Set<string>();
     for (const a of j.career) for (const [ym, m] of held.get(keyOf(a))?.months ?? []) if (m.gone) all.add(ym);
     return [...all].sort();
+  }
+
+  /**
+   * What the career lacks, for the career section, which is drawn only from a whole career: a
+   * record of part of one can run across a month that is missing. An account with no such player,
+   * a closed account, or one with no games, has nothing more to send.
+   */
+  function lackOf(j: Job): Lack {
+    let months = 0;
+    let unknown = j.running;
+    for (const a of j.career) {
+      const h = held.get(keyOf(a))!;
+      if (h.state === 'missing' || h.state === 'closed' || h.state === 'empty')
+        unknown ||= a.site === 'file' && h.state === 'missing';
+      else if (h.plan) months += h.plan.filter((ym) => !isIn(h, ym)).length;
+      else unknown ||= h.state !== 'done';
+    }
+    return { months, gone: goneOf(j).length, unknown };
   }
 
   /** What the report should say is missing from it, once loading has ended. */
@@ -932,14 +951,25 @@ export function createHost(
       draw(job);
     } else if (m.type === 'career') {
       const j = job;
-      const t = j?.id === m.id && j.drawn ? gamesOf(j) : null;
-      post({
-        type: 'career',
-        req: m.req,
-        games: t ? gameRows(t.games, t.site) : '',
-        f: j?.f,
-        now: j?.now,
-      });
+      const lack = j?.id === m.id && j.drawn ? lackOf(j) : null;
+      if (lack && !lack.months && !lack.gone && !lack.unknown) {
+        const t = gamesOf(j!);
+        post({
+          type: 'career',
+          req: m.req,
+          games: gameRows(t.games, t.site),
+          f: j!.f,
+          now: j!.now,
+          sample: !!env!.sample,
+        });
+      } else
+        post({
+          type: 'career',
+          req: m.req,
+          games: '',
+          ...(lack && { lack }),
+          ...(j && j.id > m.id && { newer: true }),
+        });
     } else if (m.type === 'moves')
       moves(m).catch((e: unknown) =>
         post({ type: 'moves-error', req: m.req, message: (e as Error)?.message || String(e) }),

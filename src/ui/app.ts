@@ -40,7 +40,7 @@ import { sampleBannerHtml, sampleLookupHtml } from './sample-html.ts';
 import { authorize, PKCE_KEY, readPending, readSignIn, returned, signInText, TOKEN_KEY } from './sign-in.ts';
 import {
   badUsernameHtml,
-  CAREER_MISSING,
+  CAREER_MISSING_HTML,
   loadErrorHtml,
   lookingUpHtml,
   PART_MISSING,
@@ -843,7 +843,7 @@ export function startApp(env: AppEnv): void {
       () => {
         careerCode = undefined;
         const box = $('#career')!;
-        box.innerHTML = `<p class="err">${CAREER_MISSING}</p>`;
+        box.innerHTML = CAREER_MISSING_HTML;
         box.hidden = false;
       },
     );

@@ -74,6 +74,8 @@ export interface Visit {
   sample?: 'fails-first';
   /** A worker whose file does not arrive the first `times` times it is started. */
   workerMissing?: { which: 'loader' | 'sample'; times: number };
+  /** A worker that stops on an error the first time it is asked this, in place of answering. */
+  workerFails?: { which: 'loader' | 'sample'; on: ToWorker['type'] };
   /** The app's script has not arrived when the page opens: the test says what becomes of it. */
   script?: 'late';
   /**
@@ -183,6 +185,7 @@ export function openPage(v: Visit = {}, profile: Profile = newProfile()): Page {
   };
 
   const started = { loader: 0, sample: 0 };
+  const failed = { loader: 0, sample: 0 };
   /** A worker: the host on one side, the site's own connection on the other. */
   const worker = (
     which: 'loader' | 'sample',
@@ -201,7 +204,10 @@ export function openPage(v: Visit = {}, profile: Profile = newProfile()): Page {
         postMessage: (m) => {
           const copy = structuredClone(m);
           clock.setTimeout(() => {
-            if (alive && handle) handle(copy);
+            if (!alive || !handle) return;
+            if (v.workerFails?.which === which && m.type === v.workerFails.on && !failed[which]++)
+              w.onerror?.({ message: 'Uncaught RangeError: Out of memory' });
+            else handle(copy);
           }, 0);
         },
       };

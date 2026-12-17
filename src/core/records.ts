@@ -312,11 +312,11 @@ function records(
   let climb: Records['climb'] = null;
   const mainK = main ?? topClass(games);
   // The peak is one site's. With the games on more than one site and no site given, it is the
-  // site's with the most games in that class, as the rating card chooses it.
+  // site's with the most games in that class that carry a rating, as the rating card chooses it.
   const peakSite = on.mixed
     ? (on.site ??
       topClass(
-        games.filter((g) => g.k === mainK),
+        games.filter((g) => g.k === mainK && g.me > 0),
         on.pool,
       ))
     : null;
@@ -467,6 +467,8 @@ function years(games: readonly GameRecord[], dayOf: readonly number[], on: Scale
     if (!row) out.set(y, (row = { a: agg(), days: new Set(), cls: new Map() }));
     add(row.a, g);
     row.days.add(dayOf[i]);
+    // The year's peak is of the time class, on its site, with the most games that carry a rating.
+    if (!(g.me > 0)) return;
     let c = row.cls.get(on.scale(g));
     if (!c) row.cls.set(on.scale(g), (c = { k: g.k, site: on.pool(g), n: 0, peak: 0 }));
     c.n++;

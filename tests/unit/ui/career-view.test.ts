@@ -72,6 +72,10 @@ interface Report {
   rating: { cls: string; site?: 'chess.com' | 'Lichess' | 'file' } | null;
   /** The worker that loads games fails before it answers, with these words. */
   fails: string;
+  /** What the worker that loads games answers in place of the games, or beside them. */
+  answer?: Partial<CareerCode.CareerGames>;
+  /** The answer waits for this. */
+  until?: Promise<void>;
 }
 
 interface Page {
@@ -205,16 +209,18 @@ function page(m: CareerModule, search = '', opts: { reducedMotion?: boolean } = 
         id: r.id,
         final: r.final,
         rating: r.rating,
-        games: () =>
-          r.fails
-            ? Promise.reject(new Error(r.fails))
-            : Promise.resolve({
-                type: 'career' as const,
-                req: 0,
-                games: gameRows(r.games, BY_ADDRESS),
-                f: { ...defaultFilters(), ...r.f },
-                now: NOW,
-              }),
+        games: async () => {
+          await r.until;
+          if (r.fails) throw new Error(r.fails);
+          return {
+            type: 'career' as const,
+            req: 0,
+            games: gameRows(r.games, BY_ADDRESS),
+            f: { ...defaultFilters(), ...r.f },
+            now: NOW,
+            ...r.answer,
+          };
+        },
       });
     },
     settle: async () => {
@@ -348,6 +354,7 @@ describe('the section', () => {
       site: 'Lichess',
       paid: false,
       preview: false,
+      sample: false,
     });
     p.show({ rating: { cls: 'blitz' } });
     await p.settle();
@@ -380,7 +387,8 @@ describe('the section', () => {
     await p.settle();
     expect(p.text('#cr-h')).toBe('The whole career');
     expect(p.$('#cr-c')).toBeNull();
-    // The worker that loads games had nothing to send: a newer report comes, and asks for itself.
+    // The worker that loads games had nothing to send, for a newer lookup has taken this one's place:
+    // a newer report comes, and asks for itself.
     const m = await fresh();
     const q = page(m);
     const posted: ToCareer[] = [];
@@ -405,12 +413,70 @@ describe('the section', () => {
         id: 1,
         final: true,
         rating: null,
-        games: () => Promise.resolve({ type: 'career', req: 1, games: '' }),
+        games: () => Promise.resolve({ type: 'career', req: 1, games: '', newer: true }),
       },
     );
     await new Promise((r) => setTimeout(r, 10));
     expect(posted).toEqual([]);
     expect(q.$('#cr-c')).toBeNull();
+    expect(q.$('.err')).toBeNull();
+  });
+
+  it('draws the newest report when an older one’s games come after it', async () => {
+    const p = page(await fresh());
+    let come!: () => void;
+    p.show({ games: GAMES.slice(0, 100), until: new Promise<void>((r) => (come = r)) });
+    p.show();
+    // The newer report's games are in, and its asking is on its way to the worker, when the older
+    // report's games come.
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+    come();
+    await p.settle();
+    expect(p.text('#cr-h')).toMatch(/^300 games, /);
+    expect(p.asked).toHaveLength(1);
+  });
+
+  it('says how many months have not loaded, and draws nothing of part of a career', async () => {
+    const p = await drawnPage();
+    p.$<HTMLButtonElement>('button[data-show="win"]')!.focus();
+    const said = (lack: { months: number; gone: number; unknown: boolean }): Promise<string> => {
+      p.show({ answer: { games: '', lack } });
+      return p.settle().then(() => p.text('#career'));
+    };
+    const head = 'The whole careerThe picture of every game and the records need every game, and ';
+    expect(await said({ months: 2, gone: 0, unknown: false })).toBe(`${head}2 months haven't loaded.`);
+    expect(p.$('#cr-c')).toBeNull();
+    // The keyboard was on a record's button, which has gone: it is on the section's heading.
+    expect(p.doc.activeElement).toBe(p.$('#cr-h'));
+    expect(await said({ months: 1, gone: 0, unknown: false })).toBe(`${head}1 month hasn't loaded.`);
+    expect(await said({ months: 3, gone: 0, unknown: true })).toBe(`${head}some haven't loaded.`);
+    expect(await said({ months: 0, gone: 1, unknown: false })).toBe(
+      `${head}chess.com no longer has 1 month of them.`,
+    );
+    expect(await said({ months: 2, gone: 3, unknown: false })).toBe(
+      `${head}2 months haven't loaded, and chess.com no longer has 3 months of them.`,
+    );
+    // Nothing of it was asked of the section's worker. A whole career is drawn again.
+    expect(p.asked).toHaveLength(1);
+    p.show();
+    await p.settle();
+    expect(p.text('#cr-h')).toMatch(/^300 games, /);
+  });
+
+  it('says so when the worker that loads games no longer holds the report, as after it failed', async () => {
+    const p = await drawnPage();
+    p.show({ answer: { games: '' } });
+    await p.settle();
+    expect(p.text('.err')).toBe("Couldn't draw the career. Reload the page to try again.");
+    expect(p.text('#cr-h')).toBe('The whole career');
+    expect(p.asked).toHaveLength(1);
+  });
+
+  it('says that the sample’s ratings are as the generator wrote them', async () => {
+    const p = await drawnPage('', { answer: { sample: true } });
+    expect(p.asked[0].sample).toBe(true);
+    expect(p.text('.cr-about')).toContain('Ratings are as the generator wrote them, after each game.');
+    expect(p.text('.cr-about')).not.toContain('chess.com');
   });
 
   it('says what went wrong, as text, when the worker that loads games fails, or its own worker throws', async () => {
@@ -446,7 +512,9 @@ describe('the section', () => {
     p.breakWorker('missing');
     p.show();
     await p.settle();
-    expect(p.text('#career')).toBe(CAREER_MISSING);
+    expect(p.text('#career .err')).toBe(CAREER_MISSING);
+    // Under the section's heading, which names the section.
+    expect(p.text('#cr-h')).toBe('The whole career');
     expect(p.started()).toBe(2);
     p.show();
     await p.settle();

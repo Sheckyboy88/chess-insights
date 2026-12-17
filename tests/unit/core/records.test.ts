@@ -555,6 +555,15 @@ describe('a career on more than one site', () => {
     // A site given for games on one site is not needed: every game is that site's.
     const one = games.slice(1, 3);
     expect(career(one, one, UTC, 'blitz', pool, 'Lichess').records.peak).toMatchObject({ v: 1550 });
+    // Games with no rating, as a file without Elo tags has, do not make a site the peak's: the
+    // rating card counts only games that carry one, and names no site when one site has them all.
+    const file = [...games, ...[1, 2, 3].map(() => on('L', 4, 0))];
+    expect(career(file, file, UTC, 'blitz', pool).records.peak).toMatchObject({ site: 'chess.com', v: 1550 });
+    const unrated = [on('c', 4, 1500), on('c', 4, 1509), on('L', 4, 0), on('L', 4, 0), on('L', 4, 0)];
+    expect(career(unrated, unrated, UTC, 'blitz', pool).records.peak).toMatchObject({
+      site: 'chess.com',
+      v: 1509,
+    });
   });
 
   it('gives a year the peak of the class played most on the site it was played most on', () => {
@@ -566,6 +575,13 @@ describe('a career on more than one site', () => {
     });
     // On one site, blitz is the class played most, and its peak is the higher number.
     expect(career(games, games, UTC, null).years[0].peak).toEqual({ k: 'blitz', site: '', v: 2100 });
+    // Games with no rating are not counted: the year's peak is of the class with the most rated games.
+    const unrated = [on('c', 5, 1500), on('c', 5, 1509), on('L', 5, 0), on('L', 5, 0), on('L', 5, 0)];
+    expect(career(unrated, unrated, UTC, null, pool).years.at(-1)!.peak).toEqual({
+      k: 'blitz',
+      site: 'chess.com',
+      v: 1509,
+    });
   });
 });
 

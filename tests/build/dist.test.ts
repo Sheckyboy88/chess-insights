@@ -159,14 +159,20 @@ describe('the page', () => {
 });
 
 describe('the stylesheet', () => {
-  it('is the fonts and then the stylesheet as written, with only the font addresses changed', () => {
+  it('is the fonts and then the stylesheet as written, less its comments, with only the font addresses changed', () => {
     const built = read(STYLES).replace(
       /url\(\.\/([a-z-]+)-[A-Za-z0-9_-]{8}\.woff2\)/g,
       'url(./fonts/$1.woff2)',
     );
     const written =
       source('src/fonts.css') + source('src/styles.css').replace('@import "./fonts.css";\n', '');
-    expect(built).toBe(written);
+    // Each comment begins a line, so that none is inside a string or an address. The build takes
+    // those out (`stylesheetWithoutComments` in vite.config.ts), and a comment written anywhere
+    // else in a line is shipped, which the last line here refuses: begin it on a line of its own.
+    const comments = written.match(/^\/\*[\s\S]*?\*\/\n/gm) ?? [];
+    expect(comments.length).toBeGreaterThan(30);
+    expect(built).toBe(written.replace(/^\/\*[\s\S]*?\*\/\n/gm, ''));
+    expect(built).not.toContain('/*');
   });
 
   it('names fonts that are in the build', () => {

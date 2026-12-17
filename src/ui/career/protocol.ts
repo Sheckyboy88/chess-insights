@@ -22,6 +22,8 @@ export interface ToCareer {
   /** Whether to write the paid part: payments are on, or the owner is previewing them. */
   paid: boolean;
   preview: boolean;
+  /** The sample report's career, whose games a generator wrote. */
+  sample: boolean;
 }
 
 /** What it answers. */

@@ -84,14 +84,18 @@ describe('the career section of a report', () => {
     expect(games).toBeGreaterThan(2000);
     expect(counted(p)).toBe(games);
     expect(p.career.asked).toHaveLength(1);
-    // Its games link nowhere, and are chess.com's, as the report says.
-    expect(text(p, '#career .cr-about')).toContain('Ratings are as chess.com recorded them after each game.');
+    // A generator wrote its games, and chess.com never saw them.
+    expect(text(p, '#career .cr-about')).toContain(
+      'Ratings are as the generator wrote them, after each game.',
+    );
   });
 
   it('says so when its code did not arrive, and the next report fetches it again', async () => {
     const p = openPage({ url: `${SITE}?u=${U300}`, career: 'missing-once' });
     await until(p, () => showing(p) && !p.doc.getElementById('career')!.hidden);
-    expect(text(p, '#career')).toBe(CAREER_MISSING);
+    expect(text(p, '#career .err')).toBe(CAREER_MISSING);
+    expect(text(p, '#cr-h')).toBe('The whole career');
+    expect(p.doc.getElementById('career')!.getAttribute('aria-labelledby')).toBe('cr-h');
     expect(p.career.fetched).toBe(1);
 
     await p.clock.runAll();
@@ -107,6 +111,44 @@ describe('the career section of a report', () => {
     expect(counted(p)).toBe(Number(text(p, '#body .kpis .kpi b').replace(/,/g, '')));
     expect(counted(p)).toBeGreaterThan(2000);
     expect(p.career.fetched).toBe(1);
+  });
+
+  it('says how many months have not loaded when loading ends with games missing, and asks nothing of its worker', async () => {
+    const p = await loadedPage({ url: `${SITE}?u=synthetic-two-months-fail`, career: 'on' });
+    expect(text(p, '#body .warn')).toContain("Couldn't load 2 months (2026/06, 2026/09)");
+    expect(text(p, '#career .cr-sub')).toBe(
+      "The picture of every game and the records need every game, and 2 months haven't loaded.",
+    );
+    expect(p.doc.querySelector('#cr-c')).toBeNull();
+    expect(p.career.asked).toEqual([]);
+  });
+
+  it('is drawn once a lookup stopped part of the way is resumed and every game is in', async () => {
+    const p = openPage({ url: `${SITE}?u=synthetic-player-3000-games`, career: 'on' });
+    await until(p, () => showing(p) && !p.doc.getElementById('strip-cancel')!.hidden);
+    await act(p, (q) => ui.click(q, '#strip-cancel'));
+    expect(loading(p)).toBe(true);
+    expect(text(p, '#career .cr-sub')).toMatch(
+      /^The picture of every game and the records need every game, and [\d,]+ months haven't loaded\.$/,
+    );
+    expect(p.career.asked).toEqual([]);
+    await act(p, (q) => ui.click(q, '#strip-resume'));
+    expect(loading(p)).toBe(false);
+    expect(counted(p)).toBe(Number(text(p, '#body .kpis .kpi b').replace(/,/g, '')));
+    expect(counted(p)).toBeGreaterThan(2000);
+    expect(p.career.asked).toHaveLength(1);
+  });
+
+  it('says so when the worker that loads games fails while the section waits for its games', async () => {
+    const p = await loadedPage({
+      url: `${SITE}?u=${U300}`,
+      career: 'on',
+      workerFails: { which: 'loader', on: 'career' },
+    });
+    expect(showing(p)).toBe(true);
+    expect(text(p, '#career .err')).toBe("Couldn't draw the career. Uncaught RangeError: Out of memory");
+    expect(text(p, '#cr-h')).toBe('The whole career');
+    expect(p.career.asked).toEqual([]);
   });
 
   it('is not on a page without its code', async () => {

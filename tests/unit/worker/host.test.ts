@@ -1919,6 +1919,8 @@ describe('every game of the career, for the career section', () => {
     const a = await ask(w, h, 1, 7);
     expect(a.f).toEqual(f);
     expect(a.now).toBe(NOW);
+    expect(a.sample).toBe(false);
+    expect(a.lack).toBeUndefined();
     // Every game, and not only those the filters keep: a rating's change is worked out from the
     // game before it in the same time class, which the filters may leave out.
     const { games, site } = readRows(a.games);
@@ -1948,11 +1950,12 @@ describe('every game of the career, for the career section', () => {
   it('are none for a lookup that is not the newest, or whose report has not been drawn', async () => {
     const w = world({ chessCom: mockPlayers(API), latency: 500 });
     const h = w.host();
-    // Before any lookup.
+    // Before any lookup, as for a worker started again after failing: it does not hold the report.
     expect(await ask(w, h, 1, 3)).toEqual({ type: 'career', req: 3, games: '' });
     await lookUp(w, h, 1, [C300]);
     await lookUp(w, h, 2, [onChessCom('synthetic-player-3000-games')]);
-    expect((await ask(w, h, 1, 4)).games).toBe('');
+    // A newer lookup has taken its place, and its own report asks for itself.
+    expect(await ask(w, h, 1, 4)).toEqual({ type: 'career', req: 4, games: '', newer: true });
     // A lookup whose report has not been drawn yet.
     h.send(open(3, [C300], w.clock.time));
     h.send({ type: 'career', id: 3, req: 5 });
@@ -1975,11 +1978,58 @@ describe('every game of the career, for the career section', () => {
     expect(games.filter((g) => onLichess.has(g.u))).toHaveLength(onLichess.size);
   });
 
+  it('are none for a career with months missing, which says what it lacks', async () => {
+    // Two months that fail every time.
+    const w = world({ chessCom: mockPlayers(API) });
+    const h = w.host();
+    await lookUp(w, h, 1, [onChessCom('synthetic-two-months-fail')]);
+    expect(await ask(w, h, 1, 1)).toEqual({
+      type: 'career',
+      req: 1,
+      games: '',
+      lack: { months: 2, gone: 0, unknown: false },
+    });
+    // Stopped part of the way: December to September are in.
+    const s = world({ chessCom: mockPlayers(API), latency: 500 });
+    const stopped = s.host();
+    stopped.send(open(1, [C300], NOW));
+    await s.clock.advanceTo(NOW + 3000);
+    stopped.send({ type: 'stop', id: 1 });
+    await s.clock.runAll();
+    expect(reports(stopped.posted).at(-1)!.final).toBe(true);
+    expect((await ask(s, stopped, 1, 2)).lack).toEqual({ months: 8, gone: 0, unknown: false });
+    // Stopped before the list of months came: how many are missing is not known.
+    const e = world({ chessCom: mockPlayers(API), latency: 500 });
+    const early = e.host();
+    await lookUp(e, early, 1, [C300]);
+    early.send(open(2, [C300, onChessCom('synthetic-player-3000-games')], e.clock.time));
+    await e.clock.advance(600);
+    early.send({ type: 'stop', id: 2 });
+    await e.clock.runAll();
+    expect((await ask(e, early, 2, 3)).lack).toMatchObject({ unknown: true });
+    // A month chess.com no longer has.
+    const g = world({
+      chessCom: [like300('gone-player', (what, m) => (what === 'month' && m === '2026/09' ? 410 : null))],
+    });
+    const gone = g.host();
+    await lookUp(g, gone, 1, [onChessCom('gone-player')]);
+    expect((await ask(g, gone, 1, 4)).lack).toEqual({ months: 0, gone: 1, unknown: false });
+    // An account with no such player has nothing more to send: the rest is the whole career.
+    const n = world({ chessCom: mockPlayers(API) });
+    const none = n.host();
+    await lookUp(n, none, 1, [C300, onChessCom('no-such-player-here')]);
+    const whole = await ask(n, none, 1, 5);
+    expect(whole.lack).toBeUndefined();
+    expect(readRows(whole.games).games).toHaveLength(300);
+  });
+
   it('are chess.com’s in the sample report, whose addresses name no site', async () => {
     const w = world();
     const h = w.sampleHost();
     await lookUp(w, h, 1, [onChessCom('sample player')]);
-    const { games, site } = readRows((await ask(w, h, 1, 12)).games);
+    const answer = await ask(w, h, 1, 12);
+    expect(answer.sample).toBe(true);
+    const { games, site } = readRows(answer.games);
     expect(games.length).toBeGreaterThan(2000);
     // The sample's games link nowhere, so their addresses cannot say where they were played.
     expect(new Set(games.map((g) => filePool(g.u)))).toEqual(new Set(['file']));
@@ -2244,6 +2294,10 @@ describe('a PGN file', () => {
     const absent = "The games of a PGN file aren't in this browser. Add the file again to see them.";
     expect(reports(h.posted, 1).at(-1)).toMatchObject({ final: true, games: 300 });
     expect(warning(reports(h.posted, 1).at(-1)!)).toContain(absent);
+    // The career section is not drawn without the file's games.
+    h.send({ type: 'career', id: 1, req: 9 });
+    await w.clock.runAll();
+    expect(h.posted.at(-1)!.m).toMatchObject({ type: 'career', games: '', lack: { unknown: true } });
     // The visitor adds the file to the report, and the page opens the same career again.
     expect(await read(w, h, TWO, 'games.pgn', 2)).toEqual(account);
     await lookUp(w, h, 3, [C300, account]);

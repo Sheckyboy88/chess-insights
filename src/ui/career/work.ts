@@ -27,7 +27,11 @@ export function careerWork(tz: Tz): (m: ToCareer) => FromCareer {
       // Each game's site, as the worker that loads games has it: its account's site, and for a
       // file the site its games name.
       const c = career(shown, every, tz, m.main, (g) => site.get(g) ?? 'file', m.site);
-      return { type: 'shown', seq: m.seq, data: careerData({ c, tz, paid: m.paid, preview: m.preview }) };
+      return {
+        type: 'shown',
+        seq: m.seq,
+        data: careerData({ c, tz, paid: m.paid, preview: m.preview, sample: m.sample }),
+      };
     } catch (e) {
       return { type: 'failed', seq: m.seq, message: (e as Error)?.message || String(e) };
     }

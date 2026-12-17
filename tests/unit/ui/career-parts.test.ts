@@ -887,6 +887,14 @@ describe('each record in words', () => {
       'blitz rating on Lichess in a day',
     ]);
     expect([t.get('climb')!.value, t.get('climb')!.unit]).toEqual(['+40', 'blitz rating on chess.com']);
+    // An upset is two ratings of one game, on its site's scale, and says which.
+    const won = [
+      ...g,
+      record({ me: 1980, op: 2150, r: 1, k: 'blitz', t: MON + 6 * H, u: 'https://lichess.org/g6abcdef' }),
+    ];
+    expect(tiles(career(won, won, UTC, 'blitz', pool), UTC).get('upset')!.when).toBe(
+      'Beat 2,150 as 1,980 on Lichess, Mar 4, 2024.',
+    );
     // The small line under the peak draws chess.com's three ratings, and none of Lichess's.
     const line = /<polyline points="([^"]*)" class="all"/.exec(t.get('peak')!.mini)![1];
     expect(line.split(' ')).toHaveLength(3);

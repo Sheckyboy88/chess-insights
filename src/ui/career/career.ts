@@ -18,12 +18,13 @@
 import styles from './career.css?inline';
 import { PAYMENTS } from '../../config/payments.ts';
 import type { RatingStats } from '../../core/types.ts';
-import type { FromWorker } from '../../data/protocol.ts';
+import { N } from '../../core/format.ts';
+import type { FromWorker, Lack } from '../../data/protocol.ts';
 import { connect, type Connect, type WorkerLike } from '../../worker/connect.ts';
 import { FIRST, PIECE } from '../app.ts';
 import { esc } from '../esc.ts';
 import { more, patch, type Rest } from '../patch.ts';
-import { CAREER_MISSING } from '../status-html.ts';
+import { CAREER_MISSING_HTML } from '../status-html.ts';
 import { streakChart } from './charts.ts';
 import type { CareerData } from './data.ts';
 import { compose, passMode } from './pass.ts';
@@ -96,6 +97,22 @@ const TIP_GAP = 10;
 /** What the section says while games arrive. As the report's headline does, it waits for every game. */
 export const WAITING =
   '<header class="cr-head"><h2 id="cr-h">The whole career</h2><p class="cr-sub">The picture of every game and the records come once every game is in.</p></header>';
+
+/**
+ * What the section says once loading has ended with games missing. A record of part of a career can
+ * run across a month that is missing, so the section is drawn only from every game.
+ */
+export function lackHtml(l: Lack): string {
+  const said: string[] = [];
+  if (l.months && !l.unknown)
+    said.push(`${N(l.months)} month${l.months > 1 ? "s haven't" : " hasn't"} loaded`);
+  else if (l.unknown || !l.gone) said.push("some haven't loaded");
+  if (l.gone) said.push(`chess.com no longer has ${N(l.gone)} month${l.gone > 1 ? 's' : ''} of them`);
+  return `<header class="cr-head"><h2 id="cr-h">The whole career</h2><p class="cr-sub">The picture of every game and the records need every game, and ${said.join(', and ')}.</p></header>`;
+}
+
+/** Said when the worker that loads games no longer holds the report: it was started again after failing. */
+export const LOST = 'Reload the page to try again.';
 
 /** What the section says when its career could not be worked out, with the browser's own words. */
 const failedHtml = (message: string): string =>
@@ -191,7 +208,9 @@ class Section {
     r.games().then(
       (a) => {
         // A newer report has come, or the lookup has been replaced: the newer one asks for itself.
-        if (gen !== this.gen || !a.games || !a.f || a.now === undefined) return;
+        if (gen !== this.gen || a.newer) return;
+        if (a.lack) return this.clear(lackHtml(a.lack));
+        if (!a.games || !a.f || a.now === undefined) return this.clear(failedHtml(LOST));
         const seq = ++this.seq;
         this.want = { seq, gen, id: r.id };
         this.send({
@@ -204,6 +223,7 @@ class Section {
           site: r.rating?.site ?? null,
           paid: pass.mode !== 'off',
           preview: pass.preview,
+          sample: !!a.sample,
         });
       },
       (e: unknown) => {
@@ -228,7 +248,7 @@ class Section {
   private lost(why: string): void {
     if (!this.want) return;
     this.want = null;
-    this.clear(why ? failedHtml(why) : `<p class="err">${CAREER_MISSING}</p>`);
+    this.clear(why ? failedHtml(why) : CAREER_MISSING_HTML);
   }
 
   /** Put `html` in place of the career, which is forgotten. */

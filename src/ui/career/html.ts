@@ -172,7 +172,7 @@ export function tiles(c: Career, tz: Tz): Map<string, Tile> {
       key: 'upset',
       value: `+${N(r.upset.gap)}`,
       unit: r.upset.gap === 1 ? 'rating point' : 'rating points',
-      when: `Beat ${N(g.op)} as ${N(g.me)}, ${dayTxt(day(r.upset.i))}.`,
+      when: `Beat ${N(g.op)} as ${N(g.me)}${c.mixed ? ` ${siteWords(c.pool(g))}` : ''}, ${dayTxt(day(r.upset.i))}.`,
       game: g,
     });
   }
@@ -312,6 +312,8 @@ export interface PartsInput {
   /** Whether to write the paid part: payments are on, or the owner is previewing them. */
   paid: boolean;
   preview: boolean;
+  /** The sample report's career, whose games a generator wrote. */
+  sample?: boolean;
   /** The record shown on the picture, or ''. The view marks it again whenever it puts a part in place. */
   pressed?: string;
 }
@@ -321,7 +323,9 @@ const undated = (c: Career): string =>
   c.undated ? ` ${count(c.undated, 'game')} with no date ${c.undated === 1 ? 'is' : 'are'} left out.` : '';
 
 /** Whose ratings they are, in the sentence at the bottom. */
-function whose(c: Career): string {
+function whose(c: Career, sample = false): string {
+  // The sample's games come to the report through the chess.com source, and chess.com never saw them.
+  if (sample) return 'Ratings are as the generator wrote them, after each game.';
   if (c.sites.length > 1)
     return "Ratings are as each site recorded them after each game, and a site's are compared only with its own.";
   const site = c.sites[0];
@@ -357,7 +361,7 @@ export function parts(x: PartsInput): Parts {
   const label = `Every game as one square, ${count(a.n, 'game')} in the order they were played, one row a month. Arrow keys move from game to game${opens ? ', and Enter opens the one with the cursor' : ''}.`;
   const picture = `<figure class="cr-pic"><figcaption>${legend}<p>Every game, one square each, in the order they were played. One row a month: a thin line is a month without games.</p></figcaption><p class="cr-hl" id="cr-hl" hidden></p><div class="cr-pic-box" id="cr-pic-box"><canvas id="cr-c" tabindex="0" role="application" aria-label="${esc(label)}"></canvas><div class="cr-tip" id="cr-tip" hidden></div></div><p class="sr" id="cr-say" aria-live="polite"></p></figure>`;
   const free = `<ul class="cr-recs cr-free">${FREE.map((k) => tileHtml(t.get(k)!, pressed, 3)).join('')}</ul>`;
-  const about = `<p class="cr-about">Records follow the filters above. Dates and hours are in your time zone. ${whose(c)}</p>`;
+  const about = `<p class="cr-about">Records follow the filters above. Dates and hours are in your time zone. ${whose(c, x.sample)}</p>`;
   return {
     top: head + picture + free,
     open: x.paid ? openHtml(x, t, pressed) : '',
