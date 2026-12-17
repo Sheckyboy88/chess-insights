@@ -66,6 +66,9 @@ async function* lines(body: ReadableStream<Uint8Array>): AsyncGenerator<string> 
     rest += decoder.decode();
     if (rest) yield rest;
   } finally {
+    // Left before the end (a line that is not JSON): the rest of the answer is not wanted, and an
+    // answer left open would still be a request to the site while the next one is made.
+    reader.cancel().catch(() => undefined);
     reader.releaseLock();
   }
 }
