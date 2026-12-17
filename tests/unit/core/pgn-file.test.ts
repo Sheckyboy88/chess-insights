@@ -572,14 +572,19 @@ describe('comments', () => {
   });
 
   it('are held no further than their first 64 KB, however much of the file one that never closes takes', () => {
-    // 16 MB of lines, a kilobyte each, after a brace that never closes.
-    const held = heldBy(() => {
-      const reader = new PgnReader();
-      reader.push('[Event "A"]\n\n1. e4 {');
-      for (let i = 0; i < 16 * 1024; i++) reader.push(`${i} `.padEnd(1023, 'x') + '\n');
-      return reader;
-    });
-    expect(held).toBeLessThan(MB);
+    // 16 MB of lines, a kilobyte each, after a brace that never closes: given a line at a time, and
+    // a megabyte at a time, as a file is read.
+    const line = (i: number): string => `${i} `.padEnd(1023, 'x') + '\n';
+    const heldAfter = (lines: number): number =>
+      heldBy(() => {
+        const reader = new PgnReader();
+        reader.push('[Event "A"]\n\n1. e4 {');
+        for (let i = 0; i < 16 * 1024; i += lines)
+          reader.push(Array.from({ length: lines }, (_, j) => line(i + j)).join(''));
+        return reader;
+      });
+    expect(heldAfter(1)).toBeLessThan(MB / 4);
+    expect(heldAfter(1024)).toBeLessThan(MB / 4);
   });
 
   it('give a clock from their first 64 KB, and none from further on', () => {
@@ -768,6 +773,24 @@ describe('a game that is bad', () => {
   it('says what was found first, and no more than 40 characters of it', () => {
     expect(only('1. e4 first second -- 1-0').bad).toBe('first');
     expect(only('1. e4 ' + 'x'.repeat(100) + ' *').bad).toBe('x'.repeat(40));
+  });
+
+  it('keeps what was found as text of its own, so that a bad game that is kept does not keep the file', () => {
+    // Sixteen pieces of a megabyte, as a file is read: in each, a game with a word that is no move,
+    // then lines the format hides.
+    const held = heldBy(() => {
+      const reader = new PgnReader();
+      const found: (string | undefined)[] = [];
+      for (let i = 0; i < 16; i++) {
+        const hidden = Array.from({ length: 1023 }, (_, j) => `%${i} ${j}`.padEnd(1023, 'x') + '\n');
+        const piece = `[Event "A"]\n\n1. e4 this-is-no-move-${i} e5 1-0\n${hidden.join('')}`;
+        for (const g of reader.push(piece)) found.push(g.bad);
+      }
+      for (const g of reader.end()) found.push(g.bad);
+      expect(found).toEqual(Array.from({ length: 16 }, (_, i) => `this-is-no-move-${i}`));
+      return found;
+    });
+    expect(held).toBeLessThan(MB);
   });
 
   it('has its moves and its clocks up to that place and none from after it, and has its result', () => {

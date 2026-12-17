@@ -10,6 +10,9 @@ const gc = runInNewContext('gc') as () => void;
 
 /** The heap in use once everything that can be collected has been. */
 function used(): number {
+  // V8 keeps the last text a regular expression matched in, for RegExp.lastMatch and the like, as
+  // long as no other match is made. Match in another, so that such a text is not kept for that.
+  /./.exec('.');
   gc();
   gc();
   return process.memoryUsage().heapUsed;

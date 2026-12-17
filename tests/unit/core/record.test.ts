@@ -1014,7 +1014,9 @@ describe('the fixtures as PGN files', () => {
 describe('what a kept game holds in memory', () => {
   it('is its moves and its final position as strings of their own, from any source, and not chains of the pieces they were made from', () => {
     // A thousand games of the 3,000-game fixture, about 80 plies each: 160 letters of move code
-    // and a position of about 60. Built a move at a time, the two would take about 4 KB a game.
+    // and a position of about 60, which take about 250 bytes a game as strings of their own (less
+    // where the archive gives the position). Built a move at a time, the move code would take
+    // about 4 KB a game, and a position built a piece at a time about 300 bytes more.
     const { me } = fixture(3000);
     const some = pairs(3000).slice(0, 1000);
     const files = some.map(({ a }) => readPgn(a.pgn!)[0]);
@@ -1025,7 +1027,7 @@ describe('what a kept game holds in memory', () => {
     ];
     for (const [from, read] of sources) {
       const held = heldBy(() => read().flatMap((k) => (typeof k === 'string' ? [] : [k.det.mv, k.det.f])));
-      expect(held, from).toBeLessThan(1000 * 600);
+      expect(held, from).toBeLessThan(1000 * 400);
     }
   });
 });
@@ -1340,6 +1342,16 @@ describe('a PGN file written by hand', () => {
     expect(pgnEnd(only(text({ Date: null })))).toBeNull();
     expect(pgnEnd(only(text({ Date: '2024.??.??' })))).toBeNull();
     for (const x of ODD) expect(pgnEnd(x as PgnGame)).toBeNull();
+    // Nor to a game whose date throws when it is read, which its record cannot read either.
+    const game = only(text());
+    const throws = Object.defineProperty({ ...game.tags }, 'Date', {
+      enumerable: true,
+      get() {
+        throw new Error('A tag that throws.');
+      },
+    });
+    expect(fromPgn({ ...game, tags: throws }, 'hero')).toBe('unreadable');
+    expect(pgnEnd({ ...game, tags: throws })).toBeNull();
   });
 
   it('is not kept when it goes on past 12,000 plies: it cannot be read', () => {
