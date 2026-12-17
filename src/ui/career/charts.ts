@@ -7,7 +7,7 @@ import { MON, N, P0 } from '../../core/format.ts';
 import { dateOf, weekday, type Career } from '../../core/records.ts';
 import type { Agg } from '../../core/types.ts';
 import { esc } from '../esc.ts';
-import { count, dayTxt, hourTxt, WEEKDAYS } from './words.ts';
+import { count, dayTxt, hourTxt, siteName, WEEKDAYS } from './words.ts';
 
 /**
  * Where counts are cut into five shades: the upper bounds of the first four, from the counts
@@ -56,9 +56,16 @@ export const legendShades = (cuts: readonly number[], unit: string): string =>
 
 // ---------- the calendar ----------
 
-/** Calendar cells, in viewBox units: a side of 11 and a step of 13. */
-const CAL_S = 11;
+/**
+ * Calendar cells, in viewBox units: a side of 11, a step of 13, and corners rounded by 2. The
+ * cells of a shade are one path, a square of 7 for each, which the stylesheet strokes 4 wide with
+ * round joins in the shade's own colour: the same rounded square of 11 as a rect with rx 2, at
+ * one element a shade where a rect a day made a career of fifteen years over 6,000 elements,
+ * which a phone took longer than a tenth of a second to read.
+ */
 const CAL_P = 13;
+const CAL_IN = 7;
+const CAL_R = 2;
 
 /** The Monday on or before 1 January of a year, as a day number. */
 export function calendarStart(year: number): number {
@@ -79,7 +86,7 @@ export function calendarHtml(c: Career): string {
     const first = Date.UTC(y, 0, 1) / 86400000;
     const end = Date.UTC(y + 1, 0, 1) / 86400000;
     const weeks = Math.ceil((end - start) / 7);
-    let cells = '';
+    const paths = ['', '', '', '', '', ''];
     let played = 0;
     let top: [number, Agg] | null = null;
     for (let d = first; d < end; d++) {
@@ -90,8 +97,10 @@ export function calendarHtml(c: Career): string {
       }
       const col = Math.floor((d - start) / 7);
       const row = weekday(d);
-      cells += `<rect x="${col * CAL_P}" y="${row * CAL_P}" width="${CAL_S}" height="${CAL_S}" rx="2" class="q${shade(a ? a.n : 0, cuts)}"/>`;
+      paths[shade(a ? a.n : 0, cuts)] +=
+        `M${col * CAL_P + CAL_R} ${row * CAL_P + CAL_R}h${CAL_IN}v${CAL_IN}h-${CAL_IN}z`;
     }
+    const cells = paths.map((d, q) => (d ? `<path class="q${q}" d="${d}"/>` : '')).join('');
     const months = MON.map((m, i) => {
       const at = Math.floor((Date.UTC(y, i, 1) / 86400000 - start) / 7);
       return `<span style="left:${((at / weeks) * 100).toFixed(2)}%">${m}</span>`;
@@ -159,9 +168,9 @@ export function busiestHour(c: Career): string {
  * Every run of wins (up) and of losses (down), by its length. `W` is the width of the box in CSS
  * pixels: the chart is drawn at that size, so its words stay the size of the page's.
  */
-export function streakChart(c: Career, W: number): string {
-  const win = c.runs.win;
-  const loss = c.runs.loss;
+export function streakChart(runs: Career['runs'], W: number): string {
+  const win = runs.win;
+  const loss = runs.loss;
   const L = Math.max(win.length, loss.length) - 1;
   if (L < 1) return '';
   const width = Math.max(260, W);
@@ -240,7 +249,7 @@ export function yearsHtml(c: Career): string {
     .reverse()
     .map(
       (y) =>
-        `<tr><td class="nm" data-l="Year"><b>${y.y}</b></td><td class="num" data-l="Games">${N(y.a.n)}</td><td class="num" data-l="Days played">${N(y.days)}</td><td data-l="Results">${resultBar(y.a)}</td><td class="num" data-l="Score">${P0(sc(y.a))}</td><td class="num" data-l="Peak">${y.peak ? `${N(y.peak.v)} <span class="cr-k">${esc(y.peak.k)}</span>` : '–'}</td></tr>`,
+        `<tr><td class="nm" data-l="Year"><b>${y.y}</b></td><td class="num" data-l="Games">${N(y.a.n)}</td><td class="num" data-l="Days played">${N(y.days)}</td><td data-l="Results">${resultBar(y.a)}</td><td class="num" data-l="Score">${P0(sc(y.a))}</td><td class="num" data-l="Peak">${y.peak ? `${N(y.peak.v)} <span class="cr-k">${esc([y.peak.k, c.mixed ? siteName(y.peak.site) : ''].filter(Boolean).join(', '))}</span>` : '–'}</td></tr>`,
     )
     .join('');
   return `<table class="stack cr-years"><thead><tr><th scope="col">Year</th><th scope="col" class="num">Games</th><th scope="col" class="num">Days played</th><th scope="col">Wins, draws, losses</th><th scope="col" class="num">Score</th><th scope="col" class="num">Peak rating</th></tr></thead><tbody>${rows}</tbody></table>`;

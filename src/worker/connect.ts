@@ -3,11 +3,15 @@
 
 import type { FromWorker, ToWorker } from '../data/protocol.ts';
 
-/** The part of a Worker the page uses. */
-export interface WorkerLike {
-  postMessage(m: ToWorker): void;
+/**
+ * The part of a Worker the page uses. `In` is what the page sends it and `Out` what it sends back:
+ * the loader's protocol unless said otherwise. The career section's worker has a protocol of its
+ * own (src/ui/career/protocol.ts).
+ */
+export interface WorkerLike<In = ToWorker, Out = FromWorker> {
+  postMessage(m: In): void;
   terminate(): void;
-  onmessage: ((e: { data: FromWorker }) => void) | null;
+  onmessage: ((e: { data: Out }) => void) | null;
   /** The browser's event carries its own words when the worker threw, and none when its file did not arrive. */
   onerror: ((e: { message?: string }) => void) | null;
 }
@@ -16,10 +20,10 @@ export interface WorkerLike {
  * A connection to a worker: hand it a listener, and a function to call when the worker fails,
  * and get back a way to send.
  */
-export type Connect = (
-  listen: (m: FromWorker) => void,
+export type Connect<In = ToWorker, Out = FromWorker> = (
+  listen: (m: Out) => void,
   failed: (why: string) => void,
-) => (m: ToWorker) => void;
+) => (m: In) => void;
 
 /**
  * `make` starts the worker. It is started at once, and started again by the next message after it
@@ -39,12 +43,14 @@ export type Connect = (
  * browser goes on to treat the error as it treats any other.
  */
 export const connect =
-  (make: () => WorkerLike): Connect =>
+  <In extends { type: string } = ToWorker, Out extends { type: string } = FromWorker>(
+    make: () => WorkerLike<In, Out>,
+  ): Connect<In, Out> =>
   (listen, failed) => {
-    let w: WorkerLike | null = null;
+    let w: WorkerLike<In, Out> | null = null;
     let ready = false;
-    let waiting: ToWorker[] = [];
-    const open = (): WorkerLike => {
+    let waiting: In[] = [];
+    const open = (): WorkerLike<In, Out> => {
       const made = make();
       ready = false;
       // A worker that has failed is finished with: nothing more is heard from it.
@@ -80,7 +86,9 @@ export const connect =
         return;
       }
       if (m.type === 'stop') {
-        const i = waiting.findIndex((x) => x.type === 'open' && x.id === m.id);
+        // Only the loader's protocol has "stop", and with it the lookup it stops.
+        const id = (m as { id?: number }).id;
+        const i = waiting.findIndex((x) => x.type === 'open' && (x as { id?: number }).id === id);
         if (i >= 0) {
           waiting.splice(i, 1);
           return;

@@ -27,3 +27,20 @@ export function passMode(
   if (p.provider !== 'none' || !wantsPreview(search)) return { mode: 'off', preview: false };
   return { mode: unlocked ? 'open' : 'locked', preview: true };
 }
+
+/** The section's markup in parts, as the section's worker writes it (`parts` in html.ts). */
+export interface SectionParts {
+  top: string;
+  open: string;
+  offer: string;
+  key: string;
+  about: string;
+}
+
+/** The part below the free records that a mode shows: the paid part open, a step of the locked part, or nothing. */
+export const restOf = (p: SectionParts, mode: PassMode, step: 'offer' | 'key'): string =>
+  mode === 'open' ? p.open : mode === 'locked' ? p[step] : '';
+
+/** The whole section, as the view leaves it once every part is in place. */
+export const compose = (p: SectionParts, mode: PassMode, step: 'offer' | 'key'): string =>
+  `${p.top}<div class="cr-rest" id="cr-rest">${restOf(p, mode, step)}</div>${p.about}`;

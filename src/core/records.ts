@@ -73,8 +73,8 @@ export interface Records {
   bestDay: RatingDay | null;
   /** The local day, and time class, whose rated games lost the most rating points. */
   worstDay: RatingDay | null;
-  /** The biggest rise of one time class's rating from a low to a later high. */
-  climb: { k: string; i0: number; i1: number; gain: number } | null;
+  /** The biggest rise of one time class's rating, on one site, from a low to a later high. */
+  climb: { k: string; site: string; i0: number; i1: number; gain: number } | null;
   /**
    * The longest time with no game going: from the end of the game that ended last so far to the
    * start of the next game to begin, taken in the order the games began. A daily game still
@@ -86,11 +86,13 @@ export interface Records {
   /** Time at the board: live games whose start time is known, and how long they took altogether. */
   hours: { secs: number; n: number } | null;
   /** The highest rating in the main time class, and the game it came after. */
-  peak: { k: string; v: number; i: number } | null;
+  peak: { k: string; site: string; v: number; i: number } | null;
 }
 
 export interface RatingDay {
   k: string;
+  /** Whose rating it is, for a career on more than one site: see `Career.mixed`. */
+  site: string;
   day: number;
   /** Rating points won or lost in the day's rated games of that class. */
   delta: number;
@@ -104,7 +106,7 @@ export interface Year {
   /** Days with at least one game. */
   days: number;
   /** The year's highest rating in the time class it played most, or null when no game had a rating. */
-  peak: { k: string; v: number } | null;
+  peak: { k: string; site: string; v: number } | null;
 }
 
 export interface Career {
@@ -129,6 +131,15 @@ export interface Career {
   week: number[];
   /** Live games counted in `week`. */
   weekN: number;
+  /** The sites of the games shown, as `pool` names them, in the order of their first game. */
+  sites: string[];
+  /**
+   * Whether the player's games are on more than one site. Each site rates on a scale of its own,
+   * so then a rating is compared only with the same site's, and the records say whose it is.
+   */
+  mixed: boolean;
+  /** The site of a game, as `pool` names it. */
+  pool: (g: GameRecord) => string;
 }
 
 /** The order games are read in: when they ended, then their address, so that the order never depends on the input's. */
@@ -198,14 +209,26 @@ function runLengths(games: readonly GameRecord[], keep: (g: GameRecord) => boole
  * `shown` is the games the filters keep, in any order. `every` is all of the player's games: a
  * rating change is worked out from the game before in the same time class, which the filters may
  * have left out. `main` is the time class whose peak is shown, as the rating card chooses it.
+ *
+ * `pool` says where each game was played, as the report has it: its account's site, and for a
+ * PGN file the site its address names (stats.ts's `filePool`). When the player's games are on
+ * more than one site, a rating is compared only with the same site's in the same time class, and
+ * `site` is the site of the rating card, whose peak is shown, when the card names one. Left out,
+ * every game is on one site that goes unnamed.
  */
 export function career(
   shown: readonly GameRecord[],
   every: readonly GameRecord[],
   tz: Tz,
   main: string | null,
+  pool: (g: GameRecord) => string = () => '',
+  site: string | null = null,
 ): Career {
   const games = shown.filter(dated).sort(byEnd);
+  const mixed = new Set(every.map(pool)).size > 1;
+  // What a rating is compared with: the same time class, on the same site.
+  const scale = mixed ? (g: GameRecord): string => `${pool(g)}|${g.k}` : (g: GameRecord): string => g.k;
+  const sites: string[] = [];
   const all = agg();
   const days = new Map<number, Agg>();
   const week = new Array<number>(7 * 24).fill(0);
@@ -213,6 +236,8 @@ export function career(
   const dayOf: number[] = [];
   for (const g of games) {
     add(all, g);
+    const at = pool(g);
+    if (!sites.includes(at)) sites.push(at);
     const d = localDay(g.t, tz);
     dayOf.push(d);
     let a = days.get(d);
@@ -226,27 +251,43 @@ export function career(
     }
   }
 
-  // The rating each game started from: the rating after the game before it in the same time class.
+  // The rating each game started from: the rating after the game before it in the same time
+  // class, on the same site.
   const before = new Map<GameRecord, number>();
   const last = new Map<string, number>();
   for (const g of every.filter(dated).sort(byEnd)) {
     if (!(g.me > 0)) continue;
-    const prev = last.get(g.k);
+    const prev = last.get(scale(g));
     if (prev !== undefined) before.set(g, prev);
-    last.set(g.k, g.me);
+    last.set(scale(g), g.me);
   }
 
+  const on: Scale = { scale, pool, mixed, site: mixed ? site : null };
   return {
     games,
     undated: shown.length - games.length,
     all,
     days,
-    records: records(games, dayOf, days, before, main, sittingOf(every), tz),
+    records: records(games, dayOf, days, before, main, sittingOf(every), tz, on),
     runs: { win: runLengths(games, (g) => g.r === 1), loss: runLengths(games, (g) => g.r === 0) },
-    years: years(games, dayOf),
+    years: years(games, dayOf, on),
     week,
     weekN,
+    sites,
+    mixed,
+    pool,
   };
+}
+
+/** How ratings are kept apart: by time class, and by site when there is more than one. */
+interface Scale {
+  /** What a rating is compared with: its time class, or its site and time class. */
+  scale: (g: GameRecord) => string;
+  pool: (g: GameRecord) => string;
+  /** Whether the player's games are on more than one site. */
+  mixed: boolean;
+  /** The site whose peak is shown, when the rating card names one. */
+  site: string | null;
 }
 
 function records(
@@ -257,6 +298,7 @@ function records(
   main: string | null,
   sitting: ReadonlyMap<GameRecord, number>,
   tz: Tz,
+  on: Scale,
 ): Records {
   let upset: Records['upset'] = null;
   let mate: Records['mate'] = null;
@@ -269,6 +311,15 @@ function records(
   const low = new Map<string, { v: number; i: number }>();
   let climb: Records['climb'] = null;
   const mainK = main ?? topClass(games);
+  // The peak is one site's. With the games on more than one site and no site given, it is the
+  // site's with the most games in that class, as the rating card chooses it.
+  const peakSite = on.mixed
+    ? (on.site ??
+      topClass(
+        games.filter((g) => g.k === mainK),
+        on.pool,
+      ))
+    : null;
 
   games.forEach((g, i) => {
     if (g.r === 1 && g.me > 0 && g.op > g.me && (!upset || g.op - g.me > upset.gap))
@@ -281,17 +332,18 @@ function records(
       timed++;
     }
     if (g.me > 0) {
-      if (g.k === mainK && (!peak || g.me > peak.v)) peak = { k: g.k, v: g.me, i };
-      const lo = low.get(g.k);
-      if (!lo || g.me < lo.v) low.set(g.k, { v: g.me, i });
+      if (g.k === mainK && (!on.mixed || on.pool(g) === peakSite) && (!peak || g.me > peak.v))
+        peak = { k: g.k, site: on.pool(g), v: g.me, i };
+      const lo = low.get(on.scale(g));
+      if (!lo || g.me < lo.v) low.set(on.scale(g), { v: g.me, i });
       else if (g.me - lo.v > 0 && (!climb || g.me - lo.v > climb.gain))
-        climb = { k: g.k, i0: lo.i, i1: i, gain: g.me - lo.v };
+        climb = { k: g.k, site: on.pool(g), i0: lo.i, i1: i, gain: g.me - lo.v };
     }
     const from = before.get(g);
     if (g.ra && g.me > 0 && from !== undefined) {
-      const key = `${dayOf[i]}|${g.k}`;
+      const key = `${dayOf[i]}|${on.scale(g)}`;
       let rd = dayDelta.get(key);
-      if (!rd) dayDelta.set(key, (rd = { k: g.k, day: dayOf[i], delta: 0, at: [] }));
+      if (!rd) dayDelta.set(key, (rd = { k: g.k, site: on.pool(g), day: dayOf[i], delta: 0, at: [] }));
       rd.delta += g.me - from;
       rd.at.push(i);
     }
@@ -361,9 +413,9 @@ function records(
 }
 
 /** The time class with the most games. On a tie, the one whose first game came first. */
-function topClass(games: readonly GameRecord[]): string | null {
+function topClass(games: readonly GameRecord[], of = (g: GameRecord): string => g.k): string | null {
   const n = new Map<string, number>();
-  for (const g of games) n.set(g.k, (n.get(g.k) ?? 0) + 1);
+  for (const g of games) n.set(of(g), (n.get(of(g)) ?? 0) + 1);
   let top: string | null = null;
   for (const [k, v] of n) if (top === null || v > n.get(top)!) top = k;
   return top;
@@ -397,30 +449,39 @@ function longestSitting(
   return best;
 }
 
-/** One row a local year: its games, the days it had games, and the peak of the class it played most. */
-function years(games: readonly GameRecord[], dayOf: readonly number[]): Year[] {
-  const out = new Map<number, { a: Agg; days: Set<number>; cls: Map<string, { n: number; peak: number }> }>();
+/**
+ * One row a local year: its games, the days it had games, and the peak of the class it played
+ * most, on the site it played it most when there is more than one.
+ */
+function years(games: readonly GameRecord[], dayOf: readonly number[], on: Scale): Year[] {
+  interface Cls {
+    k: string;
+    site: string;
+    n: number;
+    peak: number;
+  }
+  const out = new Map<number, { a: Agg; days: Set<number>; cls: Map<string, Cls> }>();
   games.forEach((g, i) => {
     const y = dateOf(dayOf[i])[0];
     let row = out.get(y);
     if (!row) out.set(y, (row = { a: agg(), days: new Set(), cls: new Map() }));
     add(row.a, g);
     row.days.add(dayOf[i]);
-    let c = row.cls.get(g.k);
-    if (!c) row.cls.set(g.k, (c = { n: 0, peak: 0 }));
+    let c = row.cls.get(on.scale(g));
+    if (!c) row.cls.set(on.scale(g), (c = { k: g.k, site: on.pool(g), n: 0, peak: 0 }));
     c.n++;
     if (g.me > c.peak) c.peak = g.me;
   });
   return [...out]
     .sort((a, b) => a[0] - b[0])
     .map(([y, row]) => {
-      let top: [string, { n: number; peak: number }] | null = null;
-      for (const e of row.cls) if (!top || e[1].n > top[1].n) top = e;
+      let top: Cls | null = null;
+      for (const c of row.cls.values()) if (!top || c.n > top.n) top = c;
       return {
         y,
         a: row.a,
         days: row.days.size,
-        peak: top && top[1].peak > 0 ? { k: top[0], v: top[1].peak } : null,
+        peak: top && top.peak > 0 ? { k: top.k, site: top.site, v: top.peak } : null,
       };
     });
 }

@@ -381,8 +381,9 @@ describe('single games', () => {
       record({ k: 'blitz', me: 1550 }),
       record({ k: 'blitz', me: 1520 }),
     ];
-    expect(career(games, [], UTC, 'rapid').records.peak).toEqual({ k: 'rapid', v: 1700, i: 1 });
-    expect(career(games, [], UTC, null).records.peak).toEqual({ k: 'blitz', v: 1550, i: 2 });
+    // Games on one site, whose name is not given, are on the site ''.
+    expect(career(games, [], UTC, 'rapid').records.peak).toEqual({ k: 'rapid', site: '', v: 1700, i: 1 });
+    expect(career(games, [], UTC, null).records.peak).toEqual({ k: 'blitz', site: '', v: 1550, i: 2 });
     expect(career(games, [], UTC, 'bullet').records.peak).toBeNull();
   });
 });
@@ -407,8 +408,8 @@ describe('rating', () => {
       day(2, 905, { k: 'rapid' }),
     ];
     const r = career(games, games, UTC, null).records;
-    expect(r.bestDay).toEqual({ k: 'blitz', day: DAY0 + 1, delta: 40, at: [2, 3] });
-    expect(r.worstDay).toEqual({ k: 'blitz', day: DAY0 + 2, delta: -60, at: [4, 5] });
+    expect(r.bestDay).toEqual({ k: 'blitz', site: '', day: DAY0 + 1, delta: 40, at: [2, 3] });
+    expect(r.worstDay).toEqual({ k: 'blitz', site: '', day: DAY0 + 2, delta: -60, at: [4, 5] });
   });
 
   it('leaves a game with no rating out of the chain of ratings', () => {
@@ -428,7 +429,7 @@ describe('rating', () => {
     const r = career(games, games, UTC, null).records;
     expect(r.bestDay).toMatchObject({ day: DAY0 + 1, delta: 30 });
     expect(r.worstDay).toMatchObject({ day: DAY0 + 2, delta: -30 });
-    expect(r.climb).toEqual({ k: 'blitz', i0: 0, i1: 1, gain: 30 });
+    expect(r.climb).toEqual({ k: 'blitz', site: '', i0: 0, i1: 1, gain: 30 });
   });
 
   it('looks a game up by the game itself, so games without an address keep apart', () => {
@@ -457,7 +458,13 @@ describe('rating', () => {
         [1400, 'blitz'],
       ] as const
     ).map(([me, k]) => day(3, me, { k }));
-    expect(career(games, games, UTC, null).records.climb).toEqual({ k: 'blitz', i0: 1, i1: 5, gain: 300 });
+    expect(career(games, games, UTC, null).records.climb).toEqual({
+      k: 'blitz',
+      site: '',
+      i0: 1,
+      i1: 5,
+      gain: 300,
+    });
     expect(career([record({ me: 1300 }), record({ me: 1200 })], [], UTC, null).records.climb).toBeNull();
   });
 });
@@ -476,7 +483,7 @@ describe('years', () => {
     const c = career(games, [], UTC, null);
     // Blitz was played most in 2023, so its peak is the year's, though rapid's was higher.
     expect(c.years).toEqual([
-      { y: 2023, a: { n: 5, w: 4, d: 0, l: 1 }, days: 3, peak: { k: 'blitz', v: 1280 } },
+      { y: 2023, a: { n: 5, w: 4, d: 0, l: 1 }, days: 3, peak: { k: 'blitz', site: '', v: 1280 } },
       { y: 2024, a: { n: 1, w: 0, d: 1, l: 0 }, days: 1, peak: null },
     ]);
     // An hour ahead, the last game of 2023 is played in 2024.
@@ -484,6 +491,81 @@ describe('years', () => {
       [2023, 4],
       [2024, 2],
     ]);
+  });
+});
+
+describe('a career on more than one site', () => {
+  // Each site rates on a scale of its own. A game's site is given by `pool`, as stats.ts's
+  // filePool gives it, here by the first letter of its address.
+  const pool = (g: GameRecord): string => (g.u.startsWith('L') ? 'Lichess' : 'chess.com');
+  let minute = 0;
+  /** A game on a site, on a day, a minute after the one before. */
+  const on = (site: 'c' | 'L', d: number, me: number, fields: Partial<GameRecord> = {}): GameRecord =>
+    record({ t: (DAY0 + d) * DAY + 12 * HOUR + ++minute * 60, me, u: `${site}${minute}`, ...fields });
+
+  it('says which sites the games shown are on, in the order of their first game, and whether there are two', () => {
+    const games = [on('L', 0, 1500), on('c', 0, 1200), on('L', 1, 1510)];
+    const c = career(games, games, UTC, null, pool);
+    expect(c.sites).toEqual(['Lichess', 'chess.com']);
+    expect(c.mixed).toBe(true);
+    expect(c.pool(games[1])).toBe('chess.com');
+    // Filtered down to one site, the player's games are still on two.
+    const one = career(games.slice(0, 1), games, UTC, null, pool);
+    expect(one.sites).toEqual(['Lichess']);
+    expect(one.mixed).toBe(true);
+    // Left out, every game is on one site with no name.
+    expect(career(games, games, UTC, null)).toMatchObject({ sites: [''], mixed: false });
+  });
+
+  it("measures a game's change from the game before on its own site, never another's", () => {
+    // 1500 on Lichess, then 1200 on chess.com: not a loss of 300 points.
+    const games = [on('L', 0, 1500), on('c', 1, 1200), on('c', 1, 1180), on('L', 2, 1530)];
+    const r = career(games, games, UTC, null, pool).records;
+    expect(r.worstDay).toEqual({ k: 'blitz', site: 'chess.com', day: DAY0 + 1, delta: -20, at: [2] });
+    expect(r.bestDay).toEqual({ k: 'blitz', site: 'Lichess', day: DAY0 + 2, delta: 30, at: [3] });
+    // On one site the same games are one chain.
+    expect(career(games, games, UTC, null).records.worstDay).toMatchObject({ delta: -320, at: [1, 2] });
+  });
+
+  it("finds a climb on one site only, and keeps two sites' days apart", () => {
+    // A low on chess.com and a high on Lichess are not a climb.
+    const games = [on('c', 3, 900), on('L', 3, 1400), on('L', 3, 1450), on('c', 3, 1000)];
+    const r = career(games, games, UTC, null, pool).records;
+    expect(r.climb).toEqual({ k: 'blitz', site: 'chess.com', i0: 0, i1: 3, gain: 100 });
+    // Both sites played on one day: each site's games make a day of their own.
+    expect(r.bestDay).toEqual({ k: 'blitz', site: 'chess.com', day: DAY0 + 3, delta: 100, at: [3] });
+    expect(career(games, games, UTC, null).records.climb).toMatchObject({ i0: 0, i1: 2, gain: 550 });
+  });
+
+  it("shows the peak of the rating card's site, or else of the site with the most games in the class", () => {
+    const games = [on('L', 4, 2100), on('c', 4, 1500), on('c', 4, 1550), on('L', 4, 2000, { k: 'rapid' })];
+    expect(career(games, games, UTC, 'blitz', pool, 'chess.com').records.peak).toEqual({
+      k: 'blitz',
+      site: 'chess.com',
+      v: 1550,
+      i: 2,
+    });
+    expect(career(games, games, UTC, 'blitz', pool, 'Lichess').records.peak).toMatchObject({ v: 2100, i: 0 });
+    // No site given: chess.com has two blitz games to Lichess's one, so its peak is shown, never
+    // the higher number of the other site.
+    expect(career(games, games, UTC, 'blitz', pool).records.peak).toMatchObject({
+      site: 'chess.com',
+      v: 1550,
+    });
+    // A site given for games on one site is not needed: every game is that site's.
+    const one = games.slice(1, 3);
+    expect(career(one, one, UTC, 'blitz', pool, 'Lichess').records.peak).toMatchObject({ v: 1550 });
+  });
+
+  it('gives a year the peak of the class played most on the site it was played most on', () => {
+    const games = [on('L', 5, 2100), on('c', 5, 1500), on('c', 5, 1550), on('L', 5, 1900, { k: 'rapid' })];
+    expect(career(games, games, UTC, null, pool).years[0].peak).toEqual({
+      k: 'blitz',
+      site: 'chess.com',
+      v: 1550,
+    });
+    // On one site, blitz is the class played most, and its peak is the higher number.
+    expect(career(games, games, UTC, null).years[0].peak).toEqual({ k: 'blitz', site: '', v: 2100 });
   });
 });
 

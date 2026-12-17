@@ -1,44 +1,88 @@
-// The career section in the page. It draws the picture and the streak chart at the size of their
-// boxes and listens to the pointer, the keyboard and the buttons. The app fetches this file once
-// a lookup starts, so a first visit to the home page does not pay for it. The section's styles
-// come inside it and are put into the page the first time it is shown: one file, and no loader
-// for a second one in the script every visit fetches.
+// The career section in the page.
+//
+// The section's own worker works out the records and writes the section's markup (protocol.ts,
+// src/worker/career.worker.ts). A career of 20,000 games takes it about a tenth of a second, which
+// on the page's own thread would hold the page up. This file puts what the worker sends into the
+// page, a piece at a time as the report's parts go in (src/ui/patch.ts), draws the picture and the
+// streak chart at the size of their boxes, and listens to the pointer, the keyboard and the
+// buttons.
+//
+// The app fetches this file when it draws its first report, so a first visit to the home page does
+// not pay for it, and hands it every report it draws (`show`). While games arrive the section says
+// that the career comes once every game is in. Once loading has ended it asks the worker that drew
+// the report for every game of the career, hands them to the section's worker with the report's
+// filters, and draws what comes back. The section's styles come inside this file and are put into
+// the page the first time it is shown: one file, and no loader for a second one in the script
+// every visit fetches.
 
 import styles from './career.css?inline';
 import { PAYMENTS } from '../../config/payments.ts';
-import { career, dateOf, localDay, type Career, type Tz } from '../../core/records.ts';
-import type { GameRecord } from '../../core/types.ts';
+import type { RatingStats } from '../../core/types.ts';
+import type { FromWorker } from '../../data/protocol.ts';
+import { connect, type Connect, type WorkerLike } from '../../worker/connect.ts';
+import { FIRST, PIECE } from '../app.ts';
 import { esc } from '../esc.ts';
+import { more, patch, type Rest } from '../patch.ts';
+import { CAREER_MISSING } from '../status-html.ts';
 import { streakChart } from './charts.ts';
-import { NAMES, sectionHtml } from './html.ts';
-import { passMode } from './pass.ts';
+import type { CareerData } from './data.ts';
+import { compose, passMode } from './pass.ts';
 import { draw, hit, layout, step, type Ctx, type Layout } from './picture.ts';
-import { count, gameLines, gameLink } from './words.ts';
+import { noteOf, type FromCareer, type ToCareer } from './protocol.ts';
 
-export interface CareerInput {
-  /** The games the filters keep. */
-  shown: readonly GameRecord[];
-  /** All of the player's games. */
-  every: readonly GameRecord[];
-  /** The time class whose peak the rating card shows, or null. */
-  main: string | null;
-  /** The page's address after the "?", for `pass=preview`. */
-  search: string;
-  /** A new report, whose picture fills in. False when the same report is drawn again for its filters. */
-  fresh: boolean;
-  /** Minutes to add to UTC for local time. The browser's own time zone when left out. */
-  tz?: Tz;
+/** The answer of the worker that loads games to `career` (src/data/protocol.ts). */
+export type CareerGames = Extract<FromWorker, { type: 'career' }>;
+
+/** A report, as the section hears of it. */
+export interface ReportNote {
+  /** The lookup it is a report of. The first career drawn for a lookup fills its picture in. */
+  id: number;
+  /** Loading has ended, with every game in or not. The career is worked out only then. */
+  final: boolean;
+  /** The rating card's time class, and its site when it names one: whose peak the section shows. */
+  rating: Pick<RatingStats, 'cls' | 'site'> | null;
+  /** Ask the worker that drew the report for every game of the career. Rejected when that worker fails. */
+  games: () => Promise<CareerGames>;
 }
 
-export interface CareerView {
-  /** Draw again at the width the box has now. */
-  resize(): void;
+/** What the section needs of the page. */
+export interface SectionEnv {
+  doc: Document;
+  location: Pick<Location, 'search'>;
+  setTimeout: (fn: () => void, ms: number) => unknown;
+  /** Calls back when the page's width may have changed. */
+  onResize: (fn: () => void) => void;
+  /** Starts the section's worker. Left out, the page starts the one built from career.worker.ts. Tests give their own. */
+  careerWorker?: () => WorkerLike<ToCareer, FromCareer>;
+}
+
+// The development server serves a worker as the modules it is written in, and only a module
+// worker can import those. The build bundles the worker into one classic script, which every
+// browser the site supports can run, and drops the development branch (as src/main.ts does).
+const careerWorker = (): WorkerLike<ToCareer, FromCareer> =>
+  import.meta.env.DEV
+    ? (new Worker(new URL('../../worker/career.worker.ts', import.meta.url), {
+        type: 'module',
+      }) as WorkerLike<ToCareer, FromCareer>)
+    : (new Worker(new URL('../../worker/career.worker.ts', import.meta.url)) as WorkerLike<
+        ToCareer,
+        FromCareer
+      >);
+
+/** The section of each page, made the first time the page draws a report, with its worker. */
+const sections = new WeakMap<Document, Section>();
+
+/** Show a report's career in the page's section, or say that it comes once every game is in. */
+export function show(env: SectionEnv, r: ReportNote): void {
+  const box = env.doc.getElementById('career');
+  if (!box) return;
+  let s = sections.get(env.doc);
+  if (!s) sections.set(env.doc, (s = new Section(box, env, connect(env.careerWorker ?? careerWorker))));
+  s.show(r);
 }
 
 /** Whether the preview of the lock has been unlocked in this tab. Never stored. */
 let unlocked = false;
-
-const views = new WeakMap<HTMLElement, View>();
 
 /** The keys that move the picture's cursor. */
 const NAV = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'];
@@ -49,78 +93,56 @@ const NAV = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'];
  */
 const TIP_GAP = 10;
 
-/** Show a report's career in `box`. Calling it again on the same box draws the new numbers there. */
-export function showCareer(box: HTMLElement, input: CareerInput): CareerView {
-  let v = views.get(box);
-  if (!v) views.set(box, (v = new View(box)));
-  v.show(input);
-  return v;
-}
+/** What the section says while games arrive. As the report's headline does, it waits for every game. */
+export const WAITING =
+  '<header class="cr-head"><h2 id="cr-h">The whole career</h2><p class="cr-sub">The picture of every game and the records come once every game is in.</p></header>';
 
-/** The games a record covers, as a mask over the career's games, and how to say it. */
-function marked(c: Career, key: string, tz: Tz): { only: Uint8Array; say: string } | null {
-  const r = c.records;
-  const G = c.games;
-  const only = new Uint8Array(G.length);
-  const each = (keep: (g: GameRecord, i: number) => boolean): void => {
-    G.forEach((g, i) => {
-      if (keep(g, i)) only[i] = 1;
-    });
-  };
-  const run = key === 'win' ? r.win : key === 'loss' ? r.loss : key === 'unbeaten' ? r.unbeaten : null;
-  if (run) only.fill(1, run.i0, run.i1 + 1);
-  else if (key === 'peak' && r.peak) only[r.peak.i] = 1;
-  else if (key === 'upset' && r.upset) only[r.upset.i] = 1;
-  else if (key === 'mate' && r.mate) only[r.mate.i] = 1;
-  else if (key === 'longest' && r.longest) only[r.longest.i] = 1;
-  else if (key === 'days' && r.daysInARow) {
-    const { from, to } = r.daysInARow;
-    each((g) => localDay(g.t, tz) >= from && localDay(g.t, tz) <= to);
-  } else if (key === 'busiest' && r.busiest) {
-    const day = r.busiest.day;
-    each((g) => localDay(g.t, tz) === day);
-  } else if (key === 'sitting' && r.sitting) for (const i of r.sitting.at) only[i] = 1;
-  else if ((key === 'best' && r.bestDay) || (key === 'worst' && r.worstDay))
-    for (const i of (key === 'best' ? r.bestDay : r.worstDay)!.at) only[i] = 1;
-  else if (key === 'climb' && r.climb) {
-    const { k, i0, i1 } = r.climb;
-    each((g, i) => g.k === k && i >= i0 && i <= i1);
-  } else if (key === 'gap' && r.gap) {
-    only[r.gap.i0] = 1;
-    only[r.gap.i1] = 1;
-  } else return null;
-  let n = 0;
-  for (const x of only) n += x;
-  const name = NAMES[key as keyof typeof NAMES];
-  return { only, say: `Showing ${name.charAt(0).toLowerCase() + name.slice(1)}: ${count(n, 'game')}.` };
-}
+/** What the section says when its career could not be worked out, with the browser's own words. */
+const failedHtml = (message: string): string =>
+  `<header class="cr-head"><h2 id="cr-h">The whole career</h2></header><div class="err"><p><b>Couldn't draw the career.</b> ${esc(message)}</p></div>`;
 
-class View {
+class Section {
   private readonly box: HTMLElement;
+  private readonly env: SectionEnv;
   private readonly win: Window & typeof globalThis;
-  private input: CareerInput | null = null;
-  private c: Career | null = null;
-  private tz: Tz = (t) => -new Date(t * 1000).getTimezoneOffset();
-  private months = new Int32Array(0);
-  private results: number[] = [];
-  private L: Layout | null = null;
-  private ctx: Ctx | null = null;
+  private readonly send: (m: ToCareer) => void;
+  /** Bumped by every report, so that what was asked for an older one is dropped when it comes. */
+  private gen = 0;
+  private seq = 0;
+  /** What the section's worker has been asked and not yet answered: its number, the report and the lookup it is for. */
+  private want: { seq: number; gen: number; id: number } | null = null;
+  /** The career on the page, or null, and the lookup it is of. */
+  private d: CareerData | null = null;
+  private id = -1;
+  /** Whether the picture fills in when it is next drawn: the first career drawn for a lookup. */
+  private fresh = false;
+  /** Whether the picture of the markup on the page has been drawn. The markup is new with every writing. */
+  private pictured = false;
+  private stepNow: 'offer' | 'key' = 'offer';
+  /** The record shown on the picture, or ''. */
   private pressed = '';
   private only: Uint8Array | null = null;
+  private L: Layout | null = null;
+  private ctx: Ctx | null = null;
   private cursor = -1;
   private pinned = false;
   /** The game the note is about while it shows, or -1. */
   private tipAt = -1;
-  private stepNow: 'offer' | 'key' = 'offer';
   /** The width of the picture's box when it was last laid out. */
   private laidOut = -1;
   /** Bumped by every drawing, so that a picture still filling in stops when another is begun. */
   private drawing = 0;
   /** How many games the picture shows while it fills in, from the first. All of them once it has. */
   private upTo = Infinity;
+  /** What is still to be put in place, and the task that puts the next piece in, by number: a newer number forgets an older task. */
+  private unlaid: Rest = [];
+  private laying = 0;
+  /** An element to put the keyboard on once it is in the page. */
+  private focusNext = '';
 
-  constructor(box: HTMLElement) {
+  constructor(box: HTMLElement, env: SectionEnv, worker: Connect<ToCareer, FromCareer>) {
     this.box = box;
+    this.env = env;
     this.win = box.ownerDocument.defaultView!;
     const doc = box.ownerDocument;
     if (!doc.getElementById('career-styles')) {
@@ -146,26 +168,163 @@ class View {
     const repaint = (): void => this.paint();
     if (scheme?.addEventListener) scheme.addEventListener('change', repaint);
     else (scheme as { addListener?: (f: () => void) => void } | undefined)?.addListener?.(repaint);
-    void box.ownerDocument.fonts?.ready.then(() => this.paint());
+    void doc.fonts?.ready.then(() => this.paint());
+    env.onResize(() => this.resize());
+    // Started now, with the first report, so that its file has arrived by the time loading ends.
+    this.send = worker(
+      (m) => this.heard(m),
+      (why) => this.lost(why),
+    );
   }
 
-  show(input: CareerInput): void {
-    this.input = input;
-    if (input.tz) this.tz = input.tz;
-    const c = (this.c = career(input.shown, input.every, this.tz, input.main));
-    this.months = Int32Array.from(c.games, (g) => {
-      const [y, m] = dateOf(localDay(g.t, this.tz));
-      return y * 12 + m;
-    });
-    this.results = c.games.map((g) => g.r);
+  show(r: ReportNote): void {
+    const gen = ++this.gen;
+    this.want = null;
+    this.box.hidden = false;
+    if (!r.final) {
+      this.clear(WAITING);
+      return;
+    }
+    // The worker writes the part the pass unlocks, open and locked, only for a visitor who can see
+    // it. Which of them shows is decided when it is drawn.
+    const pass = passMode(PAYMENTS, this.env.location.search, unlocked);
+    r.games().then(
+      (a) => {
+        // A newer report has come, or the lookup has been replaced: the newer one asks for itself.
+        if (gen !== this.gen || !a.games || !a.f || a.now === undefined) return;
+        const seq = ++this.seq;
+        this.want = { seq, gen, id: r.id };
+        this.send({
+          type: 'show',
+          seq,
+          games: a.games,
+          f: a.f,
+          now: a.now,
+          main: r.rating?.cls ?? null,
+          site: r.rating?.site ?? null,
+          paid: pass.mode !== 'off',
+          preview: pass.preview,
+        });
+      },
+      (e: unknown) => {
+        if (gen === this.gen) this.clear(failedHtml((e as Error)?.message || String(e)));
+      },
+    );
+  }
+
+  /** What the section's worker answers. Only the answer to the newest asking is drawn. */
+  private heard(m: FromCareer): void {
+    const w = this.want;
+    if (m.type === 'ready' || !w || m.seq !== w.seq || w.gen !== this.gen) return;
+    this.want = null;
+    if (m.type === 'failed') this.clear(failedHtml(m.message));
+    else this.render(m.data, w.id);
+  }
+
+  /**
+   * The section's worker could not start, or stopped on an error of its own: what it was asked
+   * goes unanswered. The next report asks a new one. `why` is empty when its file did not arrive.
+   */
+  private lost(why: string): void {
+    if (!this.want) return;
+    this.want = null;
+    this.clear(why ? failedHtml(why) : `<p class="err">${CAREER_MISSING}</p>`);
+  }
+
+  /** Put `html` in place of the career, which is forgotten. */
+  private clear(html: string): void {
+    this.d = null;
+    this.L = null;
+    this.drawing++;
+    this.forget();
+    this.write(html);
+  }
+
+  /** Forget the record shown, the cursor and the note. */
+  private forget(): void {
     this.pressed = '';
     this.only = null;
-    if (input.fresh) this.stepNow = 'offer';
-    this.render(input.fresh);
+    this.cursor = -1;
+    this.pinned = false;
+    this.tipAt = -1;
   }
 
-  resize(): void {
-    if (!this.c || this.box.hidden) return;
+  private render(d: CareerData, id: number): void {
+    this.fresh = id !== this.id;
+    if (this.fresh) this.stepNow = 'offer';
+    this.d = d;
+    this.id = id;
+    this.forget();
+    this.draw();
+  }
+
+  /** Write the section for the career on the page, with the part the pass unlocks as it shows now. */
+  private draw(): void {
+    // The markup is new, so no game has the cursor or a note. The record shown stays shown.
+    this.cursor = -1;
+    this.pinned = false;
+    this.tipAt = -1;
+    this.pictured = false;
+    const pass = passMode(PAYMENTS, this.env.location.search, unlocked);
+    this.write(compose(this.d!, pass.mode, this.stepNow));
+  }
+
+  private $<T extends Element = HTMLElement>(sel: string): T | null {
+    return this.box.querySelector<T>(sel);
+  }
+
+  // ---------- putting it in place ----------
+
+  /**
+   * Make the section hold `html`, keeping every element that is still there, a piece at a time
+   * (src/ui/patch.ts): a career that unlocks every record is over 7,000 elements, which laid out
+   * in one task would hold a phone up for longer than a tenth of a second.
+   */
+  private write(html: string): void {
+    const doc = this.box.ownerDocument;
+    const had = this.box.contains(doc.activeElement) ? doc.activeElement : null;
+    const mine = ++this.laying;
+    this.unlaid = patch(this.box, html, PIECE, this.box.firstChild ? PIECE : FIRST);
+    this.placed();
+    // The element the keyboard was on has gone: it goes to the section's heading, never to nowhere.
+    if (had && !had.isConnected && !this.box.contains(doc.activeElement)) {
+      const h = this.$('#cr-h');
+      h?.setAttribute('tabindex', '-1');
+      h?.focus();
+    }
+    if (this.unlaid.length) this.env.setTimeout(() => this.lay(mine), 0);
+  }
+
+  /** Put the next piece in place, and have the browser lay it out in this task. */
+  private lay(mine: number): void {
+    if (mine !== this.laying) return;
+    this.unlaid = more(this.unlaid, PIECE);
+    this.box.getBoundingClientRect();
+    this.placed();
+    if (this.unlaid.length) this.env.setTimeout(() => this.lay(mine), 0);
+  }
+
+  /** A piece has gone in: draw what came with it, mark the record shown, and put the keyboard where it was asked for. */
+  private placed(): void {
+    if (!this.d) return;
+    if (!this.pictured && this.$('#cr-c')) {
+      this.pictured = true;
+      this.caption(this.pressed ? this.d.marks[this.pressed].say : '');
+      this.mountPicture();
+    }
+    const streaks = this.$('#cr-streaks-box');
+    if (streaks && !streaks.firstChild) this.mountStreaks();
+    for (const b of this.box.querySelectorAll<HTMLButtonElement>('button.cr-show'))
+      b.setAttribute('aria-pressed', String(b.dataset.show === this.pressed));
+    const to = this.focusNext && this.$(this.focusNext);
+    if (to) {
+      this.focusNext = '';
+      to.focus();
+    }
+  }
+
+  private resize(): void {
+    if (!this.d || !this.pictured) return;
     // Nothing changed for the section when its box kept its width: a scrollbar elsewhere, say.
     if (this.$('#cr-pic-box')?.clientWidth === this.laidOut) return;
     // Laid out again at the new width. A picture still filling in carries on filling in.
@@ -176,33 +335,9 @@ class View {
     this.mountStreaks();
   }
 
-  private render(fresh: boolean): void {
-    const c = this.c!;
-    // The markup is new, so no game has the cursor or a tip.
-    this.cursor = -1;
-    this.pinned = false;
-    const pass = passMode(PAYMENTS, this.input!.search, unlocked);
-    this.box.innerHTML = sectionHtml({
-      c,
-      tz: this.tz,
-      mode: pass.mode,
-      preview: pass.preview,
-      step: this.stepNow,
-      pressed: this.pressed,
-    });
-    this.box.hidden = false;
-    if (this.pressed && this.c) this.caption(marked(this.c, this.pressed, this.tz)?.say ?? '');
-    this.mountPicture(fresh);
-    this.mountStreaks();
-  }
-
-  private $<T extends Element = HTMLElement>(sel: string): T | null {
-    return this.box.querySelector<T>(sel);
-  }
-
   private mountStreaks(): void {
     const at = this.$('#cr-streaks-box');
-    if (at && this.c) at.innerHTML = streakChart(this.c, at.clientWidth);
+    if (at && this.d) at.innerHTML = streakChart(this.d.runs, at.clientWidth);
   }
 
   // ---------- the picture ----------
@@ -211,9 +346,9 @@ class View {
   private sizePicture(): boolean {
     const canvas = this.$<HTMLCanvasElement>('#cr-c');
     const wrap = this.$('#cr-pic-box');
-    if (!canvas || !wrap) return false;
+    if (!canvas || !wrap || !this.d) return false;
     this.laidOut = wrap.clientWidth;
-    this.L = layout(this.months, wrap.clientWidth);
+    this.L = layout(this.d.months, wrap.clientWidth);
     canvas.hidden = !this.L;
     if (!this.L) return false;
     const ratio = this.win.devicePixelRatio || 1;
@@ -226,13 +361,15 @@ class View {
     return true;
   }
 
-  private mountPicture(fresh: boolean): void {
-    if (!this.sizePicture()) return;
-    const canvas = this.$<HTMLCanvasElement>('#cr-c')!;
+  private mountPicture(): void {
     // A picture that was still filling in stops here.
     const id = ++this.drawing;
-    const still = !fresh || !!this.win.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    if (still) {
+    const fresh = this.fresh;
+    this.fresh = false;
+    if (!this.sizePicture()) return;
+    const canvas = this.$<HTMLCanvasElement>('#cr-c')!;
+    const n = this.d!.results.length;
+    if (!fresh || !!this.win.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
       this.upTo = Infinity;
       this.paint();
       return;
@@ -244,7 +381,7 @@ class View {
     const frame = (): void => {
       if (id !== this.drawing) return;
       const done = Math.min(1, (this.win.performance.now() - begun) / 650);
-      this.upTo = done < 1 ? Math.ceil(this.results.length * (1 - (1 - done) ** 3)) : Infinity;
+      this.upTo = done < 1 ? Math.ceil(n * (1 - (1 - done) ** 3)) : Infinity;
       this.paint();
       if (done < 1) this.win.requestAnimationFrame(frame);
     };
@@ -255,11 +392,11 @@ class View {
   /** Draw the picture as it stands: the games filled in so far, with the record shown and the cursor. */
   private paint(): void {
     const canvas = this.$<HTMLCanvasElement>('#cr-c');
-    if (!this.L || !this.ctx || !canvas) return;
+    if (!this.L || !this.ctx || !canvas || !this.d) return;
     const upTo = this.upTo;
     const css = this.win.getComputedStyle(this.box);
     const v = (name: string, fallback: string): string => css.getPropertyValue(name).trim() || fallback;
-    draw(this.ctx, this.L, this.results, {
+    draw(this.ctx, this.L, this.d.results, {
       fill: [v('--cl', '#ec5e1a'), v('--cd', '#858b9c'), v('--cw', '#036639')],
       rule: v('--line', '#e1e4ee'),
       label: v('--mute', '#575e74'),
@@ -270,21 +407,15 @@ class View {
       cursor: this.cursor,
       upTo,
     });
-    if (upTo >= this.results.length) canvas.dataset.drawn = '1';
-  }
-
-  private game(i: number): GameRecord {
-    return this.c!.games[i];
+    if (upTo >= this.d.results.length) canvas.dataset.drawn = '1';
   }
 
   private showTip(i: number): void {
     const tip = this.$('#cr-tip');
     const wrap = this.$('#cr-pic-box');
     const L = this.L;
-    if (!tip || !wrap || !L || i < 0) return;
-    const g = this.game(i);
-    const lines = gameLines(g, this.tz);
-    const link = gameLink(g);
+    if (!tip || !wrap || !L || !this.d || i < 0) return;
+    const { link, lines } = noteOf(this.d, i);
     // Writing the note again takes away what the focus was on in it.
     const had = this.focusIn(tip);
     tip.innerHTML =
@@ -293,7 +424,7 @@ class View {
         .map((l) => `<p>${esc(l)}</p>`)
         .join('')}` +
       (this.pinned
-        ? `<p class="cr-tip-acts"><button type="button" data-tip="prev" aria-label="Previous game"${i === 0 ? ' disabled' : ''}>&lsaquo;</button>${link ? `<a href="${esc(link)}" target="_blank" rel="noopener">Open the game</a>` : ''}<button type="button" data-tip="next" aria-label="Next game"${i === this.results.length - 1 ? ' disabled' : ''}>&rsaquo;</button><button type="button" data-tip="close" aria-label="Close">&times;</button></p>`
+        ? `<p class="cr-tip-acts"><button type="button" data-tip="prev" aria-label="Previous game"${i === 0 ? ' disabled' : ''}>&lsaquo;</button>${link ? `<a href="${esc(link)}" target="_blank" rel="noopener">Open the game</a>` : ''}<button type="button" data-tip="next" aria-label="Next game"${i === this.d.results.length - 1 ? ' disabled' : ''}>&rsaquo;</button><button type="button" data-tip="close" aria-label="Close">&times;</button></p>`
         : '');
     tip.hidden = false;
     this.tipAt = i;
@@ -338,8 +469,8 @@ class View {
     this.paint();
     this.showTip(i);
     const say = this.$('#cr-say');
-    if (say)
-      say.textContent = `Game ${(i + 1).toLocaleString('en-US')} of ${this.results.length.toLocaleString('en-US')}. ${gameLines(this.game(i), this.tz).join('. ')}.`;
+    if (say && this.d)
+      say.textContent = `Game ${(i + 1).toLocaleString('en-US')} of ${this.d.results.length.toLocaleString('en-US')}. ${noteOf(this.d, i).lines.join('. ')}.`;
   }
 
   private unplace(): void {
@@ -367,7 +498,7 @@ class View {
       e.preventDefault();
       return;
     }
-    if ((e.target as Element).id !== 'cr-c' || !this.L) return;
+    if ((e.target as Element).id !== 'cr-c' || !this.L || !this.d) return;
     if (e.key === 'Escape') {
       if (this.cursor >= 0) {
         this.unplace();
@@ -376,7 +507,7 @@ class View {
       return;
     }
     if (e.key === 'Enter' && this.cursor >= 0) {
-      const link = gameLink(this.game(this.cursor));
+      const { link } = noteOf(this.d, this.cursor);
       if (link) this.win.open(link, '_blank', 'noopener');
       e.preventDefault();
       return;
@@ -386,7 +517,7 @@ class View {
     // The first key puts the cursor on the record being shown, or on the latest game.
     if (this.cursor < 0 && e.key !== 'Home' && e.key !== 'End') {
       const first = this.only ? this.only.indexOf(1) : -1;
-      this.place(first >= 0 ? first : this.results.length - 1);
+      this.place(first >= 0 ? first : this.d.results.length - 1);
     } else this.place(step(this.L, Math.max(0, this.cursor), e.key));
   }
 
@@ -407,7 +538,7 @@ class View {
       this.place(this.tipAt);
       return;
     }
-    if (!b) return;
+    if (!b || !this.d) return;
     if (b.dataset.tip) {
       const which = b.dataset.tip;
       if (which === 'close') {
@@ -415,7 +546,7 @@ class View {
         this.$('#cr-c')?.focus();
         return;
       }
-      this.place(Math.min(this.results.length - 1, Math.max(0, this.cursor + (which === 'next' ? 1 : -1))));
+      this.place(Math.min(this.d.results.length - 1, Math.max(0, this.cursor + (which === 'next' ? 1 : -1))));
       // The note was written again, so the focus goes to the same button in it, or to the
       // picture when that button is now disabled at the first or last game. A browser that
       // does not focus a button it clicks (Safari) is brought there too.
@@ -429,20 +560,25 @@ class View {
       if (gone) this.$('#cr-c')?.focus();
     } else if (b.id === 'cr-buy' || b.id === 'cr-have') {
       this.stepNow = 'key';
-      this.render(false);
-      this.$<HTMLInputElement>('#cr-key-in')?.focus();
+      this.focusNext = '#cr-key-in';
+      this.draw();
     }
   }
 
   /** Show one record on the picture, or every game again with ''. */
   private toggle(key: string): void {
-    const m = key && this.c ? marked(this.c, key, this.tz) : null;
+    const d = this.d!;
+    const m = key ? d.marks[key] : undefined;
     this.pressed = m ? key : '';
-    this.only = m ? m.only : null;
+    this.only = null;
+    if (m) {
+      this.only = new Uint8Array(d.results.length);
+      for (const i of m.at) this.only[i] = 1;
+    }
     for (const b of this.box.querySelectorAll<HTMLButtonElement>('button.cr-show'))
       b.setAttribute('aria-pressed', String(b.dataset.show === this.pressed));
     this.caption(m ? m.say : '');
-    if (this.cursor >= 0 && m) this.cursor = m.only.indexOf(1);
+    if (this.cursor >= 0 && m) this.cursor = m.at.length ? m.at[0] : -1;
     if (this.pinned && this.cursor >= 0) this.showTip(this.cursor);
     this.paint();
     const say = this.$('#cr-say');
@@ -479,10 +615,10 @@ class View {
       return;
     }
     // Only the preview can be unlocked so far: payments are off (src/config/payments.ts).
-    if (passMode(PAYMENTS, this.input!.search, false).preview) {
+    if (this.d && passMode(PAYMENTS, this.env.location.search, false).preview) {
       unlocked = true;
-      this.render(false);
-      this.$('#cr-full-h')?.focus();
+      this.focusNext = '#cr-full-h';
+      this.draw();
     }
   }
 }

@@ -7,7 +7,8 @@
 // A lookup has an id, and everything the worker sends about it carries that id, so the page can
 // tell a late answer about a lookup it has since replaced and drop it.
 
-import type { ArchivePlayer, Filters, GameRecord, RatingStats } from '../core/types.ts';
+import type { RatingPool } from '../core/stats.ts';
+import type { ArchivePlayer, Color, Filters, GameRecord, RatingStats, Result } from '../core/types.ts';
 import type { Account } from './accounts.ts';
 import type { LichessSignIn } from './lichess.ts';
 
@@ -49,6 +50,11 @@ export type ToWorker =
    * not the newest lookup the worker has been asked for, by the time the moves are read.
    */
   | { type: 'moves'; id: number; req: number; want: number; f: Filters; now: number }
+  /**
+   * Every game of lookup `id`, for the career section, with the filters and the clock its report
+   * was last drawn with. Answered with `career`.
+   */
+  | { type: 'career'; id: number; req: number }
   /** Read a PGN file and keep its games. Answered with `file`. */
   | { type: 'file'; id: number; file: Blob; now: number }
   /** Exchange the code Lichess sent back for a token. Answered with `signed-in`. */
@@ -136,6 +142,12 @@ export type FromWorker =
   /** Nothing can be shown: no account could be loaded, or none has a game. */
   | { type: 'error'; id: number; message: string }
   | { type: 'moves'; req: number; games: EngineGame[] }
+  /**
+   * Every game of the career, in the order they ended, as `gameRows` writes them. With the filters
+   * and the clock the last report was drawn with, so that the career section keeps the games the
+   * report keeps. `games` is '' when the lookup is not the worker's newest, or has had no report.
+   */
+  | { type: 'career'; req: number; games: string; f?: Filters; now?: number }
   | { type: 'moves-error'; req: number; message: string }
   /** A file has been read: the account its games are kept under, or why there is none. */
   | { type: 'file'; id: number; account: Account | null; message: string }
@@ -146,3 +158,64 @@ export type FromWorker =
    * forgets it, and gives nothing back for it. The lookup carries on without it.
    */
   | { type: 'signed-out'; token: string };
+
+/** A game as `career` sends it: the fields of its record that the career section reads, in order, and its site. */
+type GameRow = [
+  string,
+  number,
+  number,
+  Color,
+  Result,
+  string,
+  string,
+  string,
+  boolean,
+  number,
+  number,
+  number,
+  number,
+];
+
+/** The sites a game can be from, as a row numbers them. */
+const SITES: readonly RatingPool[] = ['chess.com', 'Lichess', 'file'];
+
+/**
+ * Games as `career` sends them: JSON, each game an array of its record's fields `u`, `t`, `s`, `c`,
+ * `r`, `m`, `k`, `tc`, `ra`, `me`, `op` and `n`, in that order, and then where it was played, as
+ * the report has it (`site`, numbered by SITES). One string is copied from one thread to another in
+ * a moment, where as many objects as there are games would hold the page up while it read them.
+ */
+export const gameRows = (games: readonly GameRecord[], site: (g: GameRecord) => RatingPool): string =>
+  JSON.stringify(
+    games.map((g): GameRow => [
+      g.u,
+      g.t,
+      g.s,
+      g.c,
+      g.r,
+      g.m,
+      g.k,
+      g.tc,
+      g.ra,
+      g.me,
+      g.op,
+      g.n,
+      SITES.indexOf(site(g)),
+    ]),
+  );
+
+const NONE: number[] = [];
+
+/**
+ * Games that `gameRows` wrote, as records, and where each was played. The opening, the first moves
+ * and the clock readings are left empty.
+ */
+export function readRows(json: string): { games: GameRecord[]; site: Map<GameRecord, RatingPool> } {
+  const site = new Map<GameRecord, RatingPool>();
+  const games = (JSON.parse(json) as GameRow[]).map(([u, t, s, c, r, m, k, tc, ra, me, op, n, at]) => {
+    const g: GameRecord = { u, t, s, c, r, m, k, tc, ra, me, op, e: '', p: '', n, ck: NONE };
+    site.set(g, SITES[at] ?? 'file');
+    return g;
+  });
+  return { games, site };
+}

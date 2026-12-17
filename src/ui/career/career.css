@@ -470,23 +470,34 @@
   width: 100%;
   height: auto;
 }
+.cr-cal path {
+  /* A square of 7 stroked 4 wide with round joins: a square of 11 with corners rounded by 2 (charts.ts). */
+  stroke-width: 4;
+  stroke-linejoin: round;
+}
 .cr-cal .q0 {
   fill: var(--q0);
+  stroke: var(--q0);
 }
 .cr-cal .q1 {
   fill: var(--q1);
+  stroke: var(--q1);
 }
 .cr-cal .q2 {
   fill: var(--q2);
+  stroke: var(--q2);
 }
 .cr-cal .q3 {
   fill: var(--q3);
+  stroke: var(--q3);
 }
 .cr-cal .q4 {
   fill: var(--q4);
+  stroke: var(--q4);
 }
 .cr-cal .q5 {
   fill: var(--q5);
+  stroke: var(--q5);
 }
 .cr-week {
   border-collapse: separate;

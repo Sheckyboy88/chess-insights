@@ -17,6 +17,10 @@ export const loadErrorHtml = (message: string): string =>
  */
 export const PART_MISSING = "Part of this page didn't download. Try again, or reload the page.";
 
+/** Said in the career section when its script, or its worker's, did not arrive. */
+export const CAREER_MISSING =
+  "Part of this page didn't download: the career section. Reload the page to try again.";
+
 /**
  * Said when the script that runs the page never started. Nothing on the page works without
  * it, so this offers the one thing that can help: a link that loads the page again. An empty

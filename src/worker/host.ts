@@ -24,7 +24,13 @@ import { syncChessCom } from '../data/chesscom.ts';
 import { Failed, Paused, type Client, type Waiting } from '../data/client.ts';
 import { syncLichess, type LichessSignIn } from '../data/lichess.ts';
 import { readFile, type FilePlan } from '../data/pgn-upload.ts';
-import { REPORT_CHANGED, type EngineGame, type FromWorker, type ToWorker } from '../data/protocol.ts';
+import {
+  gameRows,
+  REPORT_CHANGED,
+  type EngineGame,
+  type FromWorker,
+  type ToWorker,
+} from '../data/protocol.ts';
 import { cleanProfile, type Feed, type Outcome, type SourceEnv } from '../data/source.ts';
 import type { MonthEntry, Store } from '../data/store.ts';
 import { filtersView } from '../ui/filters-html.ts';
@@ -74,7 +80,9 @@ interface Together {
   v: number;
   /** Games that could not be read. */
   x: number;
-  /** Whose rating each game carries, for a career on more than one site. */
+  /** Where each game was played: its account's site, and for a file the site its games name. */
+  site: (g: GameRecord) => RatingPool;
+  /** The same, for a career on more than one site, and otherwise left out: every rating is one site's. */
   pool?: (g: SessionGame) => RatingPool;
 }
 
@@ -233,7 +241,8 @@ export function createHost(
     }
     const games = sessions(collect(lists)).games;
     const mixed = new Set(pools.values()).size > 1;
-    together = { version, career, games, v, x, pool: mixed ? (g) => pools.get(g.u) ?? 'file' : undefined };
+    const site = (g: GameRecord): RatingPool => pools.get(g.u) ?? 'file';
+    together = { version, career, games, v, x, site, pool: mixed ? site : undefined };
     return together;
   }
 
@@ -921,6 +930,16 @@ export function createHost(
       job.f = { ...m.f };
       job.now = m.now;
       draw(job);
+    } else if (m.type === 'career') {
+      const j = job;
+      const t = j?.id === m.id && j.drawn ? gamesOf(j) : null;
+      post({
+        type: 'career',
+        req: m.req,
+        games: t ? gameRows(t.games, t.site) : '',
+        f: j?.f,
+        now: j?.now,
+      });
     } else if (m.type === 'moves')
       moves(m).catch((e: unknown) =>
         post({ type: 'moves-error', req: m.req, message: (e as Error)?.message || String(e) }),

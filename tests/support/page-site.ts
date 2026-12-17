@@ -9,6 +9,10 @@
 // tests/support/browser.ts, so that what a page leaves behind can be read. The engine is the
 // fake one from the same file. Nothing leaves the process, and no real time passes.
 //
+// The career section is left out unless a test asks for it (`career`): its code then comes as the
+// app fetches it, and its worker runs the worker's own code (src/ui/career/work.ts) on the test's
+// clock, as the two loading workers do.
+//
 // tests/support/twin.ts runs the page as it is beside the page as it was before step 2, and
 // compares the two. This runs the page as it is, alone.
 
@@ -34,6 +38,9 @@ import { hashSeed } from '../../src/fixtures/prng.ts';
 import { answerOf, SAMPLE_API, sampleFetch } from '../../src/fixtures/sample.ts';
 import { FIXTURE_NOW } from '../../src/fixtures/standard.ts';
 import { startApp, type AppEnv } from '../../src/ui/app.ts';
+import * as careerCode from '../../src/ui/career/career.ts';
+import type { FromCareer, ToCareer } from '../../src/ui/career/protocol.ts';
+import { careerWork } from '../../src/ui/career/work.ts';
 import { boot } from '../../src/ui/first-paint.ts';
 import { connect, type Connect, type WorkerLike } from '../../src/worker/connect.ts';
 import { createHost, type HostEnv } from '../../src/worker/host.ts';
@@ -69,6 +76,11 @@ export interface Visit {
   workerMissing?: { which: 'loader' | 'sample'; times: number };
   /** The app's script has not arrived when the page opens: the test says what becomes of it. */
   script?: 'late';
+  /**
+   * The career section: its code, fetched by the app, and its worker. With 'missing-once' the code
+   * does not arrive the first time it is fetched. Left out, the page has no career section.
+   */
+  career?: 'on' | 'missing-once';
 }
 
 export interface Page {
@@ -96,6 +108,8 @@ export interface Page {
   arrive?: () => void;
   /** Opened with `script: 'late'`: the script never arrives, and the page finishes loading without it. */
   scriptFails?: () => void;
+  /** How many times the app fetched the career section's code, and what its worker was asked. */
+  career: { fetched: number; asked: ToCareer[] };
 }
 
 const kindOf = (e: unknown): string =>
@@ -259,6 +273,32 @@ export function openPage(v: Visit = {}, profile: Profile = newProfile()): Page {
       post,
     );
 
+  // The career section's code, already loaded, as a fetch that keeps its promise at once. Its
+  // worker answers a turn after it is asked, on the test's clock, with a copy as postMessage makes.
+  const career = { fetched: 0, asked: [] as ToCareer[] };
+  const careerWorker = (): WorkerLike<ToCareer, FromCareer> => {
+    const work = careerWork((t) => -new Date(t * 1000).getTimezoneOffset());
+    let alive = true;
+    const w: WorkerLike<ToCareer, FromCareer> = {
+      onmessage: null,
+      onerror: null,
+      terminate: () => {
+        alive = false;
+      },
+      postMessage: (m) => {
+        career.asked.push(m);
+        const copy = structuredClone(m);
+        clock.setTimeout(() => {
+          if (!alive) return;
+          const said = structuredClone(work(copy));
+          clock.setTimeout(() => alive && w.onmessage?.({ data: said }), 0);
+        }, 0);
+      },
+    };
+    clock.setTimeout(() => alive && w.onmessage?.({ data: { type: 'ready' } }), 0);
+    return w;
+  };
+
   const env: AppEnv = {
     doc,
     location: window.location,
@@ -285,6 +325,13 @@ export function openPage(v: Visit = {}, profile: Profile = newProfile()): Page {
     }),
     onHide: () => undefined,
     onStorage: () => undefined,
+    ...(v.career && {
+      career: () =>
+        career.fetched++ === 0 && v.career === 'missing-once'
+          ? Promise.reject(new TypeError('Failed to fetch dynamically imported module'))
+          : Promise.resolve(careerCode),
+      careerWorker,
+    }),
   };
 
   // What a visitor sees, each time it changes.
@@ -333,6 +380,7 @@ export function openPage(v: Visit = {}, profile: Profile = newProfile()): Page {
     engine,
     seen,
     firstPaint: doc.body.innerHTML,
+    career,
   };
   // src/main.ts. A script that throws stops there, and the page stays as it is. Either way
   // the page has then finished loading.

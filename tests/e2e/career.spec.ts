@@ -1,8 +1,9 @@
 // The career section in a browser: drawn between the filters and the cards of every report, from
-// a script of its own that the page fetches when a lookup starts. The picture is read back pixel
-// by pixel, so a square drawn in the wrong colour, or a record shown on the wrong games, fails
-// here. The numbers themselves are tested in tests/unit/core/records.test.ts, and the markup and
-// the view in tests/unit/ui/career-*.test.ts.
+// a script of its own that the page fetches when a lookup starts, and worked out by a worker of
+// its own once every game is in. The picture is read back pixel by pixel, so a square drawn in
+// the wrong colour, or a record shown on the wrong games, fails here. The numbers themselves are
+// tested in tests/unit/core/records.test.ts, and the markup, the view and what passes between the
+// page and the workers in tests/unit/ui/career-*.test.ts.
 
 import type { Page } from '@playwright/test';
 import { expect, lose, NEW, note, openReport, PARTS, test, USERS } from './support/site.ts';
@@ -54,7 +55,7 @@ test('is drawn between the filters and the cards, with every game on the picture
   await expect(page.locator('#career')).toBeVisible();
   expect(
     await page.evaluate(() => [...document.getElementById('report')!.children].map((e) => e.id)),
-  ).toEqual(['who', 'filters', 'career', 'body']);
+  ).toEqual(['who', 'add', 'filters', 'career', 'body']);
   await expect(page.locator('#cr-h')).toHaveText(/^3,000 games, (Apr|May) 2022 to Dec 2026$/);
   await drawn(page);
   const c = await counted(page);
@@ -229,6 +230,7 @@ test.describe('the preview of the lock', () => {
     await expect(page.locator('#report')).toBeVisible({ timeout: 60_000 });
     await drawn(page);
     await page.locator('#cr-buy').click();
+    await expect(page.locator('#cr-key-in')).toBeFocused();
     await page.keyboard.press('Enter');
     await expect(page.locator('.cr-full:not(.cr-locked)')).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
@@ -251,18 +253,24 @@ test('draws in the colours of the dark scheme in the dark', async ({ visitor }) 
   expect(px.win * c.l).toBe(px.loss * c.w);
 });
 
-test('is fetched when a lookup starts, and not by a visit to the home page', async ({ visitor }) => {
+test('is fetched with a lookup’s first report, and not by a visit to the home page', async ({ visitor }) => {
   const { page } = await visitor();
   const asked: string[] = [];
   page.on('request', (r) => asked.push(r.url()));
   await page.goto(NEW);
   await page.evaluate(() => document.fonts.ready);
-  expect(asked.filter((u) => PARTS.career.test(u))).toEqual([]);
+  const fetched = (part: RegExp): number => asked.filter((u) => part.test(u)).length;
+  expect([fetched(PARTS.career), fetched(PARTS.careerWorker)]).toEqual([0, 0]);
   await page.locator('#user').fill(USERS[300]);
   await page.locator('#go button').click();
   await expect(page.locator('#report')).toBeVisible({ timeout: 60_000 });
   await drawn(page);
-  expect(asked.filter((u) => PARTS.career.test(u))).toHaveLength(1);
+  expect([fetched(PARTS.career), fetched(PARTS.careerWorker)]).toEqual([1, 1]);
+  // The worker is started once, and the next report is worked out by the same one.
+  await page.locator('#f-rated').check();
+  await expect(page.locator('#cr-h')).not.toHaveText(/^300 games/);
+  await drawn(page);
+  expect([fetched(PARTS.career), fetched(PARTS.careerWorker)]).toEqual([1, 1]);
 });
 
 test('says so when its script does not arrive, and the report is all there', async ({ visitor }) => {
@@ -283,16 +291,32 @@ test('says so when its script does not arrive, and the report is all there', asy
   await expect(page.locator('#body .card')).toHaveCount(8);
 });
 
-test('is drawn soon after the report of a 20,000-game account', async ({ visitor }, info) => {
+test('says so when its worker does not arrive, and the report is all there', async ({ visitor }) => {
+  const { page, context } = await visitor();
+  const lost = await lose(context, PARTS.careerWorker, 1000);
+  await openReport(page, NEW, USERS[300]);
+  await expect(page.locator('#career')).toHaveText(
+    "Part of this page didn't download: the career section. Reload the page to try again.",
+  );
+  await expect(page.locator('#body .card')).toHaveCount(8);
+  expect(lost.asked).toBeGreaterThanOrEqual(1);
+});
+
+test('says the career comes once every game is in, and is drawn soon after, for a 20,000-game account', async ({
+  visitor,
+}, info) => {
   test.setTimeout(240_000);
   const { page } = await visitor();
-  // When the report appears, and when the picture has filled in, by the page's own clock.
+  // What the section said first, when every game was in (the line above the report gone), and
+  // when the picture had filled in, by the page's own clock.
   await page.addInitScript(() => {
-    const t: { report?: number; drawn?: number } = {};
+    const t: { said?: string; done?: number; drawn?: number } = {};
     (window as unknown as { times: typeof t }).times = t;
     new MutationObserver(() => {
       const report = document.getElementById('report');
-      if (report && !report.hidden && t.report === undefined) t.report = performance.now();
+      if (!report || report.hidden) return;
+      t.said ??= document.getElementById('career')?.textContent || undefined;
+      if (document.getElementById('strip')?.hidden && t.done === undefined) t.done = performance.now();
       if (document.getElementById('cr-c')?.dataset.drawn === '1' && t.drawn === undefined)
         t.drawn = performance.now();
     }).observe(document, { subtree: true, childList: true, attributes: true });
@@ -301,11 +325,14 @@ test('is drawn soon after the report of a 20,000-game account', async ({ visitor
   await expect(page.locator('#cr-h')).toHaveText(/^20,000 games, /);
   await drawn(page);
   const t = await page.evaluate(
-    () => (window as unknown as { times: { report: number; drawn: number } }).times,
+    () => (window as unknown as { times: { said: string; done: number; drawn: number } }).times,
   );
-  const ms = Math.round(t.drawn - t.report);
-  note(info, 'career', `section drawn and picture filled in ${ms} ms after the report appeared`);
-  // The picture takes 650 ms to fill in. The rest is the section's own work.
+  expect(t.said).toBe(
+    'The whole careerThe picture of every game and the records come once every game is in.',
+  );
+  const ms = Math.round(t.drawn - t.done);
+  note(info, 'career', `section drawn and picture filled in ${ms} ms after every game was in`);
+  // The picture takes 650 ms to fill in. The rest is the section's own work, and its worker's.
   expect(ms).toBeGreaterThanOrEqual(600);
   expect(ms).toBeLessThan(5000);
 });

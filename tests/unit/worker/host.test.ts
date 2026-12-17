@@ -5,10 +5,11 @@
 
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
 import { describe, expect, it } from 'vitest';
-import type { ArchiveGame } from '../../../src/core/types.ts';
+import { filePool } from '../../../src/core/stats.ts';
+import type { ArchiveGame, GameRecord } from '../../../src/core/types.ts';
 import type { Account } from '../../../src/data/accounts.ts';
 import { PAUSE_MS, pauseOn } from '../../../src/data/breaker.ts';
-import type { EngineGame, FromWorker } from '../../../src/data/protocol.ts';
+import { readRows, type EngineGame, type FromWorker } from '../../../src/data/protocol.ts';
 import {
   DB_NAME,
   DB_VERSION,
@@ -1892,6 +1893,100 @@ describe('the moves of losses, for the engine check', () => {
   });
 });
 
+describe('every game of the career, for the career section', () => {
+  type CareerAnswer = Extract<FromWorker, { type: 'career' }>;
+  const answerTo = (h: Hosted, req: number): CareerAnswer => {
+    const m = h.posted.map((p) => p.m).find((m) => m.type === 'career' && m.req === req);
+    if (m?.type !== 'career') throw new Error(`The worker did not answer ${req}.`);
+    return m;
+  };
+  const ask = async (w: World, h: Hosted, id: number, req: number): Promise<CareerAnswer> => {
+    h.send({ type: 'career', id, req });
+    await w.clock.runAll();
+    return answerTo(h, req);
+  };
+  /** What the career section reads of a game: all of it but the opening, the first moves and the clocks. */
+  const read = (g: GameRecord): unknown[] => [g.u, g.t, g.s, g.c, g.r, g.m, g.k, g.tc, g.ra, g.me, g.op, g.n];
+  /** The games this browser keeps for an account, by address. */
+  const keptGames = async (store: Store, key: string): Promise<Map<string, GameRecord>> =>
+    new Map([...(await store.months(key)).values()].flatMap((m) => m.g).map((g) => [g.u, g]));
+
+  it('are every game of the report showing, oldest first, with its filters and its clock, in rows the section reads back', async () => {
+    const w = world({ chessCom: mockPlayers(API) });
+    const h = w.host();
+    const f = { ...ALL, cls: 'blitz', rated: true };
+    await lookUp(w, h, 1, [C300], { f });
+    const a = await ask(w, h, 1, 7);
+    expect(a.f).toEqual(f);
+    expect(a.now).toBe(NOW);
+    // Every game, and not only those the filters keep: a rating's change is worked out from the
+    // game before it in the same time class, which the filters may leave out.
+    const { games, site } = readRows(a.games);
+    const kept = await keptGames(w.store, KEY);
+    expect(games).toHaveLength(300);
+    expect(new Set(games.map((g) => g.u))).toEqual(new Set(kept.keys()));
+    expect(games.map((g) => g.t)).toEqual(games.map((g) => g.t).sort((x, y) => x - y));
+    for (const g of games) expect(read(g)).toEqual(read(kept.get(g.u)!));
+    expect(new Set(games.map((g) => site.get(g)))).toEqual(new Set(['chess.com']));
+    // Asked again, the same.
+    expect((await ask(w, h, 1, 8)).games).toBe(a.games);
+  });
+
+  it('follow the filters and the clock of the report drawn again', async () => {
+    const w = world({ chessCom: mockPlayers(API) });
+    const h = w.host();
+    await lookUp(w, h, 1, [C300]);
+    const f = { ...ALL, per: '3m' };
+    h.send({ type: 'view', id: 1, f, now: NOW + 60_000 });
+    await w.clock.runAll();
+    const a = await ask(w, h, 1, 9);
+    expect(a.f).toEqual(f);
+    expect(a.now).toBe(NOW + 60_000);
+    expect(readRows(a.games).games).toHaveLength(300);
+  });
+
+  it('are none for a lookup that is not the newest, or whose report has not been drawn', async () => {
+    const w = world({ chessCom: mockPlayers(API), latency: 500 });
+    const h = w.host();
+    // Before any lookup.
+    expect(await ask(w, h, 1, 3)).toEqual({ type: 'career', req: 3, games: '' });
+    await lookUp(w, h, 1, [C300]);
+    await lookUp(w, h, 2, [onChessCom('synthetic-player-3000-games')]);
+    expect((await ask(w, h, 1, 4)).games).toBe('');
+    // A lookup whose report has not been drawn yet.
+    h.send(open(3, [C300], w.clock.time));
+    h.send({ type: 'career', id: 3, req: 5 });
+    await w.clock.advance(1);
+    expect(answerTo(h, 5).games).toBe('');
+    await w.clock.runAll();
+    expect(readRows((await ask(w, h, 3, 6)).games).games).toHaveLength(300);
+  });
+
+  it('say where each was played, as the report does: the site of its account', async () => {
+    const w = world({ chessCom: mockPlayers(API), lichess: lichessPlayers() });
+    const h = w.host();
+    await lookUp(w, h, 1, [C300, L800]);
+    const { games, site } = readRows((await ask(w, h, 1, 11)).games);
+    const onChess = await keptGames(w.store, KEY);
+    const onLichess = await keptGames(w.store, LKEY);
+    expect(games).toHaveLength(onChess.size + onLichess.size);
+    for (const g of games)
+      expect([g.u, site.get(g)]).toEqual([g.u, onChess.has(g.u) ? 'chess.com' : 'Lichess']);
+    expect(games.filter((g) => onLichess.has(g.u))).toHaveLength(onLichess.size);
+  });
+
+  it('are chess.com’s in the sample report, whose addresses name no site', async () => {
+    const w = world();
+    const h = w.sampleHost();
+    await lookUp(w, h, 1, [onChessCom('sample player')]);
+    const { games, site } = readRows((await ask(w, h, 1, 12)).games);
+    expect(games.length).toBeGreaterThan(2000);
+    // The sample's games link nowhere, so their addresses cannot say where they were played.
+    expect(new Set(games.map((g) => filePool(g.u)))).toEqual(new Set(['file']));
+    expect(new Set(games.map((g) => site.get(g)))).toEqual(new Set(['chess.com']));
+  });
+});
+
 describe('a PGN file', () => {
   /** A game between two players, ended on `day` ("YYYY.MM.DD"), in 16 plies. */
   const pgnGame = (n: number, white: string, black: string, result: string, day: string): string =>
@@ -1923,6 +2018,24 @@ describe('a PGN file', () => {
     if (m.type !== 'file') throw new Error(`The worker said ${m.type}.`);
     return m.account;
   }
+
+  it('hands the career section each game with the site its address names, as the report reads it', async () => {
+    const w = world();
+    const h = w.host();
+    const none = pgnGame(3, 'Someone', 'Other', '0-1', '2026.11.07').replace(/\[Link "[^"]*"\]\n/, '');
+    const account = (await read(w, h, TWO + none, 'games.pgn'))!;
+    await lookUp(w, h, 2, [account]);
+    h.send({ type: 'career', id: 2, req: 1 });
+    await w.clock.runAll();
+    const m = h.posted.at(-1)!.m;
+    if (m.type !== 'career') throw new Error(`The worker said ${m.type}.`);
+    const { games, site } = readRows(m.games);
+    expect(games.map((g) => [g.u.slice(0, 4), site.get(g)])).toEqual([
+      ['http', 'chess.com'],
+      ['http', 'chess.com'],
+      ['pgn:', 'file'],
+    ]);
+  });
 
   it('is read in the worker, saying how far it has got, and the account its games are kept under is given back', async () => {
     const w = world();

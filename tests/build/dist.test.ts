@@ -33,15 +33,17 @@ const MAIN = asset('index', 'js');
 const LOADER = asset('loader\\.worker', 'js');
 const SAMPLE = asset('sample\\.worker', 'js');
 const STYLES = asset('index', 'css');
-/** The career section's script and stylesheet, fetched when the first lookup starts. */
+/** The career section's script and stylesheet, fetched when the first report is drawn. */
 const CAREER = asset('career', 'js');
-const SCRIPTS = [MAIN, LOADER, SAMPLE, CAREER];
+/** The career section's worker, which it starts: it works out the records and writes the section. */
+const CAREER_WORKER = asset('career\\.worker', 'js');
+const SCRIPTS = [MAIN, LOADER, SAMPLE, CAREER, CAREER_WORKER];
 const html = read('index.html');
 const doc = new JSDOM(html).window.document;
 const boot = doc.querySelector('body script:not([src])')?.textContent ?? '';
 
 describe('the files', () => {
-  it('are the page, its styles, four scripts, the fonts, the engine, the licences and a version stamp', () => {
+  it('are the page, its styles, five scripts, the fonts, the engine, the licences and a version stamp', () => {
     expect(files.filter((f) => !f.endsWith('.woff2'))).toEqual(
       [
         MAIN,
@@ -49,6 +51,7 @@ describe('the files', () => {
         LOADER,
         SAMPLE,
         CAREER,
+        CAREER_WORKER,
         'engine/Copying.txt',
         'engine/README.md',
         'engine/stockfish-18-lite-single.js',
@@ -182,6 +185,7 @@ describe('what the scripts can reach', () => {
     expect(calls(MAIN, FETCH)).toBe(0);
     expect(calls(SAMPLE, FETCH)).toBe(0);
     expect(calls(CAREER, FETCH)).toBe(0);
+    expect(calls(CAREER_WORKER, FETCH)).toBe(0);
     expect(calls(LOADER, FETCH)).toBe(1);
     expect(boot.match(FETCH)).toBeNull();
     for (const f of SCRIPTS)
@@ -196,7 +200,8 @@ describe('what the scripts can reach', () => {
     expect(calls(SAMPLE, /indexedDB|localStorage/g)).toBe(0);
     expect(calls(LOADER, /localStorage/g)).toBe(0);
     // The career section keeps nothing: an unlocked preview lasts until the page is reloaded.
-    expect(calls(CAREER, /indexedDB|localStorage|sessionStorage|document\.cookie/g)).toBe(0);
+    for (const f of [CAREER, CAREER_WORKER])
+      expect(calls(f, /indexedDB|localStorage|sessionStorage|document\.cookie/g), f).toBe(0);
   });
 
   it('the page starts workers and the engine from files of the site only', () => {
@@ -206,7 +211,12 @@ describe('what the scripts can reach', () => {
     expect(read(MAIN)).toContain(SAMPLE.replace('assets/', ''));
     expect(read(MAIN)).toContain('engine/stockfish-18-lite-single.js');
     expect(read(MAIN)).not.toMatch(/createObjectURL|Blob\(/);
-    expect(read(CAREER)).not.toMatch(/new Worker\(|createObjectURL|Blob\(/);
+    // The career section starts one worker, its own, from its file on the site, and that worker
+    // starts nothing.
+    expect([...read(CAREER).matchAll(/new Worker\(/g)]).toHaveLength(1);
+    expect(read(CAREER)).toContain(CAREER_WORKER.replace('assets/', ''));
+    expect(read(CAREER)).not.toMatch(/createObjectURL|Blob\(/);
+    expect(read(CAREER_WORKER)).not.toMatch(/new Worker\(|createObjectURL|Blob\(/);
   });
 
   it('the page fetches one more script of its own, the career section, and nothing ahead of it', () => {
@@ -257,9 +267,11 @@ describe('what the scripts can reach', () => {
       'www.chess.com',
     ]);
     expect(hosts(STYLES)).toEqual([]);
-    // The career section links a game to chess.com only when its address is a chess.com game.
-    expect(hosts(CAREER)).toEqual(['www']);
-    expect(read(CAREER)).toContain(String.raw`https:\/\/www\.chess\.com\/`);
+    // The career section writes no address of its own. Its worker links a game only when the
+    // game's address is on chess.com or Lichess.
+    expect(hosts(CAREER)).toEqual([]);
+    expect(hosts(CAREER_WORKER)).toEqual([]);
+    expect(read(CAREER_WORKER)).toContain(String.raw`/^https:\/\/(?:www\.chess\.com|lichess\.org)\//`);
   });
 });
 
@@ -360,6 +372,7 @@ describe('the browsers the scripts run in', () => {
     [LOADER, false],
     [SAMPLE, false],
     [CAREER, true],
+    [CAREER_WORKER, false],
   ])('%s uses nothing newer than ES2018, apart from import() in a module', (path, module) => {
     expect(tooNew(path, read(path), module)).toEqual([]);
   });
@@ -369,11 +382,11 @@ describe('the browsers the scripts run in', () => {
   });
 
   it('the workers are classic scripts, because module workers need Safari 15 and Firefox 114', () => {
-    for (const f of [LOADER, SAMPLE]) {
+    for (const f of [LOADER, SAMPLE, CAREER_WORKER]) {
       expect(read(f).trimStart().startsWith('(function(){'), f).toBe(true);
       expect(read(f), f).not.toMatch(/^\s*(import|export)\s/m);
     }
-    expect(read(MAIN)).not.toMatch(/type:\s*["'`]module["'`]/);
+    for (const f of [MAIN, CAREER]) expect(read(f), f).not.toMatch(/type:\s*["'`]module["'`]/);
   });
 
   it('they call no browser function newer than those browsers', () => {
@@ -421,9 +434,13 @@ describe('the weight of a first visit', () => {
     expect(html).not.toContain(SAMPLE);
   });
 
-  it('the career section costs one more file, fetched when the first lookup starts: under 20 KB compressed', () => {
+  it('the career section costs two more files, fetched when the first report is drawn: under 20 KB and 12.5 KB compressed', () => {
     expect(gzip(CAREER)).toBeLessThan(20_000);
+    expect(gzip(CAREER_WORKER)).toBeLessThan(12_500);
+    // The page fetches neither up front, and the section's script fetches its worker.
     expect(html).not.toContain(CAREER.replace('assets/', ''));
+    expect(html).not.toContain(CAREER_WORKER.replace('assets/', ''));
+    expect(read(MAIN)).not.toContain(CAREER_WORKER.replace('assets/', ''));
   });
 
   it('the two fonts a visitor reading English needs are 71 KB, as they were from Google', () => {

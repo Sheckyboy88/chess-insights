@@ -24,12 +24,13 @@ import {
   FREE,
   NAMES,
   PAID,
+  parts,
   sectionHtml,
   tileHtml,
   tiles,
   type SectionInput,
 } from '../../../src/ui/career/html.ts';
-import { passMode, wantsPreview } from '../../../src/ui/career/pass.ts';
+import { compose, passMode, restOf, wantsPreview } from '../../../src/ui/career/pass.ts';
 import {
   draw,
   hit,
@@ -51,7 +52,10 @@ import {
   gameLines,
   gameLink,
   hourTxt,
+  kindOf,
   monthKeyTxt,
+  siteName,
+  siteWords,
 } from '../../../src/ui/career/words.ts';
 import { download, loadNew, standardPlayer } from '../../support/archives.ts';
 import { record } from '../../support/records.ts';
@@ -300,6 +304,23 @@ describe('shades', () => {
 });
 
 describe('the calendar', () => {
+  /**
+   * The squares of a year's picture, by where they are: its column and its row, and its shade.
+   * Each shade is one path, a square of 7 for each day, which the stylesheet strokes 4 wide.
+   */
+  const squares = (svg: string): Map<string, number> => {
+    const out = new Map<string, number>();
+    for (const [, q, d] of svg.matchAll(/<path class="q(\d)" d="([^"]*)"\/>/g))
+      for (const [, x, y] of d.matchAll(/M(\d+) (\d+)h7v7h-7z/g)) {
+        const at = `${(+x - 2) / 13},${(+y - 2) / 13}`;
+        expect(out.has(at), `one square at ${at}`).toBe(false);
+        out.set(at, +q);
+      }
+    // Nothing else is in the picture.
+    expect(svg.replace(/<path class="q\d" d="(?:M\d+ \d+h7v7h-7z)+"\/>/g, '')).toBe('');
+    return out;
+  };
+
   it('starts each year on the Monday on or before 1 January', () => {
     // 1 January 2024 was a Monday, 1 January 2023 a Sunday.
     expect(calendarStart(2024)).toBe(day(2024, 0, 1));
@@ -321,10 +342,12 @@ describe('the calendar', () => {
       '2024: 2 days played. Busiest: Feb 29, 2024, 5 games.',
       '2023: 1 day played. Busiest: Jul 4, 2023, 2 games.',
     ]);
-    expect([...svgs[0][2].matchAll(/<rect/g)]).toHaveLength(366);
-    expect([...svgs[1][2].matchAll(/<rect/g)]).toHaveLength(365);
-    // The 29th of February is the darkest square.
-    expect(svgs[0][2]).toContain('class="q5"');
+    expect(squares(svgs[0][2]).size).toBe(366);
+    expect(squares(svgs[1][2]).size).toBe(365);
+    // One path a shade.
+    expect([...svgs[0][2].matchAll(/<path/g)]).toHaveLength(new Set(squares(svgs[0][2]).values()).size);
+    // The 29th of February is the darkest square, and the only one.
+    expect([...squares(svgs[0][2]).values()].filter((q) => q === 5)).toHaveLength(1);
     // The same numbers as a table.
     expect(h).toContain('<summary>Games each month, as a table</summary>');
     expect(h).toMatch(
@@ -361,13 +384,11 @@ describe('the calendar', () => {
     );
     for (const [y, m, d] of dates) {
       const [col, row] = place(y, m, d);
-      expect(svgs.get(y), `${y}-${m + 1}-${d}`).toMatch(
-        new RegExp(`<rect x="${col * 13}" y="${row * 13}" width="11" height="11" rx="2" class="q[1-5]"/>`),
-      );
+      expect(squares(svgs.get(y)!).get(`${col},${row}`), `${y}-${m + 1}-${d}`).toBeGreaterThan(0);
     }
     // Every other square is empty.
-    expect([...svgs.get(2023)!.matchAll(/class="q[1-5]"/g)]).toHaveLength(3);
-    expect([...svgs.get(2024)!.matchAll(/class="q[1-5]"/g)]).toHaveLength(3);
+    expect([...squares(svgs.get(2023)!).values()].filter((q) => q > 0)).toHaveLength(3);
+    expect([...squares(svgs.get(2024)!).values()].filter((q) => q > 0)).toHaveLength(3);
     // 1 January 2023 was a Sunday, so it is the bottom of the first column.
     expect(place(2023, 0, 1)).toEqual([0, 6]);
   });
@@ -413,7 +434,7 @@ describe('when you play', () => {
 
 describe('the streak chart', () => {
   it('has a bar up for each length of run of wins and down for losses, and names both records', () => {
-    const svg = streakChart(C300, 600);
+    const svg = streakChart(C300.runs, 600);
     const win = C300.records.win!.n;
     const loss = C300.records.loss!.n;
     expect(svg).toContain(`>${win} wins</text>`);
@@ -430,7 +451,7 @@ describe('the streak chart', () => {
     expect(svg).not.toContain('NaN');
     expect(svg).toMatch(/^<svg class="cr-streaks" width="600" /);
     // Never narrower than 260.
-    expect(streakChart(C300, 100)).toMatch(/^<svg class="cr-streaks" width="260" /);
+    expect(streakChart(C300.runs, 100)).toMatch(/^<svg class="cr-streaks" width="260" /);
   });
 
   it('names a run of one in the singular, and says so when there are no wins or no losses', () => {
@@ -441,7 +462,7 @@ describe('the streak chart', () => {
           [],
           UTC,
           null,
-        ),
+        ).runs,
         600,
       );
     const label = (svg: string): string => /aria-label="([^"]*)"/.exec(svg)![1];
@@ -467,7 +488,7 @@ describe('the streak chart', () => {
 
   it('is nothing for a career of draws, and its table lists only the lengths there were', () => {
     const draws = career([record({ r: 0.5 }), record({ r: 0.5 })], [], UTC, null);
-    expect(streakChart(draws, 600)).toBe('');
+    expect(streakChart(draws.runs, 600)).toBe('');
     const c = career(
       [1, 1, 0, 1, 1, 1].map((r) => record({ r: r as GameRecord['r'] })),
       [],
@@ -558,20 +579,23 @@ describe('the words', () => {
     ]);
   });
 
-  it('say how a game ended, and link only to a game on chess.com', () => {
+  it('say how a game ended, and link only to a game on chess.com or Lichess', () => {
     expect(ending(record({ r: 1, m: 'checkmated' }))).toBe('by checkmate');
     expect(ending(record({ r: 0, m: 'timeout' }))).toBe('on time');
     expect(ending(record({ r: 0.5, m: 'repetition' }))).toBe('by repetition');
     expect(ending(record({ r: 0.5, m: 'checkmated' }))).toBe('');
     expect(ending(record({ r: 1, m: 'something-new' }))).toBe('');
-    expect(gameLink(record({ u: 'https://www.chess.com/game/live/1' }))).toBe(
-      'https://www.chess.com/game/live/1',
-    );
+    for (const u of ['https://www.chess.com/game/live/1', 'https://lichess.org/abcdefgh'])
+      expect(gameLink(record({ u }))).toBe(u);
+    // A game from a file names an address of its own choosing.
     for (const u of [
       'http://www.chess.com/game/live/1',
       'https://www.chess.com.evil.test/',
+      'http://lichess.org/abcdefgh',
+      'https://lichess.org.evil.test/abcdefgh',
+      'https://www.lichess.org/abcdefgh',
       'javascript:alert(1)',
-      'https://lichess.org/abc',
+      'pgn:0123456789abcdef',
     ])
       expect(gameLink(record({ u }))).toBe('');
   });
@@ -597,6 +621,27 @@ describe('the words', () => {
     ]);
     expect(gameLines(g, () => 180)[1]).toBe('Mar 5, 2024, 12:41 AM');
     expect(gameLines(record({ n: 0, me: 0, op: 0, m: 'x' }), UTC)).toHaveLength(3);
+  });
+
+  it('name the kind of a game from any site, and leave it out for a file that does not say', () => {
+    expect(kindOf(record({ k: 'blitz', tc: '180+2' }))).toBe('Blitz 3|2');
+    // As the filters write a time control (src/core/timecontrol.ts).
+    expect(kindOf(record({ k: 'ultrabullet', tc: '15+0' }))).toBe('Ultrabullet 0.25|0');
+    expect(kindOf(record({ k: 'classical', tc: '1800+20' }))).toBe('Classical 30|20');
+    // A game over the board, from a file: no kind and no time control.
+    const otb = record({ k: '', tc: '', ra: true, n: 0, me: 0, op: 0 });
+    expect(kindOf(otb)).toBe('');
+    expect(gameLines(otb, UTC)).toHaveLength(2);
+    expect(gameLines({ ...otb, ra: false }, UTC)[2]).toBe('Unrated');
+  });
+
+  it("name a site, and where its ratings are, a file's included", () => {
+    expect(['chess.com', 'Lichess', 'file'].map(siteName)).toEqual(['chess.com', 'Lichess', 'PGN files']);
+    expect(['chess.com', 'Lichess', 'file'].map(siteWords)).toEqual([
+      'on chess.com',
+      'on Lichess',
+      'in the PGN files',
+    ]);
   });
 });
 
@@ -818,6 +863,40 @@ describe('each record in words', () => {
     ];
     expect(said(g, 'peak')).toEqual(['1,450', 'blitz rating', 'After a game on Mar 4, 2024.']);
   });
+
+  it("names the site of every rating when the games are on more than one, and draws one site's ratings in its line", () => {
+    const pool = (g: GameRecord): string =>
+      g.u.startsWith('https://lichess.org/') ? 'Lichess' : 'chess.com';
+    const at = (site: 'c' | 'L', me: number, h: number): GameRecord =>
+      record({
+        me,
+        k: 'blitz',
+        t: MON + h * H,
+        u: site === 'L' ? `https://lichess.org/g${h}abcdef` : `https://www.chess.com/game/live/${h}`,
+      });
+    const g = [at('L', 2000, 1), at('c', 1500, 2), at('c', 1540, 3), at('L', 1990, 4), at('c', 1530, 5)];
+    const t = tiles(career(g, g, UTC, 'blitz', pool, 'chess.com'), UTC);
+    expect([t.get('peak')!.value, t.get('peak')!.unit]).toEqual(['1,540', 'blitz rating on chess.com']);
+    // The same day: +40 and -10 on chess.com, and -10 on Lichess, each from its own site's game before.
+    expect([t.get('best')!.value, t.get('best')!.unit]).toEqual([
+      '+30',
+      'blitz rating on chess.com in a day',
+    ]);
+    expect([t.get('worst')!.value, t.get('worst')!.unit]).toEqual([
+      '\u221210',
+      'blitz rating on Lichess in a day',
+    ]);
+    expect([t.get('climb')!.value, t.get('climb')!.unit]).toEqual(['+40', 'blitz rating on chess.com']);
+    // The small line under the peak draws chess.com's three ratings, and none of Lichess's.
+    const line = /<polyline points="([^"]*)" class="all"/.exec(t.get('peak')!.mini)![1];
+    expect(line.split(' ')).toHaveLength(3);
+    const files = (g: GameRecord): string => (g.u.startsWith('https://lichess.org/') ? 'Lichess' : 'file');
+    const f = tiles(career(g, g, UTC, 'blitz', files, 'file'), UTC);
+    expect(f.get('peak')!.unit).toBe('blitz rating in the PGN files');
+    // On one site nothing is named.
+    const one = g.filter((x) => pool(x) === 'chess.com');
+    expect(tiles(career(one, one, UTC, 'blitz', pool), UTC).get('peak')!.unit).toBe('blitz rating');
+  });
 });
 
 describe('the section', () => {
@@ -944,7 +1023,70 @@ describe('the section', () => {
 
   it('says when no game is left by the filters', () => {
     expect(sectionHtml(input({ c: career([], [], UTC, null) }))).toBe(
-      '<header class="cr-head"><p class="cr-kick">The whole career</p><h2 id="cr-h">No games in this selection</h2><p class="cr-sub">Change the filters above to see the career.</p></header>',
+      '<header class="cr-head"><p class="cr-kick">The whole career</p><h2 id="cr-h">No games in this selection</h2><p class="cr-sub">Change the filters above to see the career.</p></header><div class="cr-rest" id="cr-rest"></div>',
+    );
+    expect(parts({ c: career([], [], UTC, null), tz: UTC, paid: true, preview: true })).toMatchObject({
+      open: '',
+      offer: '',
+      key: '',
+      about: '',
+    });
+  });
+
+  it('is written in parts: the free part, the paid part open and at each locked step, and the line at the bottom', () => {
+    const free = parts({ c: C300, tz: UTC, paid: false, preview: false });
+    expect(free.top).toMatch(
+      /^<header class="cr-head">.*<figure class="cr-pic">.*<ul class="cr-recs cr-free">.*<\/ul>$/,
+    );
+    expect(free.about).toMatch(/^<p class="cr-about">.*<\/p>$/);
+    // Without payments and without the preview, the paid part is not written at all.
+    expect([free.open, free.offer, free.key]).toEqual(['', '', '']);
+    const paid = parts({ c: C300, tz: UTC, paid: true, preview: true });
+    expect(paid.top).toBe(free.top);
+    for (const [mode, step, part] of [
+      ['off', 'offer', ''],
+      ['locked', 'offer', paid.offer],
+      ['locked', 'key', paid.key],
+      ['open', 'offer', paid.open],
+      ['open', 'key', paid.open],
+    ] as const) {
+      expect(restOf(paid, mode, step)).toBe(part);
+      // The section as the page leaves it, once every piece is in, is the parts in order.
+      expect(sectionHtml(input({ mode, step, preview: true }))).toBe(
+        `${paid.top}<div class="cr-rest" id="cr-rest">${part}</div>${paid.about}`,
+      );
+      expect(compose(paid, mode, step)).toBe(sectionHtml(input({ mode, step, preview: true })));
+    }
+    expect(paid.offer).toContain('id="cr-buy"');
+    expect(paid.key).toContain('id="cr-key"');
+    expect(paid.open).toContain('id="cr-streaks-box"');
+  });
+
+  it("says at the bottom whose ratings they are: one site's, the files', or each site's own", () => {
+    const about = (us: string[]): string => {
+      const games = us.map((u, i) => record({ u, t: 1_700_000_000 + i * 600 }));
+      const c = career(games, games, UTC, null, (g) =>
+        g.u.includes('lichess') ? 'Lichess' : g.u.includes('chess.com') ? 'chess.com' : 'file',
+      );
+      return /<p class="cr-about">([^<]*)<\/p>/.exec(sectionHtml(input({ c })))![1];
+    };
+    const LINE = 'Records follow the filters above. Dates and hours are in your time zone. ';
+    expect(about(['https://www.chess.com/game/live/1'])).toBe(
+      LINE + 'Ratings are as chess.com recorded them after each game.',
+    );
+    expect(about(['https://lichess.org/abcdefgh'])).toBe(
+      LINE + 'Ratings are as Lichess recorded them after each game.',
+    );
+    expect(about(['pgn:0123456789abcdef'])).toBe(
+      LINE + 'Ratings are as the PGN files give them, after each game.',
+    );
+    expect(about(['https://www.chess.com/game/live/1', 'https://lichess.org/abcdefgh'])).toBe(
+      LINE +
+        "Ratings are as each site recorded them after each game, and a site's are compared only with its own.",
+    );
+    // Games whose site is not given at all.
+    expect(/<p class="cr-about">([^<]*)<\/p>/.exec(sectionHtml(input()))![1]).toBe(
+      LINE + 'Ratings are as recorded after each game.',
     );
   });
 });

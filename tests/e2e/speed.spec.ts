@@ -4,7 +4,8 @@
 // page itself, from the moment the form is submitted: when the report is first drawn, each report
 // the worker sends while games arrive and the last, and every stretch the page's main thread was
 // busy for 50 ms or more (the browser's long tasks, and its long animation frames where it
-// reports them), up to the moment the numbers are read, half a second after the last drawing.
+// reports them), up to the moment the numbers are read: half a second after the last drawing,
+// which is the career section's, put in place and its picture filled in once every game is in.
 //
 // Before each measurement the observers are shown to work: a task of 120 ms, made on purpose,
 // has to be seen. With the processor slowed, the same work is timed on the page's main thread
@@ -57,7 +58,7 @@ import {
 interface Measured {
   /** What it has written down, with every entry the browser has made so far, and when it was asked. */
   __speed: () => Speed;
-  /** Settles half a second after the line above the report has gone, every game in. */
+  /** Settles half a second after the career section has been drawn, once every game is in. */
   __done: Promise<void>;
   /** The browser's own clock, in ms: the one its entries are dated by. */
   __now: () => number;
@@ -75,6 +76,7 @@ function observe(): void {
     first: 0,
     firstFrame: 0,
     done: 0,
+    career: 0,
     read: 0,
     reports: [],
     tasks: [],
@@ -140,7 +142,8 @@ function observe(): void {
   document.addEventListener('DOMContentLoaded', () => {
     const report = document.getElementById('report')!;
     const strip = document.getElementById('strip')!;
-    new MutationObserver(() => {
+    const career = document.getElementById('career')!;
+    const seen = new MutationObserver(() => {
       if (!speed.submit) return;
       if (!report.hidden && !speed.first) {
         speed.first = now();
@@ -150,11 +153,20 @@ function observe(): void {
           heard.disconnect();
         }).observe(report);
       }
-      if (speed.first && strip.hidden && !speed.done) {
-        speed.done = now();
+      if (speed.first && strip.hidden && !speed.done) speed.done = now();
+      // The career section is worked out once every game is in, and drawn after the report: its
+      // picture filled in, or what went wrong said in its place, which the test then refuses.
+      if (speed.done && !speed.career && career.querySelector('#cr-c[data-drawn="1"], .err')) {
+        speed.career = now();
         setTimeout(finished, 500);
       }
-    }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['hidden'] });
+    });
+    seen.observe(document.body, {
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['hidden', 'data-drawn'],
+    });
+    seen.observe(career, { subtree: true, childList: true });
   });
 }
 
@@ -195,6 +207,10 @@ async function submit(page: Page, user: string): Promise<Speed> {
   await page.evaluate(() => (window as unknown as Measured).__done);
   const s = await page.evaluate(() => (window as unknown as Measured).__speed());
   await reportDone(page, 180_000);
+  await expect(page.locator('#cr-c'), 'the career section, its picture filled in').toHaveAttribute(
+    'data-drawn',
+    '1',
+  );
   return s;
 }
 

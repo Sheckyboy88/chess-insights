@@ -38,6 +38,12 @@ export interface Speed {
   firstFrame: number;
   /** When the line above the report went, every game in. */
   done: number;
+  /**
+   * When the career section had been drawn, its picture filled in, once every game was in. It is
+   * worked out in a worker of its own and put in place after the report, so the page's thread is
+   * counted until then.
+   */
+  career: number;
   /** When the test last asked the page for all this. Every entry the browser had made by then is here. */
   read: number;
   /** Every report the worker sent the page after the submit, in the order they arrived. */
@@ -62,7 +68,8 @@ export const SLACK = 100;
  * Every entry that ends after the submit: the task that handles the submit began before it, and
  * is one of them. Every entry the browser made before the numbers were read is counted, so the
  * last task of the last drawing is, which comes after the line above the report has gone: the
- * chart fitted to its box, in a task of its own (`fitChart` in src/ui/app.ts).
+ * chart fitted to its box, in a task of its own (`fitChart` in src/ui/app.ts), and the career
+ * section, put in place and its picture filled in.
  */
 export const during = <T extends Span>(s: Speed, list: readonly T[]): T[] =>
   list.filter((e) => e.start + e.duration > s.submit);
@@ -76,7 +83,7 @@ interface Mark {
 /**
  * The marks that did not come in the order a lookup makes them: the submit, the first report
  * from the worker, the report on the page, and the frame it was first drawn in; then the last
- * report from the worker, every game in, and the numbers read. A mark that never came is said to
+ * report from the worker, every game in, the career section drawn, and the numbers read. A mark that never came is said to
  * be missing: a frame that never came would otherwise give the first drawing a time below zero,
  * which is within any limit. Empty when all is well.
  */
@@ -88,8 +95,9 @@ export function outOfOrder(s: Speed): string[] {
   const frame = mark('the frame it was first drawn in', s.firstFrame);
   const last = mark('the last report from the worker', s.reports.at(-1)?.at);
   const done = mark('every game in', s.done);
+  const career = mark('the career section drawn', s.career);
   const read = mark('the numbers read', s.read);
-  const wrong = [submit, sent, shown, frame, last, done, read]
+  const wrong = [submit, sent, shown, frame, last, done, career, read]
     .filter((m) => !(m.at > 0))
     .map((m) => `${m.name}: missing`);
   // Each pair in the order it comes. A report arrives and is put on the page in one task, so
@@ -100,7 +108,8 @@ export function outOfOrder(s: Speed): string[] {
     [shown, frame, 'later'],
     [shown, done, 'no sooner'],
     [last, done, 'no sooner'],
-    [done, read, 'later'],
+    [done, career, 'later'],
+    [career, read, 'later'],
   ];
   // Said with each mark's time after the submit.
   const at = (m: Mark): string => `${m.name} (${Math.round(m.at - s.submit)} ms)`;
@@ -157,8 +166,9 @@ export interface Summary {
   /** From the submit to the report on the page, and to the frame it was first drawn in. */
   first: number;
   drawn: number;
-  /** From the submit to every game in, and to the numbers read. */
+  /** From the submit to every game in, to the career section drawn, and to the numbers read. */
   done: number;
+  career: number;
   read: number;
   /** How many reports the worker sent, how many it could have, and the shortest time between two while games arrived. */
   reports: number;
@@ -183,6 +193,7 @@ export function summary(s: Speed): Summary {
     first: Math.round(s.first - s.submit),
     drawn: Math.round(s.firstFrame - s.submit),
     done: Math.round(s.done - s.submit),
+    career: Math.round(s.career - s.submit),
     read: Math.round(s.read - s.submit),
     reports: s.reports.length,
     allowed: allowedReports(s),

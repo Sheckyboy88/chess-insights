@@ -38,7 +38,14 @@ import { more, named, nameOf, patch, type Rest } from './patch.ts';
 import { labelOf, remember } from './recent.ts';
 import { sampleBannerHtml, sampleLookupHtml } from './sample-html.ts';
 import { authorize, PKCE_KEY, readPending, readSignIn, returned, signInText, TOKEN_KEY } from './sign-in.ts';
-import { badUsernameHtml, loadErrorHtml, lookingUpHtml, PART_MISSING, stoppedHtml } from './status-html.ts';
+import {
+  badUsernameHtml,
+  CAREER_MISSING,
+  loadErrorHtml,
+  lookingUpHtml,
+  PART_MISSING,
+  stoppedHtml,
+} from './status-html.ts';
 
 export type { Connect };
 
@@ -68,6 +75,13 @@ export interface AppEnv {
   loader: Connect;
   /** The worker that writes the sample. It is started the first time the sample is asked for. */
   sampleLoader: Connect;
+  /**
+   * The career section's code, fetched when the first report is drawn, so that a first visit to
+   * the home page does not pay for it. Left out, the page has no career section.
+   */
+  career?: () => Promise<Pick<typeof CareerCode, 'show'>>;
+  /** Starts the career section's worker: left out, the section starts its own (src/ui/career/career.ts). */
+  careerWorker?: CareerCode.SectionEnv['careerWorker'];
   engine: Engine;
   /**
    * Calls back when the page goes away (pagehide): closed, reloaded, or left for another. `kept`
@@ -220,7 +234,7 @@ export function startApp(env: AppEnv): void {
   let req = 0;
   const waiting = new Map<
     number,
-    { sample: boolean; res: (games: EngineGame[]) => void; rej: (e: Error) => void }
+    { sample: boolean; res: (v: EngineGame[] | CareerCode.CareerGames) => void; rej: (e: Error) => void }
   >();
   /** Lichess sign-ins being finished, by request: the account signed in for, and the report to open. */
   const signingIn = new Map<number, { name: string; career: Account[] }>();
@@ -245,14 +259,14 @@ export function startApp(env: AppEnv): void {
   const onMessage =
     (sample: boolean) =>
     (m: FromWorker): void => {
-      if (m.type === 'moves' || m.type === 'moves-error') {
-        // Taken only from the worker that was asked. The check that asked decides whether it
-        // still wants the answer: its report may have been replaced since.
+      if (m.type === 'moves' || m.type === 'moves-error' || m.type === 'career') {
+        // Taken only from the worker that was asked. The engine check or the career section that
+        // asked decides whether it still wants the answer: its report may have been replaced since.
         const w = waiting.get(m.req);
         if (!w || w.sample !== sample) return;
         waiting.delete(m.req);
-        if (m.type === 'moves') w.res(m.games);
-        else w.rej(new Error(m.message));
+        if (m.type === 'moves-error') w.rej(new Error(m.message));
+        else w.res(m.type === 'moves' ? m.games : m);
         return;
       }
       if (m.type === 'signed-in') {
@@ -797,6 +811,7 @@ export function startApp(env: AppEnv): void {
     // Drawn again at the width it had, which needs no layout: the layout of what was just written
     // is left to a task of its own (layPiece, fitChart). A chart not drawn before is drawn there.
     if (m.rating && chartWidth) drawRating(chartWidth);
+    toCareer(look!, m);
     // The first final report ends the lookup. Drawn again for a filter, it is the same lookup.
     if (m.final && !look!.ended) {
       look!.ended = true;
@@ -805,6 +820,33 @@ export function startApp(env: AppEnv): void {
     }
     if (unlaid.size) laidOut = false;
     else whole();
+  }
+
+  // ---------- the career section (src/ui/career/career.ts) ----------
+  let careerCode: ReturnType<NonNullable<AppEnv['career']>> | undefined;
+
+  /**
+   * Hand the career section the report just drawn, fetching its code the first time. Once loading
+   * has ended the section asks the worker that drew the report for its games, which answers as it
+   * answers an engine check. A fetch that fails is tried again by the next report.
+   */
+  function toCareer(from: Look, m: ReportParts): void {
+    if (!env.career) return;
+    const games = (): Promise<CareerCode.CareerGames> =>
+      new Promise((res, rej) => {
+        const r = ++req;
+        waiting.set(r, { sample: from.sample, res: res as (v: unknown) => void, rej });
+        from.send({ type: 'career', id: from.id, req: r });
+      });
+    (careerCode ??= env.career()).then(
+      (c) => c.show(env, { id: from.id, final: m.final, rating: m.rating, games }),
+      () => {
+        careerCode = undefined;
+        const box = $('#career')!;
+        box.innerHTML = `<p class="err">${CAREER_MISSING}</p>`;
+        box.hidden = false;
+      },
+    );
   }
 
   function rememberCareer(career: readonly Account[]): void {
@@ -901,7 +943,7 @@ export function startApp(env: AppEnv): void {
       say('Reading the games…', 4);
       const full = await new Promise<EngineGame[]>((res, rej) => {
         const r = ++req;
-        waiting.set(r, { sample: from.sample, res, rej });
+        waiting.set(r, { sample: from.sample, res: res as (v: unknown) => void, rej });
         from.send({ type: 'moves', id: from.id, req: r, want, f: { ...state.f }, now: env.now() });
       });
       if (!goOn()) return;
@@ -1045,7 +1087,8 @@ export function startApp(env: AppEnv): void {
         url.search = '?sample';
         url.hash = '';
       } else {
-        for (const k of Object.values(PARAM)) url.searchParams.delete(k);
+        // A link to share opens the report as anyone sees it, without the preview of the pass.
+        for (const k of [...Object.values(PARAM), 'pass']) url.searchParams.delete(k);
         const rest = url.searchParams.toString();
         url.search = queryOf(state.career) + (rest ? '&' + rest : '');
       }

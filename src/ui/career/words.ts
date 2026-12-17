@@ -71,8 +71,23 @@ export const resultWord = (r: number): string => (r === 1 ? 'Win' : r === 0 ? 'L
 /** How a game ended, after the result: "by checkmate", or '' when the archive's code is not one of these. */
 export const ending = (g: GameRecord): string => (g.r === 0.5 ? DRAWN[g.m] : WON[g.m]) || '';
 
-/** The address of a game on chess.com, or '' for anything that is not one. */
-export const gameLink = (g: GameRecord): string => (/^https:\/\/www\.chess\.com\//.test(g.u) ? g.u : '');
+/**
+ * The address of a game's page on chess.com or Lichess, or '' for anything else: a game from a
+ * file names an address of its own choosing, and only these two sites' are opened.
+ */
+export const gameLink = (g: GameRecord): string =>
+  /^https:\/\/(?:www\.chess\.com|lichess\.org)\//.test(g.u) ? g.u : '';
+
+/** A site as `filePool` names it, in a few words: "chess.com", "Lichess", or "PGN files". */
+export const siteName = (site: string): string => (site === 'file' ? 'PGN files' : site);
+
+/** Where a site's ratings are: "on Lichess", or "in the PGN files" for ratings a file gives. */
+export const siteWords = (site: string): string => (site === 'file' ? 'in the PGN files' : `on ${site}`);
+
+/** What kind of game it is: "Blitz 3|2", "Daily", or '' for a game from a file that does not say. */
+export function kindOf(g: GameRecord): string {
+  return [title(g.k), g.tc ? tcLabel(g.tc) : ''].filter(Boolean).join(' ');
+}
 
 /** A game in a few short lines: what happened, when, what kind of game, and the ratings after it. */
 export function gameLines(g: GameRecord, tz: Tz): string[] {
@@ -84,10 +99,11 @@ export function gameLines(g: GameRecord, tz: Tz): string[] {
       : g.op > 0
         ? `Opponent ${N(g.op)} after it`
         : '';
+  const kind = kindOf(g);
   return [
     `${resultWord(g.r)} as ${side(g.c)}${how ? ` ${how}` : ''}${g.n > 0 ? `, ${count(moves(g.n), 'move')}` : ''}`,
     `${dayTxt(localDay(g.t, tz))}, ${clock12(local)}`,
-    `${title(g.k)} ${tcLabel(g.tc)}${g.ra ? '' : ', unrated'}`,
+    kind ? `${kind}${g.ra ? '' : ', unrated'}` : g.ra ? '' : 'Unrated',
     ratings,
   ].filter(Boolean);
 }
