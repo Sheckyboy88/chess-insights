@@ -27,6 +27,7 @@ import {
   sessionCard,
   wdl,
 } from '../../../src/ui/report-html.ts';
+import { download, loadNew, standardPlayer } from '../../support/archives.ts';
 import { clock, noOpenings, plain, rating, scoring } from '../../support/numbers.ts';
 import { placed, record } from '../../support/records.ts';
 
@@ -880,6 +881,33 @@ describe('the whole report', () => {
     const whole = view().html;
     expect(whole).toContain('<ul class="finds">');
     expect(numbers(partial)).toBe(numbers(whole));
+  });
+
+  it('draws every card, while games are still arriving, as that card is drawn then', () => {
+    // The 3,000-game fixture, whose planted patterns give nearly every card a finding, with its
+    // losses run short of time so that the clock card has one too.
+    const F = loadNew(download(standardPlayer(3000))).games.map((g) =>
+      g.r === 0 && g.n >= 60 && g.ck[0] >= 0 ? { ...g, ck: [150, 90, 30, 200, 180, 160, 5, 120] } : g,
+    );
+    const f = defaultFilters();
+    const cards = (html: string): string[] =>
+      [...html.matchAll(/<article class="card[^"]*" id="c-[\w-]+">.*?<\/article>/gs)].map((m) => m[0]);
+    const partial = reportView({ F, f, variants: 0, failed: [], partial: true });
+    const S = partial.S!;
+    const drawn = (quiet: boolean): string[] => [
+      ratingCard(S, quiet),
+      colorCard(S, quiet),
+      endCard(S, quiet),
+      clockCard(S, f, quiet),
+      openingCard(S, quiet),
+      lengthCard(S, quiet),
+      sessionCard(S, quiet),
+      engineCard(F, quiet),
+    ];
+    expect(cards(partial.html)).toEqual(drawn(true));
+    expect(cards(reportView({ F, f, variants: 0, failed: [] }).html)).toEqual(drawn(false));
+    // Every one of them is drawn differently once every game is in, so none can be drawn wrong unseen.
+    expect(drawn(true).filter((card, i) => card === drawn(false)[i])).toEqual([]);
   });
 
   it('draws the rating of one site, and says which in the tile, when the games are from more than one', () => {
