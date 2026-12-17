@@ -11,7 +11,8 @@ import type { EngineGame, FromWorker } from '../../../src/data/protocol.ts';
 import { memoryStore, type Store } from '../../../src/data/store.ts';
 import { lichessPlayers, mockPlayers } from '../../../src/fixtures/dev-server.ts';
 import type { MockPlayer } from '../../../src/fixtures/mock-api.ts';
-import { pkceChallenge, type LichessReply } from '../../../src/fixtures/mock-lichess.ts';
+import { pkceChallenge, type LichessPlayer, type LichessReply } from '../../../src/fixtures/mock-lichess.ts';
+import { careerOf, FIXTURES } from '../../../src/fixtures/standard.ts';
 import { PARTIAL_HEADLINE } from '../../../src/ui/report-html.ts';
 import { FRESH_MS, REDRAW_MS, STRIP_MS } from '../../../src/worker/host.ts';
 import {
@@ -491,6 +492,144 @@ describe('stopping', () => {
     );
     expect(strips(h.posted, 2).at(-1)).toMatchObject({ phase: 'done', title: 'All 12 months are in' });
     expect(reports(h.posted, 2).at(-1)).toMatchObject({ final: true, games: 300 });
+  });
+});
+
+describe('a Lichess month of hundreds of games', () => {
+  // A player who played 600 games in a few weeks: hundreds this month, the month of the visit, and
+  // hundreds last month. Lichess sends anyone's games at 25 a second, so this month alone takes
+  // over twelve seconds to arrive.
+  const BUSY: LichessPlayer = {
+    id: 'synthetic-lichess-busy',
+    username: 'Synthetic-Lichess-Busy',
+    career: careerOf({
+      ...FIXTURES[300].spec,
+      seed: 'busy',
+      games: 600,
+      years: 0.08,
+      end: Date.UTC(2026, 11, 16, 21) / 1000,
+    }),
+  };
+  const ACCOUNT = onLichess(BUSY.id);
+  const BKEY = `lichess:${BUSY.id}`;
+  /** The world, with Lichess a game a line, 25 lines a second, each answer beginning 150 ms after it is asked for. */
+  const paced = (): World => world({ lichess: [BUSY], every: 40, latency: 150 });
+  /** December as the player's games give it, all at once: its standard games, and every line Lichess sends for it. */
+  async function december(): Promise<{ all: number; lines: number }> {
+    const w = world({ lichess: [BUSY] });
+    await lookUp(w, w.host(), 1, [ACCOUNT]);
+    const m = (await w.store.months(BKEY)).get('2026/12')!;
+    return { all: m.g.length, lines: m.g.length + m.v + m.x };
+  }
+
+  it('draws a first report about a second after the first games of this month come, and again as more arrive, long before the month is whole', async () => {
+    const { all, lines: sent } = await december();
+    expect(all).toBeGreaterThan(300);
+    const w = paced();
+    const h = w.host();
+    await lookUp(w, h, 1, [ACCOUNT]);
+    const asked = w.requests.find((r) => r.url.includes('/api/games/user/'))!;
+    // The answer began 150 ms after it was asked for, and its first line came 40 ms later.
+    const began = asked.at + 150;
+    // December is whole once the line after its last has come: November's first game.
+    const whole = began + 40 + sent * 40;
+    const drawn = reports(h.posted).filter((r) => r.at < whole);
+    // A second after the stream began, with what had come of December by then.
+    expect(drawn[0].at - began).toBeGreaterThanOrEqual(1000);
+    expect(drawn[0].at - began).toBeLessThan(1100);
+    expect(drawn[0].games).toBeLessThan(30);
+    // Again at most every two seconds, each time with more games.
+    expect(drawn.length).toBeGreaterThanOrEqual(5);
+    for (let i = 1; i < drawn.length; i++) {
+      expect(drawn[i].at - drawn[i - 1].at).toBeGreaterThanOrEqual(REDRAW_MS);
+      expect(drawn[i].games).toBeGreaterThan(drawn[i - 1].games);
+    }
+    expect(drawn.every((r) => !r.final)).toBe(true);
+    // The line above the report counts the games as they come, and no month as in while it is
+    // still arriving: December is in once all of it has come.
+    const lines = strips(h.posted).filter((s) => s.at > drawn[0].at && s.at < whole);
+    expect(lines.length).toBeGreaterThan(0);
+    for (const s of lines) expect(s.valuetext).toBe('0 of 4 months');
+    expect(lines.at(-1)!.line).toMatch(/^0 of 4 months: covers 2026 so far · \d+ games$/);
+    const counted = strips(h.posted).find((s) => s.valuetext === '1 of 4 months')!;
+    expect(counted.at).toBeGreaterThanOrEqual(whole);
+    // In the end, every game, December's kept whole and open, for it is still being played.
+    expect(reports(h.posted).at(-1)).toMatchObject({ final: true, games: 600 });
+    const kept = await w.store.months(BKEY);
+    expect(kept.get('2026/12')).toMatchObject({ done: false });
+    expect(kept.get('2026/12')!.g).toHaveLength(all);
+    expect(kept.get('2026/11')).toMatchObject({ done: true });
+  });
+
+  it('stopped part-way through this month, keeps what had come of it, with every move, says the month has not loaded, and "Resume" asks for it again and has each game once', async () => {
+    const { all } = await december();
+    const w = paced();
+    const h = w.host();
+    h.send(open(1, [ACCOUNT], NOW));
+    // "Cancel" five seconds in, with December part-way.
+    await w.clock.advanceTo(NOW + 5000);
+    h.send({ type: 'stop', id: 1 });
+    await w.clock.runAll();
+    const kept = (await w.store.months(BKEY)).get('2026/12')!;
+    expect(kept.done).toBe(false);
+    expect(kept.g.length).toBeGreaterThan(50);
+    expect(kept.g.length).toBeLessThan(all / 2);
+    const last = reports(h.posted).at(-1)!;
+    expect(last).toMatchObject({ final: true, games: kept.g.length });
+    expect(warning(last)).toContain(
+      "4 months of Synthetic-Lichess-Busy on Lichess haven't loaded, so their games are missing.",
+    );
+    expect(strips(h.posted).at(-1)).toMatchObject({
+      phase: 'stopped',
+      line: '0 of 4 months are in: the report covers 2026.',
+      say: 'Stopped.',
+    });
+    // The engine check reads the moves of December's losses from what this browser kept.
+    h.send({ type: 'moves', id: 1, req: 9, want: 5, f: ALL, now: w.clock.time });
+    await w.clock.runAll();
+    const moves = h.posted.at(-1)!.m;
+    expect(moves.type).toBe('moves');
+    const losses = moves.type === 'moves' ? moves.games : [];
+    expect(losses).toHaveLength(5);
+    for (const x of losses) {
+      expect(kept.g.map((g) => g.u)).toContain(x.g.u);
+      expect(x.san).toHaveLength(x.g.n);
+    }
+    // "Resume": December is asked for again, with every month before it.
+    const before = w.requests.length;
+    h.send(open(2, [ACCOUNT], w.clock.time));
+    await w.clock.runAll();
+    expect(paths(w.requests, before)).toEqual([`/api/user/${BUSY.id}`, `/api/games/user/${BUSY.id}`]);
+    expect(w.requests.at(-1)!.url).not.toMatch(/[?&](since|until)=/);
+    expect(reports(h.posted, 2).at(-1)).toMatchObject({ final: true, games: 600 });
+    expect(strips(h.posted, 2).at(-1)).toMatchObject({ phase: 'done', title: 'All 4 months are in' });
+    const again = (await w.store.months(BKEY)).get('2026/12')!;
+    expect(again.g).toHaveLength(all);
+    expect(new Set(again.g.map((g) => g.u)).size).toBe(all);
+  });
+
+  it('reloaded part-way through this month, draws what this browser kept of it at once, and as it arrives again never has fewer of its games, nor fewer months in', async () => {
+    const { all } = await december();
+    const w = paced();
+    const one = w.host();
+    one.send(open(1, [ACCOUNT], NOW));
+    await w.clock.advanceTo(NOW + 5000);
+    one.send({ type: 'stop', id: 1 });
+    await w.clock.runAll();
+    const kept = (await w.store.months(BKEY)).get('2026/12')!.g.length;
+    expect(kept).toBeGreaterThan(50);
+    // The page is loaded again: a new worker, and the same store.
+    const h = w.host();
+    await lookUp(w, h, 1, [ACCOUNT]);
+    const drawn = reports(h.posted);
+    expect(drawn[0].games).toBe(kept);
+    for (let i = 1; i < drawn.length; i++) expect(drawn[i].games).toBeGreaterThanOrEqual(drawn[i - 1].games);
+    const counts = strips(h.posted).map((s) => s.done);
+    for (let i = 1; i < counts.length; i++) expect(counts[i]).toBeGreaterThanOrEqual(counts[i - 1]);
+    expect(drawn.at(-1)).toMatchObject({ final: true, games: 600 });
+    const again = (await w.store.months(BKEY)).get('2026/12')!;
+    expect(new Set(again.g.map((g) => g.u)).size).toBe(all);
+    expect(again.g).toHaveLength(all);
   });
 });
 

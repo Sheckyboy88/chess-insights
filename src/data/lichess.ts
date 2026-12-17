@@ -4,10 +4,14 @@
 // Lichess has no monthly archives. Its export takes `since` and `until`, which filter by when a
 // game was created, so a month here is the month a game was created in, and the games this
 // browser lacks are asked for as runs of months: one request per run, usually one in all. As the
-// stream passes from one month to an older one, the newer is complete and is kept at once, so a
-// stream that is cut off, stopped or reloaded loses only the month it was in. Another tab may be
-// loading the same account: before a run is asked for, this tab takes its turn at Lichess and looks
-// in the store again, uses the months the other tab has finished since, and asks only for the rest.
+// stream passes from one month to an older one, the newer is complete and is kept at once. A month
+// can take minutes to arrive, so while it does, what has come of it is kept and told as it grows,
+// as a month not finished (`PART_MS`). A stream that is cut off, stopped or reloaded loses only what
+// came of the month it was in since that was last kept, and that month is asked for again.
+//
+// Another tab may be loading the same account: before a run is asked for, this tab takes its turn
+// at Lichess and looks in the store again, uses the months the other tab has finished since, and
+// asks only for the rest.
 // Every month of a run is kept before the turn is given back, and so is a pause when Lichess is in
 // trouble. A stream is one request, which can be long: when another tab is waiting for Lichess,
 // the stream is let go between two months and the turn given back, and the rest of the run is
@@ -55,6 +59,14 @@ export const EARLIEST = 1356998400070;
 
 /** How often a stream cut off in the middle is asked for again, from where it stopped. */
 const CUT_RETRIES = [1000, 2000, 4000];
+
+/**
+ * How long, in ms, after the stream begins or the report is last told of a month, the report is
+ * told what has come of a month still arriving, and told again. Only when the month has a quarter
+ * more games than the report has of it, so that the report never has fewer, and a month of
+ * thousands is kept a few dozen times and not thousands.
+ */
+const PART_MS = 1000;
 
 /** When Lichess began: no account is older, whatever a profile says. */
 const FIRST_YEAR = Date.UTC(2010, 0);
@@ -196,6 +208,9 @@ export async function syncLichess(
     await env.store.putAccount(account, { profile, at: now, plan }).catch(() => undefined);
     // The months this visit need not ask for: finished in this browser, or brought in by this visit.
     const settled = new Set(all.filter((i) => have.get(ymOf(i))?.done));
+    // How many games of each month the report has: what this browser held of it, then what this
+    // visit told it. A month still arriving is told again only with more.
+    const shown = new Map([...have].map(([ym, m]) => [ym, m.g.length] as const));
     // One run of months at a time, newest first, each in a turn of this tab's at Lichess: the first
     // in the profile's turn.
     let pending: Hold | null = asked;
@@ -269,18 +284,36 @@ export async function syncLichess(
           let v = 0;
           let x = 0;
           let playing = false;
+          // When the report was last told of a month, or this stream began.
+          let toldAt = env.now();
           const seen = new Set<string>();
           /** Stopped: nothing more is read, kept or told, not even what has already arrived. */
           const checkStop = (): void => {
             if (signal.aborted) throw new DOMException('The request was stopped.', 'AbortError');
           };
+          /**
+           * Keep the month being read, then tell the report of it: whole, or with what has come of it,
+           * as a month not finished, so that a stream cut off or stopped leaves it to be asked for again.
+           */
+          const tell = async (whole: boolean): Promise<void> => {
+            checkStop();
+            const ym = ymOf(at);
+            const sorted = inOrder(g, d);
+            const entry: MonthEntry = {
+              g: sorted.g,
+              v,
+              x,
+              done: whole && at < open && !playing,
+              at: env.now(),
+            };
+            await keep(env, account, ym, entry, sorted.d);
+            feed.month(ym, entry, !whole);
+            shown.set(ym, g.length);
+            toldAt = env.now();
+          };
           /** The month being read is complete: keep it, and move to the one before. */
           const finish = async (): Promise<void> => {
-            checkStop();
-            const sorted = inOrder(g, d);
-            const entry: MonthEntry = { g: sorted.g, v, x, done: at < open && !playing, at: env.now() };
-            await keep(env, account, ymOf(at), entry, sorted.d);
-            feed.month(ymOf(at), entry);
+            await tell(true);
             settled.add(at);
             at--;
             top = at;
@@ -343,6 +376,10 @@ export async function syncLichess(
               else if (typeof k !== 'string') {
                 g.push(k.rec);
                 d.push(k.det);
+                // A second on, what has come of the month is told, if that is a quarter more games
+                // than the report has of it.
+                if (env.now() - toldAt >= PART_MS && 4 * g.length > 5 * (shown.get(ymOf(at)) || 0))
+                  await tell(false);
               }
             }
           } catch {

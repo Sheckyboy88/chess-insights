@@ -797,12 +797,14 @@ describe('another tab loading the same account', () => {
 });
 
 describe('a visit after one that was stopped, or a page that was reloaded', () => {
-  it('stops at once in the middle of the stream, keeping the months it had passed and nothing of the one it was in', async () => {
+  it('stops at once in the middle of the stream, keeping the months it had passed and nothing of the one it had only just begun', async () => {
     const s = site({ piece: 'line', every: 40 });
     const stop = new AbortController();
     let stoppedAt = 0;
-    const feed = told((ym) => {
-      if (ym !== '2026/09') return;
+    // Stopped as September is told whole: the stream has just passed into August. (A second into
+    // September, what had come of it was told in part: "a month of many games, while it arrives".)
+    const feed = told((ym, _, part) => {
+      if (ym !== '2026/09' || part) return;
       stop.abort();
       stoppedAt = s.clock.time;
     });
@@ -823,8 +825,9 @@ describe('a visit after one that was stopped, or a page that was reloaded', () =
   it('picks up where a stopped visit left off, and never asks for a finished month twice', async () => {
     const s = site({ piece: 'line', every: 40 });
     const stop = new AbortController();
-    const feed = told((ym) => {
-      if (ym === '2026/09') stop.abort();
+    // Stopped as September is told whole, and finished.
+    const feed = told((ym, _, part) => {
+      if (ym === '2026/09' && !part) stop.abort();
     });
     const one = await sync(s, ME, { feed, stop });
     const again = await sync(s, ME, { store: one.store, have: await one.store.months(KEY) });
@@ -1077,6 +1080,187 @@ describe('a stream whose turn another tab takes', () => {
     expect(await pauseOn(stores[0], 'lichess', s.clock.time)).toBeNull();
     expect(feed.order).toEqual(whole.feed.order);
     expect(count(feed.months.values(), 'g')).toBe(count(whole.feed.months.values(), 'g'));
+  });
+});
+
+describe('a month of many games, while it arrives', () => {
+  // "Someone" played three games in December, the month of the visit, five in November, 300 in
+  // October, one every two hours from the 30th at noon back, and one in September. At Lichess's
+  // pace for a visitor who has not signed in, a game a line and 25 lines a second, October takes
+  // twelve seconds to arrive.
+  const OCTOBER = Array.from({ length: 300 }, (_, i) =>
+    game(`oct${String(300 - i).padStart(5, '0')}`, on(9, 30) - i * 2 * 3_600_000),
+  );
+  const BUSY = [
+    ...[5, 3, 1].map((day, i) => game(`dec0000${3 - i}`, on(11, day))),
+    ...[25, 20, 15, 10, 5].map((day, i) => game(`nov0000${5 - i}`, on(10, day))),
+    ...OCTOBER,
+    game('sep00001', on(8, 20)),
+  ];
+  const paced = (answer: Answerer = written(SOMEONE, (_, url) => strictly(BUSY, url))) =>
+    site({ piece: 'line', every: 40, answer });
+  /** October's games the report was told of, as each telling had them, and whether it was in part. */
+  const october = (tells: [number, boolean][]) =>
+    told((ym, m, part) => {
+      if (ym === '2026/10') tells.push([m.g.length, part]);
+    });
+  /** What October is told with, each time, at a game a line and 25 lines a second. */
+  const TOLD: [number, boolean][] = [
+    [26, true],
+    [51, true],
+    [76, true],
+    [101, true],
+    [127, true],
+    [159, true],
+    [199, true],
+    [249, true],
+    [300, false],
+  ];
+  const everyGame = OCTOBER.map((g) => g.id).sort();
+
+  it('is told about once a second with what has come of it, each time kept first, with its details, as a month not finished', async () => {
+    const s = paced();
+    const disk = memoryStore();
+    const log: string[] = [];
+    const store: Store = {
+      ...disk,
+      put: (a, ym, m, d) =>
+        disk.put(a, ym, m, d).then(() => {
+          const whole = d.map((x) => x.u).join() === m.g.map((g) => g.u).join();
+          log.push(
+            `kept ${ym} ${m.g.length} ${m.done ? 'finished' : 'open'}${whole ? '' : ' without details'}`,
+          );
+        }),
+    };
+    const tells: { at: number; m: MonthEntry; part: boolean }[] = [];
+    const feed = told((ym, m, part) => {
+      log.push(`told ${ym} ${m.g.length} ${m.done ? 'finished' : 'open'}`);
+      if (ym === '2026/10') tells.push({ at: s.clock.time, m, part });
+    });
+    const { end } = await sync(s, 'someone', { store, feed });
+    expect(end.value).toEqual({ end: 'done' });
+    // A second after October's first game the report has 26 of its games. Then a second more
+    // each time, until a quarter more of them takes longer than a second: the report is not kept
+    // waiting, and October is not written out over and over.
+    expect(tells.map((t) => [t.m.g.length, t.part])).toEqual(TOLD);
+    const [answer] = exports(s, 'someone');
+    // The answer began 100 ms after it was asked for, and October's first game is its ninth line.
+    expect(tells[0].at - (answer.at + 100 + 9 * 40)).toBe(1000);
+    for (let i = 1; i < tells.length; i++) expect(tells[i].at - tells[i - 1].at).toBeGreaterThanOrEqual(1000);
+    // Each time with the newest of its games, the ones that had come, in the order they ended.
+    for (const { m } of tells)
+      expect(ids(m)).toEqual(
+        OCTOBER.slice(0, m.g.length)
+          .map((g) => g.id)
+          .reverse(),
+      );
+    // Each kept, with its details, before it was told: in part as a month not finished, and whole
+    // as a finished month, once the stream had passed into September.
+    expect(log.filter((l) => l.includes('2026/10'))).toEqual(
+      tells.flatMap(({ m, part }) => {
+        const said = `2026/10 ${m.g.length} ${part ? 'open' : 'finished'}`;
+        return [`kept ${said}`, `told ${said}`];
+      }),
+    );
+    // The months that take less than a second are told once, whole, as before.
+    expect(feed.parts.every((ym) => ym === '2026/10')).toBe(true);
+    expect(feed.order).toEqual(['2026/12', '2026/11', '2026/10', '2026/09']);
+  });
+
+  it('stopped part-way through, leaves what was told of it kept as a month not finished, which the next visit asks for again, ending with each of its games once', async () => {
+    const s = paced();
+    const stop = new AbortController();
+    // "Cancel", once the report has been told of 101 of October's games.
+    const one = await sync(s, 'someone', {
+      stop,
+      feed: told((_, m, part) => {
+        if (part && m.g.length === 101) stop.abort();
+      }),
+    });
+    expect(isStop(one.end.error)).toBe(true);
+    const kept = await one.store.months('lichess:someone');
+    expect([...kept].map(([ym, m]) => [ym, m.g.length, m.done])).toEqual([
+      ['2026/10', 101, false],
+      ['2026/11', 5, true],
+      ['2026/12', 3, false],
+    ]);
+    expect((await one.store.details('lichess:someone', ['2026/10'])).get('2026/10')!.map((x) => x.u)).toEqual(
+      kept.get('2026/10')!.g.map((g) => g.u),
+    );
+    // The next visit.
+    const store = watchedStore(one.store);
+    const tells: [number, boolean][] = [];
+    const again = await sync(s, 'someone', { store, have: kept, feed: october(tells) });
+    expect(again.end.value).toEqual({ end: 'done' });
+    // December, which is still being played, and then October and every month before it.
+    expect(
+      exports(s, 'someone')
+        .slice(1)
+        .map((r) => bounds(r.url)),
+    ).toEqual([{ since: first(2026, 11) - 1 }, { until: first(2026, 10) }]);
+    // November, finished before the stop, is neither asked for nor written again.
+    expect(store.puts.filter((k) => k.endsWith('|2026/11'))).toEqual([]);
+    // October is told again only once it has a quarter more games than the report had of it.
+    expect(tells).toEqual(TOLD.slice(4));
+    const after = await one.store.months('lichess:someone');
+    expect(after.get('2026/10')!.done).toBe(true);
+    expect(ids(after.get('2026/10')).sort()).toEqual(everyGame);
+    expect(count(after.values(), 'g')).toBe(BUSY.length);
+  });
+
+  it('cut off part-way through, is asked for again from that month, and told again only with a quarter more games than the report had of it', async () => {
+    // The first answer breaks off after October's 150th game.
+    const s = paced(
+      written(SOMEONE, (n, url) =>
+        n === 1
+          ? { ...reply(200, ndjson(BUSY.slice(0, 8 + 150)), 'application/x-ndjson'), cut: true }
+          : strictly(BUSY, url),
+      ),
+    );
+    const tells: [number, boolean][] = [];
+    const { end, feed } = await sync(s, 'someone', { feed: october(tells) });
+    expect(end.value).toEqual({ end: 'done' });
+    expect(exports(s, 'someone').map((r) => bounds(r.url))).toEqual([{}, { until: first(2026, 10) }]);
+    // Told as a stream that was not cut would tell it: never with fewer games than before.
+    expect(tells).toEqual(TOLD);
+    expect(feed.order).toEqual(['2026/12', '2026/11', '2026/10', '2026/09']);
+    expect(ids(feed.months.get('2026/10')).sort()).toEqual(everyGame);
+  });
+
+  it('let go part-way through for a turn this tab lost, is asked for again from that month at its next turn, and told again only with a quarter more games', async () => {
+    const s = paced();
+    let lost = new AbortController();
+    const turn: Turn = {
+      quiet: () => undefined,
+      get lost() {
+        return lost.signal;
+      },
+      wanted: false,
+      ensure: () => {
+        if (lost.signal.aborted) lost = new AbortController();
+        return Promise.resolve();
+      },
+      give: () => undefined,
+    };
+    const client = createClient({
+      fetch: s.fetch,
+      sleep: s.sleep,
+      policy: () => LICHESS_POLICY,
+      turn: () => Promise.resolve(turn),
+    });
+    // Lost five seconds in, once the report has been told of 101 of October's games.
+    s.clock.setTimeout(() => lost.abort(), 5000);
+    const tells: [number, boolean][] = [];
+    const { end, feed } = await sync(s, 'someone', { client, feed: october(tells) });
+    expect(end.value).toEqual({ end: 'done' });
+    expect(exports(s, 'someone').map((r) => [r.at - FIXTURE_NOW, bounds(r.url)])).toEqual([
+      [100, {}],
+      [5000, { until: first(2026, 10) }],
+    ]);
+    expect(s.waits).toEqual([]);
+    expect(tells).toEqual(TOLD);
+    expect(ids(feed.months.get('2026/10')).sort()).toEqual(everyGame);
+    expect(s.most).toBe(1);
   });
 });
 

@@ -21,8 +21,12 @@ export interface Feed {
   profile(p: Profile): void;
   /** Every month the account can have games in, as "YYYY/MM", once the source knows them. */
   plan(months: string[]): void;
-  /** A month is in, and has been kept (or the store refused it, and it lives in memory). */
-  month(ym: string, m: MonthEntry): void;
+  /**
+   * A month is in, and has been kept (or the store refused it, and it lives in memory). With
+   * `part`, only the games of it that have come so far, kept as a month not finished: more are on
+   * their way (Lichess), and it is told again as they come, and whole once they are all in.
+   */
+  month(ym: string, m: MonthEntry, part?: boolean): void;
   /** A month could not be loaded. */
   failed(ym: string): void;
   /** The client is waiting before it asks again; null once it asks. */
