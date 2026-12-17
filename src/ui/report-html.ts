@@ -338,6 +338,8 @@ export interface ReportInput {
   variants: number;
   /** Months that could not be loaded, as "YYYY/MM", sorted. */
   failed: readonly string[];
+  /** Months chess.com no longer has (it answered 410 Gone), as "YYYY/MM", sorted. */
+  gone?: readonly string[];
   /** Games are still arriving: the numbers are shown, and no sentence draws a conclusion from them. */
   partial?: boolean;
   /** How many games could not be read. */
@@ -365,6 +367,7 @@ export function reportView({
   f,
   variants,
   failed,
+  gone = [],
   partial = false,
   unreadable = 0,
   notes = [],
@@ -386,7 +389,14 @@ export function reportView({
       : ''
   }</div>`;
   let warn = `${variants ? `${N(variants)} variant games (like Chess960) are left out. ` : ''}${unreadable ? `${N(unreadable)} game${unreadable > 1 ? "s couldn't be read, so they are" : " couldn't be read, so it is"} left out. ` : ''}${failed.length ? `Couldn't load ${failed.length} month${failed.length > 1 ? 's' : ''} (${esc(failed.slice(0, 4).join(', '))}${failed.length > 4 ? '…' : ''}), so those games are missing.` : ''}`;
-  for (const n of notes) warn += (warn && !warn.endsWith(' ') ? ' ' : '') + esc(n);
+  const more = (sentence: string): void => {
+    warn += (warn && !warn.endsWith(' ') ? ' ' : '') + sentence;
+  };
+  if (gone.length)
+    more(
+      `chess.com no longer has ${gone.length} month${gone.length > 1 ? 's' : ''} (${esc(gone.slice(0, 4).join(', '))}${gone.length > 4 ? '…' : ''}), so those games are missing.`,
+    );
+  for (const n of notes) more(esc(n));
   if (warn) html += `<p class="warn">${warn}</p>`;
   html += '<div class="grid">';
   html +=

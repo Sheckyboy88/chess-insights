@@ -824,6 +824,23 @@ describe('months that fail', () => {
     expect(await pauseOn(w.store, 'chess.com', w.clock.time)).toBeNull();
   });
 
+  it('that chess.com no longer has are named in the report, count as in, pause nothing, and are not asked for after a reload', async () => {
+    const w = world({
+      chessCom: [like300('gone-player', (what, m) => (what === 'month' && m === '2026/09' ? 410 : null))],
+    });
+    await lookUp(w, w.host(), 1, [onChessCom('gone-player')]);
+    // The page is reloaded: a new worker, over what the browser kept.
+    const h = w.host();
+    const from = w.requests.length;
+    await lookUp(w, h, 2, [onChessCom('gone-player')]);
+    expect(paths(w.requests, from)).toEqual(askedFor('gone-player', ['2026/12']));
+    const last = reports(h.posted).at(-1)!;
+    expect(warning(last)).toContain('chess.com no longer has 1 month (2026/09), so those games are missing.');
+    expect(warning(last)).not.toContain("Couldn't load");
+    expect(strips(h.posted).at(-1)).toMatchObject({ phase: 'done', title: 'All 12 months are in' });
+    expect(await pauseOn(w.store, 'chess.com', w.clock.time)).toBeNull();
+  });
+
   it('because a connection dropped are asked for again a second later, and then load', async () => {
     const w = world({ chessCom: mockPlayers(API) });
     const h = w.host();

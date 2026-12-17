@@ -399,6 +399,76 @@ describe('a month that cannot be loaded', () => {
   });
 });
 
+describe('a month chess.com no longer has', () => {
+  // 410 Gone: chess.com had the month and no longer has it. That is an answer, and it will not change.
+  const goneIn =
+    (...yms: string[]): MockPlayer['fault'] =>
+    (what, m) =>
+      what === 'month' && m !== null && yms.includes(m) ? 410 : null;
+
+  it('is kept as a finished month with no games, marked as gone, after one request, and never asked for again', async () => {
+    const s = site([account('gone', { fault: goneIn('2026/09') })]);
+    const one = await sync(s, 'synthetic-gone');
+    expect(one.end.value).toEqual({ end: 'done' });
+    expect(one.feed.failures).toEqual([]);
+    expect(asked(s, monthUrl('2026/09', 'synthetic-gone'))).toBe(1);
+    expect(s.waits).toEqual([]);
+    const answered = s.requests.find((r) => r.url === monthUrl('2026/09', 'synthetic-gone'))!.done;
+    expect(one.feed.months.get('2026/09')).toEqual({
+      g: [],
+      v: 0,
+      x: 0,
+      done: true,
+      at: answered,
+      gone: true,
+    });
+    // Kept as it was told, and no other month is marked.
+    const kept = await one.store.months('chess.com:synthetic-gone');
+    expect(kept.get('2026/09')).toEqual(one.feed.months.get('2026/09'));
+    expect([...kept].filter(([, m]) => m.gone).map(([ym]) => ym)).toEqual(['2026/09']);
+    // The next visit asks for the month in progress, and for nothing else.
+    const before = s.requests.length;
+    await sync(s, 'synthetic-gone', { store: one.store, have: kept });
+    expect(urls(s).slice(before + 2)).toEqual([monthUrl('2026/12', 'synthetic-gone')]);
+  });
+
+  it('is an answer and not a failure: it is not counted towards two failed months in a row, and it ends a run of them', async () => {
+    const s = site([
+      account('gone-between', {
+        fault: (what, m) =>
+          what !== 'month' ? null : m === '2026/09' ? 410 : m === '2026/10' || m === '2026/08' ? 500 : null,
+      }),
+    ]);
+    const { end, feed } = await sync(s, 'synthetic-gone-between');
+    expect(end.value).toEqual({ end: 'done' });
+    expect(feed.failures).toEqual(['2026/10', '2026/08']);
+    expect(feed.months.get('2026/09')).toMatchObject({ g: [], done: true, gone: true });
+    expect(feed.order).toHaveLength(10);
+  });
+
+  it('is kept as gone but not finished when it is the month in progress, which every visit asks for again', async () => {
+    const s = site([account('gone-now', { fault: goneIn('2026/12') })]);
+    const one = await sync(s, 'synthetic-gone-now');
+    expect(one.end.value).toEqual({ end: 'done' });
+    expect(one.feed.months.get('2026/12')).toMatchObject({ g: [], done: false, gone: true });
+    const before = s.requests.length;
+    await sync(s, 'synthetic-gone-now', {
+      store: one.store,
+      have: await one.store.months('chess.com:synthetic-gone-now'),
+    });
+    expect(urls(s).slice(before + 2)).toEqual([monthUrl('2026/12', 'synthetic-gone-now')]);
+  });
+
+  it('is told apart from a profile or a list that answers 410, which is still a player who is not there', async () => {
+    const s = site([
+      account('profile-410', { fault: (what) => (what === 'profile' ? 410 : null) }),
+      account('list-410', { fault: (what) => (what === 'archives' ? 410 : null) }),
+    ]);
+    expect((await sync(s, 'synthetic-profile-410')).end.value).toEqual({ end: 'missing' });
+    expect((await sync(s, 'synthetic-list-410')).end.value).toEqual({ end: 'missing' });
+  });
+});
+
 describe('when chess.com says no', () => {
   it('ends the download at once when chess.com blocks it for asking too much, and asks for nothing more', async () => {
     const s = site();

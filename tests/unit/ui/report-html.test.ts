@@ -830,6 +830,24 @@ describe('the whole report', () => {
     );
   });
 
+  it('names the months chess.com no longer has, four of them at most, after the months that could not be loaded', () => {
+    expect(view({ gone: ['2019/05'] }).html).toContain(
+      '<p class="warn">chess.com no longer has 1 month (2019/05), so those games are missing.</p>',
+    );
+    expect(view({ gone: ['2019/05', '2019/06'] }).html).toContain(
+      'chess.com no longer has 2 months (2019/05, 2019/06), so those games are missing.',
+    );
+    expect(view({ gone: ['2019/01', '2019/02', '2019/03', '2019/04', '2019/05'] }).html).toContain(
+      'chess.com no longer has 5 months (2019/01, 2019/02, 2019/03, 2019/04…), so those games are missing.',
+    );
+    expect(
+      view({ variants: 2, failed: ['2024/03'], gone: ['2019/05'], notes: ['One more.'] }).html,
+    ).toContain(
+      '<p class="warn">2 variant games (like Chess960) are left out. Couldn\'t load 1 month (2024/03), so those games are missing. chess.com no longer has 1 month (2019/05), so those games are missing. One more.</p>',
+    );
+    expect(view({ gone: ['<b>'] }).html).toContain('chess.com no longer has 1 month (&lt;b&gt;)');
+  });
+
   it('says both in one note when both happened', () => {
     expect(view({ variants: 2, failed: ['2024/03'] }).html).toContain(
       '<p class="warn">2 variant games (like Chess960) are left out. Couldn\'t load 1 month (2024/03), so those games are missing.</p>',

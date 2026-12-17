@@ -120,6 +120,24 @@ function behaves(kind: string, make: () => Promise<Store>, kept: boolean): void 
       expect(got.get('2024/04')).toEqual(april.m);
     });
 
+    it('keeps the mark on a month chess.com no longer has, and puts it on no other month', async () => {
+      const s = await make();
+      const gone = month(0, { v: 0, x: 0, gone: true });
+      const kept = month(2);
+      const unmarked = month(1, { gone: false });
+      await s.put(ME, '2019/05', gone.m, gone.d);
+      await s.put(ME, '2019/06', kept.m, kept.d);
+      await s.put(ME, '2019/07', unmarked.m, unmarked.d);
+      const got = await s.months(ME);
+      expect(got.get('2019/05')).toEqual({ g: [], v: 0, x: 0, done: true, at: gone.m.at, gone: true });
+      expect(got.get('2019/06')).toEqual(kept.m);
+      expect(got.get('2019/06')).not.toHaveProperty('gone');
+      // A month marked false is kept with no mark at all.
+      const { gone: _, ...rest } = unmarked.m;
+      expect(got.get('2019/07')).toEqual(rest);
+      expect(got.get('2019/07')).not.toHaveProperty('gone');
+    });
+
     it('gives nothing for an account it has never seen', async () => {
       const s = await make();
       expect((await s.months(ME)).size).toBe(0);
@@ -383,6 +401,36 @@ describe('the database', () => {
       ['breaker:api.chess.com', { f: 1, v: { until: 9 } }],
       ['lease|api.chess.com', { f: 1, tab: 'tab-a', until: 30_000 }],
     ]);
+  });
+
+  it('writes the mark on a month chess.com no longer has beside the month, in the same format, and reads a month without it as before', async () => {
+    const idb = new IDBFactory();
+    const s = await openStore({ indexedDB: idb, IDBKeyRange });
+    const gone = month(0, { v: 0, x: 0, gone: true });
+    const still = month(0, { v: 0, x: 0, gone: false });
+    await s.put(ME, '2019/05', gone.m, gone.d);
+    await s.put(ME, '2019/06', still.m, still.d);
+    // Only ever true: a month chess.com still has is written with no mark.
+    expect(await dump(idb, DB_NAME, 'months')).toEqual([
+      [`${ME}|2019/05`, { f: 1, g: [], v: 0, x: 0, done: true, at: gone.m.at, gone: true }],
+      [`${ME}|2019/06`, { f: 1, g: [], v: 0, x: 0, done: true, at: still.m.at }],
+    ]);
+    // A month written before the mark existed has none, and is read as a month chess.com still has.
+    const { m } = month(1);
+    await scribble(idb, 'months', [[`${ME}|2019/07`, { f: 1, ...m }]]);
+    expect((await s.months(ME)).get('2019/07')).toEqual(m);
+  });
+
+  it('leaves out a month whose mark is neither true nor false', async () => {
+    const idb = new IDBFactory();
+    const s = await openStore({ indexedDB: idb, IDBKeyRange });
+    const { m } = month(0, { v: 0, x: 0 });
+    await scribble(idb, 'months', [
+      [`${ME}|2019/05`, { f: 1, ...m, gone: 'yes' }],
+      [`${ME}|2019/06`, { f: 1, ...m, gone: 1 }],
+      [`${ME}|2019/07`, { f: 1, ...m, gone: true }],
+    ]);
+    expect(await keys(s, ME)).toEqual(['2019/07']);
   });
 
   it('never touches the database of the site from before', async () => {

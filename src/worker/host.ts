@@ -275,6 +275,13 @@ export function createHost(
     return [...all].sort();
   }
 
+  /** Months chess.com no longer has, for the same note. Only chess.com marks a month gone. */
+  function goneOf(j: Job): string[] {
+    const all = new Set<string>();
+    for (const a of j.career) for (const [ym, m] of held.get(keyOf(a))?.months ?? []) if (m.gone) all.add(ym);
+    return [...all].sort();
+  }
+
   /** What the report should say is missing from it, once loading has ended. */
   function notesOf(j: Job, final: boolean): string[] {
     const notes: string[] = [];
@@ -359,6 +366,7 @@ export function createHost(
       f,
       variants: v,
       failed: failedOf(j),
+      gone: goneOf(j),
       partial: !final,
       unreadable: x,
       notes: notesOf(j, final),

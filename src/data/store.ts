@@ -21,6 +21,11 @@ export interface MonthEntry {
   done: boolean;
   /** When it was stored, in ms. */
   at: number;
+  /**
+   * chess.com no longer has the month: it answered 410 Gone. The month has no games, and the
+   * report says why. Only ever true: a month chess.com still has carries no mark.
+   */
+  gone?: boolean;
 }
 
 /** What is known about an account besides its games. */
@@ -106,7 +111,7 @@ const isRecord = fits(
 const isDetail = fits(
   'u:string site:string o:string mv:string cl:array f:string sf?:string ac?:array rs:array op:string',
 );
-const isMonth = ours<MonthEntry>('g:array v:number x:number done:boolean at:number');
+const isMonth = ours<MonthEntry>('g:array v:number x:number done:boolean at:number gone?:boolean');
 const isDetails = ours<{ d: GameDetail[] }>('d:array');
 const isAccount = ours<AccountEntry>('profile:any at:number');
 const isValue = ours<{ v: unknown }>('v:any');
@@ -144,7 +149,14 @@ function over(run: Run, kept: () => boolean): Store {
           keys.forEach((key, i) => {
             const m = values[i];
             if (own(prefix, key) && isMonth(m) && m.g.every(isRecord))
-              out.set(key.slice(prefix.length), { g: m.g, v: m.v, x: m.x, done: m.done, at: m.at });
+              out.set(key.slice(prefix.length), {
+                g: m.g,
+                v: m.v,
+                x: m.x,
+                done: m.done,
+                at: m.at,
+                ...(m.gone ? { gone: true } : {}),
+              });
           }),
         ),
       );
@@ -162,7 +174,15 @@ function over(run: Run, kept: () => boolean): Store {
     },
     put: (account, ym, m, d) =>
       run(['months', 'details'], true, (tx) => {
-        tx.put('months', `${account}|${ym}`, { f: F, g: m.g, v: m.v, x: m.x, done: m.done, at: m.at });
+        tx.put('months', `${account}|${ym}`, {
+          f: F,
+          g: m.g,
+          v: m.v,
+          x: m.x,
+          done: m.done,
+          at: m.at,
+          ...(m.gone ? { gone: true } : {}),
+        });
         tx.put('details', `${account}|${ym}`, { f: F, d });
       }),
     async account(account) {
