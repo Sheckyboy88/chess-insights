@@ -10,6 +10,7 @@ import {
   createClient,
   Failed,
   LICHESS_POLICY,
+  LEASE_MS,
   leaseTurn,
   type Answer,
   type ClientDeps,
@@ -847,15 +848,21 @@ describe('the lease, between two tabs of one browser', () => {
     watch(turnA('api.chess.com', live()), clock);
     await clock.advance(0);
     const tookB = watch(turnB('api.chess.com', live()), clock);
-    await clock.advance(29_000);
+    await clock.advance(LEASE_MS - 1000);
     expect(tookB.done).toBe(false);
     await clock.advance(1000);
-    expect(tookB.at).toBe(30_000);
+    expect(tookB.at).toBe(LEASE_MS);
     tookB.value!();
     await clock.runAll();
   });
 
-  it('renews the lease every ten seconds while it is held, and no longer once it is given back', async () => {
+  it('holds a lease for 15 seconds unless it is renewed', () => {
+    // Step 3 shortened it from 30 seconds: a page that closes or reloads gives its turn back at once
+    // (the "gone" message), and this is how long a tab that went without a word holds a site up.
+    expect(LEASE_MS).toBe(15_000);
+  });
+
+  it('renews the lease every five seconds while it is held, and no longer once it is given back', async () => {
     const { clock, a, b } = await tabs();
     const leases: [number, number][] = [];
     const counted: Pick<Store, 'lease' | 'release'> = {
@@ -872,12 +879,12 @@ describe('the lease, between two tabs of one browser', () => {
     const tookB = watch(turnB('lichess.org', live()), clock);
     await clock.advance(100_000);
     expect(tookB.done).toBe(false);
-    expect(leases).toEqual(Array.from({ length: 11 }, (_, i) => [i * 10_000, i * 10_000 + 30_000]));
+    expect(leases).toEqual(Array.from({ length: 21 }, (_, i) => [i * 5_000, i * 5_000 + LEASE_MS]));
     giveA.value!();
     await clock.advance(1000);
     expect(tookB.at).toBe(101_000);
     await clock.advance(50_000);
-    expect(leases).toHaveLength(11);
+    expect(leases).toHaveLength(21);
     tookB.value!();
     await clock.runAll();
   });

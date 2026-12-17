@@ -5,7 +5,7 @@ import { merge, sc } from '../core/agg.ts';
 import { findings } from '../core/findings.ts';
 import { clockTxt, monthTxt, N, P, P0, side } from '../core/format.ts';
 import { fmtLine } from '../core/openings.ts';
-import { stats } from '../core/stats.ts';
+import { stats, type RatingPool } from '../core/stats.ts';
 import { tcLabel } from '../core/timecontrol.ts';
 import type {
   Agg,
@@ -344,6 +344,8 @@ export interface ReportInput {
   unreadable?: number;
   /** Sentences for the note under the headline, in plain text: what is missing from the report, and why. */
   notes?: readonly string[];
+  /** Whose rating each game carries, for a career on more than one site. See `stats`. */
+  pool?: (g: SessionGame) => RatingPool;
 }
 
 /** The headline while games are still arriving. */
@@ -366,9 +368,10 @@ export function reportView({
   partial = false,
   unreadable = 0,
   notes = [],
+  pool,
 }: ReportInput): ReportView {
   if (!F.length) return { html: noGamesHtml(), S: null };
-  const S = stats(F, f);
+  const S = stats(F, f, pool);
   const fs = partial ? [{ t: PARTIAL_HEADLINE }] : findings(S);
   const A = sc(S.all);
   const R = S.rating;

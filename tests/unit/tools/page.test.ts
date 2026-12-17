@@ -31,9 +31,9 @@ describe('the page with its blanks filled', () => {
 
   it('carries the name everywhere it had a blank for it', () => {
     expect(count(page, SITE_NAME)).toBe(4);
-    expect(page).toContain(`<title>${SITE_NAME} · analyze any chess.com player</title>`);
-    expect(page).toContain(`<p class="kick">${SITE_NAME} for chess.com players</p>`);
-    expect(page).toContain(`${SITE_NAME} is not affiliated with or endorsed by Chess.com.`);
+    expect(page).toContain(`<title>${SITE_NAME} · analyze any chess.com or Lichess player</title>`);
+    expect(page).toContain(`<p class="kick">${SITE_NAME} for chess.com and Lichess players</p>`);
+    expect(page).toContain(`${SITE_NAME} is not affiliated with or endorsed by Chess.com or Lichess.`);
   });
 
   it('has the board in the hero', () => {

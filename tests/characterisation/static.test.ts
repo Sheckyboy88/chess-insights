@@ -22,6 +22,8 @@ const under = (dir: string): string[] =>
 const page = (): string => fillPage(read('index.html'), '');
 const SAMPLE_MARK =
   "/* Added in step 2 for the sample report. Everything above this line is the old page's stylesheet, word for word. */\n";
+const STEP_3_MARK =
+  '/* Added in step 3: the site in the form, PGN files, the line above a report while games load, and a report of several accounts. */\n';
 
 describe('the frozen page', () => {
   it('is the page of commit 086c8f4, byte for byte', () => {
@@ -100,16 +102,30 @@ describe('the stylesheet', () => {
     expect(styles.startsWith(old)).toBe(true);
   });
 
-  it('adds only rules for the sample report after it', () => {
+  /** The rules after a mark, up to the next mark or the end, and that nothing else is there. */
+  const rulesAfter = (added: string, mark: string, next?: string): string[][] => {
+    const block = added.slice(mark.length, next ? added.indexOf(next) : undefined);
+    const rules = [...block.matchAll(/([^{}]+)\{([^{}]*)\}/g)];
+    expect(rules.length).toBeGreaterThan(0);
+    expect(rules.map((r) => r[0].trim()).join('\n') + '\n').toBe(block);
+    return rules.map((r) => r[1].split(',').map((one) => one.trim()));
+  };
+
+  it('adds rules after it for the sample report, and then for what step 3 added to the page, and nothing else', () => {
     const added = styles.slice(old.length);
     expect(added.startsWith(SAMPLE_MARK)).toBe(true);
-    const rules = [...added.slice(SAMPLE_MARK.length).matchAll(/([^{}]+)\{([^{}]*)\}/g)];
-    expect(rules.length).toBeGreaterThan(0);
-    // Nothing is left over between the rules, and every rule is about the sample and nothing else.
-    expect(rules.map((r) => r[0].trim()).join('\n') + '\n').toBe(added.slice(SAMPLE_MARK.length));
-    for (const [, selector] of rules)
-      for (const one of selector.split(','))
-        expect(one.trim()).toMatch(/^(\.hero\.compact )?(\.note\.sample|\.sample-note)\b/);
+    expect(added).toContain(STEP_3_MARK);
+    for (const selectors of rulesAfter(added, SAMPLE_MARK, STEP_3_MARK))
+      for (const one of selectors)
+        expect(one).toMatch(/^(\.hero\.compact )?(\.note\.sample|\.sample-note)\b/);
+    // Step 3: the site in the form, the line for a PGN file, the line above a report while games
+    // load, the form that adds an account, and the list of a report's accounts.
+    const step3 = added.slice(added.indexOf(STEP_3_MARK));
+    for (const selectors of rulesAfter(step3, STEP_3_MARK))
+      for (const one of selectors)
+        expect(one).toMatch(
+          /^(\.go select|(\.hero\.compact )?\.note\.file\b|\.strip\b|\.add\b|#add-out\b|\.who \.(accts|drop)\b)/,
+        );
   });
 
   it('hides the line that offers the sample wherever the old page hid its other notes', () => {
@@ -121,8 +137,18 @@ describe('the stylesheet', () => {
 
   it('has no colour that depends on the page being light or dark outside the custom properties, beyond what the old page had', () => {
     const added = styles.slice(old.length + SAMPLE_MARK.length);
-    // White on the hero, which is the brand colour in both schemes, as the old page's own notes are.
-    expect(added.match(/#[0-9a-f]{3,8}\b/gi) ?? []).toEqual(['#fff']);
+    // White on the hero, which is the brand colour in both schemes, as the old page's own notes
+    // are. And the site's select in the form is drawn as the old page drew the username box beside
+    // it, white with dark text in both schemes: the same two colours as that box's rule.
+    expect(old).toContain(
+      '.go input{flex:1 1 230px;font-size:17px;padding:12px 16px;min-height:52px;border-radius:12px;border:2px solid transparent;background:#fff;color:#0f1220}',
+    );
+    // Colours are read in the declarations only: "#add-out" is an element, not a colour.
+    const declarations = [...added.matchAll(/\{([^{}]*)\}/g)].map((m) => m[1]).join(';');
+    expect(declarations.match(/#[0-9a-f]{3,8}\b/gi) ?? []).toEqual(['#fff', '#fff', '#0f1220', '#fff']);
+    expect(added).toContain(
+      '.go select{flex:0 0 auto;font-size:17px;padding:0 12px;min-height:52px;border-radius:12px;border:2px solid transparent;background:#fff;color:#0f1220}',
+    );
   });
 });
 
@@ -172,7 +198,16 @@ describe('the head of the page', () => {
   const head = (html: string): string[] =>
     [...new JSDOM(html).window.document.head.children].map((el) => el.outerHTML);
 
-  it('says what the old page said, but for where the styles and fonts come from', () => {
+  // Narrowed in step 3, which brought in Lichess and PGN files: the title and the two descriptions
+  // say so, and are compared with the old page's words with those additions taken out again.
+  const SAID_BY_STEP_3: [string, string][] = [
+    ['chess.com or Lichess', 'chess.com'],
+    ['Enter a chess.com username, or read a PGN file, to see', 'Enter a chess.com username to see'],
+  ];
+  const unsaid = (tag: string): string =>
+    SAID_BY_STEP_3.reduce((t, [now, before]) => t.split(now).join(before), tag);
+
+  it('says what the old page said, but for where the styles and fonts come from, and for Lichess and files', () => {
     const old = head(legacyHtml()).filter(
       (tag) =>
         !tag.startsWith('<style>') &&
@@ -180,8 +215,13 @@ describe('the head of the page', () => {
         !tag.includes('fonts.gstatic.com'),
     );
     const now = head(page()).filter((tag) => tag !== '<link rel="stylesheet" href="./src/styles.css">');
-    expect(now).toEqual(old);
+    expect(now.map(unsaid)).toEqual(old);
     expect(old).toHaveLength(8);
+    // What changed: the title and both descriptions name Lichess, and the description files.
+    const changed = now.filter((tag, i) => tag !== old[i]);
+    expect(changed).toHaveLength(3);
+    for (const tag of changed) expect(tag).toContain('chess.com or Lichess');
+    expect(changed.join('')).toContain('or read a PGN file');
   });
 
   it('asks no other site for anything', () => {
@@ -218,10 +258,19 @@ describe('the name', () => {
 describe('what the page says about itself', () => {
   const doc = new JSDOM(page()).window.document;
 
-  it('says, in the hero and in the footer, that it is not affiliated with chess.com', () => {
-    expect(doc.querySelector('.hero .legal')!.textContent).toContain('Not affiliated with Chess.com.');
+  // Changed on purpose in step 3, which brought Lichess in: the statement names both sites. The old
+  // page named Chess.com only, in the same two places.
+  it('says, in the hero and in the footer, that it is not affiliated with Chess.com or Lichess', () => {
+    expect(doc.querySelector('.hero .legal')!.textContent).toContain(
+      'Not affiliated with Chess.com or Lichess.',
+    );
     expect(doc.querySelector('footer')!.textContent).toContain(
-      `${SITE_NAME} is not affiliated with or endorsed by Chess.com.`,
+      `${SITE_NAME} is not affiliated with or endorsed by Chess.com or Lichess.`,
+    );
+    const before = new JSDOM(legacyHtml()).window.document;
+    expect(before.querySelector('.hero .legal')!.textContent).toContain('Not affiliated with Chess.com.');
+    expect(before.querySelector('footer')!.textContent).toContain(
+      'is not affiliated with or endorsed by Chess.com.',
     );
   });
 

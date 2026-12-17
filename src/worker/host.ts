@@ -14,6 +14,7 @@ import { collect } from '../core/collect.ts';
 import { N } from '../core/format.ts';
 import { filterGames } from '../core/filters.ts';
 import { sessions } from '../core/sessions.ts';
+import { filePool, type RatingPool } from '../core/stats.ts';
 import type { Filters, GameDetail, GameRecord, Profile, SessionGame, Site } from '../core/types.ts';
 import { keyOf, sameCareer, type Account } from '../data/accounts.ts';
 import { pause, pauseOn, unpause, type Breaker } from '../data/breaker.ts';
@@ -53,6 +54,19 @@ export const REDRAW_MS = 2000;
 export const STRIP_MS = 200;
 /** An account brought up to date this recently, in this tab, is not asked again unless the visitor asks. */
 export const FRESH_MS = 5 * 60 * 1000;
+
+/** A career's games, put together, with what was left out of them. */
+interface Together {
+  version: number;
+  career: string;
+  games: SessionGame[];
+  /** Variant games left out. */
+  v: number;
+  /** Games that could not be read. */
+  x: number;
+  /** Whose rating each game carries, for a career on more than one site. */
+  pool?: (g: SessionGame) => RatingPool;
+}
 
 /** One account, as this worker holds it. */
 interface Held {
@@ -117,7 +131,7 @@ export function createHost(
   let job: Job | null = null;
   /** Bumped whenever a month comes in, so the career's games are put together again. */
   let version = 0;
-  let together: { version: number; career: string; games: SessionGame[]; v: number; x: number } | null = null;
+  let together: Together | null = null;
   /** The file being read, which "stop" also stops. */
   let reading: AbortController | null = null;
 
@@ -159,12 +173,15 @@ export function createHost(
   };
 
   /** The career's games, each once, in the order they ended, numbered into sittings. */
-  function gamesOf(j: Job): { games: SessionGame[]; v: number; x: number } {
+  function gamesOf(j: Job): Together {
     const career = j.career.map(keyOf).join(' ');
     if (together?.version === version && together.career === career) return together;
     const lists: GameRecord[][] = [];
     let v = 0;
     let x = 0;
+    // Whose rating each game carries, when the career is on more than one site: an account's own
+    // site, and for a file the site its games name. A game in two accounts is the first one's.
+    const pools = new Map<string, RatingPool>();
     for (const a of j.career) {
       const h = held.get(keyOf(a));
       if (!h) continue;
@@ -172,9 +189,17 @@ export function createHost(
         lists.push(m.g);
         v += m.v;
         x += m.x;
+        for (const g of m.g)
+          if (!pools.has(g.u))
+            pools.set(
+              g.u,
+              a.site === 'file' ? filePool(g.u) : a.site === 'lichess' ? 'Lichess' : 'chess.com',
+            );
       }
     }
-    together = { version, career, games: sessions(collect(lists)).games, v, x };
+    const games = sessions(collect(lists)).games;
+    const mixed = new Set(pools.values()).size > 1;
+    together = { version, career, games, v, x, pool: mixed ? (g) => pools.get(g.u) ?? 'file' : undefined };
     return together;
   }
 
@@ -318,7 +343,7 @@ export function createHost(
     j.dirty = false;
     j.lastDraw = e.now();
     const final = !j.running;
-    const { games, v, x } = gamesOf(j);
+    const { games, v, x, pool } = gamesOf(j);
     // With no games there is no report: the line above it says why (run, at the end).
     if (!games.length) return;
     j.drawn = true;
@@ -333,6 +358,7 @@ export function createHost(
       partial: !final,
       unreadable: x,
       notes: notesOf(j, final),
+      pool,
     });
     post({
       type: 'report',
