@@ -6,7 +6,7 @@ Last updated on 17 December 2026 by step 3.
 
 ## How to keep this file true
 
-- The states are: not started, in progress, in review, merged.
+- The states are: not started, in progress, in review, merged. A private step has no pull request, so its last state is "done".
 - Update your own row in your step's pull request. Set it to "in review" when you open the pull request and to "merged" in the last commit before you merge.
 - This file changes on `main` only when a pull request merges. So `main` shows merged work, and work in flight shows on its branch and in the open pull requests.
 - The private steps (8, 12 and 13) are listed by number and state only. Their briefs and what they produce are not in this repository. The next pull request to merge brings their state up to date.
@@ -22,14 +22,14 @@ In the order the playbook runs them.
 | Step | What | State | Pull request | Open questions |
 |---|---|---|---|---|
 | 1 | Write the brief into the repository | merged | [#1](https://github.com/Sheckyboy88/chess-insights/pull/1) | None |
-| 8 | Private | in progress | | |
+| 8 | Private | done | | |
 
 ### Then one after another, each merged before the next begins
 
 | Step | What | State | Pull request | Open questions |
 |---|---|---|---|---|
 | 2 | Build the safety net and a real project structure | merged | [#2](https://github.com/Sheckyboy88/chess-insights/pull/2), and [#3](https://github.com/Sheckyboy88/chess-insights/pull/3) after it | For the owner: open your own report on the live site and say what it showed and how long it took. No cloud machine can load a real archive, so nothing else checks the site against one. |
-| 3 | Rebuild how games get in | in review | [#4](https://github.com/Sheckyboy88/chess-insights/pull/4) | |
+| 3 | Rebuild how games get in | merged | [#4](https://github.com/Sheckyboy88/chess-insights/pull/4) | For the owner: open your own report on the live site, with your chess.com username and your Lichess account if you have one, and try "Sign in with Lichess". Say what it showed and how long the first report took. Cloud machines cannot load real chess.com archives and this project asks Lichess nothing from them, so nothing else checks the new loading against the real sites. |
 | 4 | Build the evidence engine | not started | | |
 | 4b | Red-team the evidence engine | not started | | |
 
