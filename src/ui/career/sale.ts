@@ -66,7 +66,7 @@ export function makeSale(env: SaleEnv): Sale {
     unlocked: () => !!kept || tabOnly,
     keptLine: () =>
       tabOnly
-        ? `<p class="cr-kept">Unlocked until this page is closed. This browser isn't keeping the key, so it will need pasting again.</p>`
+        ? `<p class="cr-kept">Unlocked until this page is closed or reloaded. This browser isn't keeping the key, so it will need pasting again, and Polar counts each paste as one more browser.</p>`
         : `<p class="cr-kept">Unlocked with your key, which this browser keeps.</p>`,
     submit(key) {
       const p = polar();
@@ -88,7 +88,9 @@ export function makeSale(env: SaleEnv): Sale {
       const p = polar();
       const k = kept;
       const t = env.now();
-      if (!p || !k || checking || t - k.checked < RECHECK_MS || t - tried < RETRY_MS) return;
+      // A time ahead of the clock, kept while the clock was wrong, is due now.
+      const due = k ? k.checked > t || t - k.checked >= RECHECK_MS : false;
+      if (!p || !k || checking || !due || (tried <= t && t - tried < RETRY_MS)) return;
       checking = true;
       tried = t;
       void validate(p, env.fetch, k.key, k.activation).then((s) => {
@@ -105,8 +107,9 @@ export function makeSale(env: SaleEnv): Sale {
         } else if (s === 'gone') {
           forgetKept(env.store);
           kept = null;
-          env.redraw('key', '');
+          // Said first, so that the box for a key comes with it, whenever it comes.
           env.say(GONE, false);
+          env.redraw('key', '');
         }
         // 'unsure': Polar could not say. The key stays, and is asked about again at a drawing
         // once RETRY_MS has passed.

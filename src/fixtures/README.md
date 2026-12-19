@@ -152,7 +152,7 @@ In development each stand-in is made once and kept, so a failure that comes "onc
 | `SYNTHETIC-PASS-DOWN` | Polar is in trouble (503). |
 | `SYNTHETIC-PASS-OFFLINE` | No answer at all: the connection drops. |
 
-Any other key, and any key sent with another organisation's id, is one Polar does not know (404). A body that is not JSON, or lacks a field, is refused as Polar's validation refuses it (422). An activation's id is made from its key (`activationOf`), the same every time, so that tests can share the stand-in: it keeps no count of a key's activations, and answers no preflight, since the development server serves it on the page's own origin.
+Any other key is one Polar does not know (404), and so is any of these sent with another organisation's id, except the three that stand for a pause, trouble and no answer, which come first, as they would at Polar. A body that is not JSON, or lacks a field, is refused as Polar's validation refuses it (422). An activation's id is made from its key (`activationOf`), the same every time, so that tests can share the stand-in: it keeps no count of a key's activations, and answers no preflight, since the development server serves it on the page's own origin.
 
 ## The sample report
 

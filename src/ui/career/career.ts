@@ -31,7 +31,7 @@ import { devPayments } from '../../fixtures/mock-polar.ts';
 import type { Sell } from './html.ts';
 import { compose, passMode, PASS_KEY, type PassMode, type Store } from './pass.ts';
 import { draw, hit, layout, step, type Ctx, type Layout } from './picture.ts';
-import type { Fetch } from './polar.ts';
+import { inTime, POLAR_WAIT_MS, type Fetch } from './polar.ts';
 import { noteOf, type FromCareer, type ToCareer } from './protocol.ts';
 import { makeSale, type Sale, type SaleEnv } from './sale.ts';
 
@@ -108,22 +108,31 @@ function saleFor(
   }
   const sale = makeSale({
     payments: () => paymentsFor(env),
-    fetch: env.fetch ?? ((url, init) => win.fetch(url, init)),
+    // The page's own fetch, called as itself, so that a test of the build counts it.
+    fetch: inTime(env.fetch ?? ((url, init) => fetch(url, init)), POLAR_WAIT_MS, env.setTimeout),
     store,
     now: env.now ?? Date.now,
     userAgent: win.navigator.userAgent,
     redraw: view.redraw,
     say: view.say,
   });
-  // A key kept or forgotten in another tab unlocks or locks this one too.
+  // A key kept or forgotten in another tab unlocks or locks this one too. Another tab's daily
+  // check rewrites the key too, and that changes nothing here, so nothing is drawn again.
   const heard = (key: string | null): void => {
     if (key !== PASS_KEY && key !== null) return;
+    const was = sale.unlocked();
     sale.changed();
-    if (sale.polar()) view.changed();
+    if (sale.polar() && sale.unlocked() !== was) view.changed();
   };
   if (env.onStorage) env.onStorage(heard);
   else win.addEventListener('storage', (e) => heard(e.key));
   return sale;
+}
+
+/** Hold a button while Polar is asked, or let it go: marked, and left where the keyboard can stay on it. */
+function hold(b: Element, busy: boolean): void {
+  if (busy) b.setAttribute('aria-disabled', 'true');
+  else b.removeAttribute('aria-disabled');
 }
 
 /** The section of each page, made the first time the page draws a report, with its worker. */
@@ -257,8 +266,10 @@ class Section {
       ? saleFor(env, this.win, {
           redraw: (step, focus) => {
             this.stepNow = step;
+            // With no career on the page, the visitor has moved on: the keyboard stays where it is.
+            if (!this.d) return;
             this.focusNext = focus;
-            if (this.d) this.draw();
+            this.draw();
           },
           say: (words, busy) => this.say(words, busy),
           changed: () => {
@@ -337,6 +348,8 @@ class Section {
     this.L = null;
     this.drawing++;
     this.forget();
+    // Whatever the keyboard was to go to belonged to the career that has gone.
+    this.focusNext = '';
     this.write(html);
   }
 
@@ -351,7 +364,9 @@ class Section {
 
   private render(d: CareerData, id: number): void {
     this.fresh = id !== this.id;
-    if (this.fresh) this.stepNow = 'offer';
+    // A new lookup starts at the offer, unless there is something to say in the box for a key:
+    // what Polar answered while the career was away.
+    if (this.fresh && !(import.meta.env.VITE_SELLS && this.sayNext)) this.stepNow = 'offer';
     this.d = d;
     this.id = id;
     this.forget();
@@ -383,14 +398,18 @@ class Section {
     return { ...passMode(paymentsFor(this.env), this.env.location.search, unlocked), sell: null };
   }
 
-  /** Say how a key went in the box for it, now or once the box is in the page, and hold its button while Polar is asked. */
+  /**
+   * Say how a key went in the box for it, now or once the box is in the page, and hold its button
+   * while Polar is asked. The button is held with aria-disabled and not disabled, which would take
+   * the keyboard off it: pressed again, it says Polar is still being asked.
+   */
   private say(words: string, busy: boolean): void {
     this.busy = busy;
     const msg = this.$('#cr-key-msg');
     this.sayNext = msg ? '' : words;
     if (msg) msg.textContent = words;
-    const b = this.$<HTMLButtonElement>('#cr-key button[type="submit"]');
-    if (b) b.disabled = busy;
+    const b = this.$('#cr-key button[type="submit"]');
+    if (b) hold(b, busy);
   }
 
   private $<T extends Element = HTMLElement>(sel: string): T | null {
@@ -446,13 +465,19 @@ class Section {
       to.focus();
     }
     if (import.meta.env.VITE_SELLS) {
-      const msg = this.sayNext && this.$('#cr-key-msg');
-      if (msg) {
-        msg.textContent = this.sayNext;
+      const words = this.sayNext;
+      if (words && this.$('#cr-key-msg')) {
         this.sayNext = '';
+        // The box has just come, with its live region. Written in the task that put it in the
+        // page, a screen reader may not say it, so it is written a moment later, unless something
+        // newer has been said there meanwhile.
+        this.env.setTimeout(() => {
+          const msg = this.$('#cr-key-msg');
+          if (msg && !msg.textContent) msg.textContent = words;
+        }, 100);
       }
-      const b = this.busy && this.$<HTMLButtonElement>('#cr-key button[type="submit"]');
-      if (b) b.disabled = true;
+      const b = this.busy && this.$('#cr-key button[type="submit"]');
+      if (b) hold(b, true);
     }
   }
 
@@ -755,7 +780,11 @@ class Section {
     const key = this.$<HTMLInputElement>('#cr-key-in')?.value.trim() ?? '';
     const msg = this.$('#cr-key-msg');
     if (!key) {
-      if (msg) msg.textContent = 'Paste the key from your receipt first.';
+      if (msg)
+        msg.textContent =
+          import.meta.env.VITE_SELLS && this.sale?.polar()
+            ? 'Paste the key Polar gave you first.'
+            : 'Paste the key from your receipt first.';
       return;
     }
     if (import.meta.env.VITE_SELLS && this.sale?.polar()) return this.sale.submit(key);

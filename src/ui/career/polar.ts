@@ -34,11 +34,26 @@ export type Standing = 'good' | 'gone' | 'unsure';
 export const REFUSED: Record<Refusal, (p: Polar) => string> = {
   unknown: () => "Polar doesn't know this key. Check that it was copied whole.",
   refused: (p) =>
-    `Polar won't unlock with this key. It is already in use in ${p.browsers} browser${p.browsers === 1 ? '' : 's'}, its limit, or it has been refunded or disabled. A browser can be freed in Polar's customer portal.`,
+    `Polar won't unlock with this key. It may already be in use in ${p.browsers} browser${p.browsers === 1 ? '' : 's'}, its limit, or have been refunded or disabled. A browser can be freed in Polar's customer portal.`,
   busy: () => 'Polar asked for a pause. Try again in a minute.',
   unreachable: () => "Couldn't reach Polar. Check the connection and try again.",
   trouble: () => "Polar couldn't check the key just now. Try again in a few minutes.",
 };
+
+/** How long the page waits for an answer from Polar before it takes the request as unanswered. */
+export const POLAR_WAIT_MS = 20 * 1000;
+
+/**
+ * `f`, given up on after `ms`: the request is then taken as unanswered, and an answer that comes
+ * later is not read. `later` is the page's setTimeout.
+ */
+export const inTime =
+  (f: Fetch, ms: number, later: (fn: () => void, ms: number) => unknown): Fetch =>
+  (url, init) =>
+    new Promise((answered, failed) => {
+      later(() => failed(new Error('Polar did not answer in time.')), ms);
+      f(url, init).then(answered, failed);
+    });
 
 /** POST a JSON body to one of Polar's endpoints for licence keys, with no cookies, referrer or cache. */
 const ask = (p: Polar, f: Fetch, what: 'activate' | 'validate', body: object) =>
@@ -50,6 +65,16 @@ const ask = (p: Polar, f: Fetch, what: 'activate' | 'validate', body: object) =>
     cache: 'no-store',
     referrerPolicy: 'no-referrer',
   });
+
+/**
+ * Polar's name for what went wrong, from the body of an answer that is not ok: "ResourceNotFound"
+ * with its 404 and "NotPermitted" with its 403. Empty when the body has none, as when something
+ * other than Polar answered.
+ */
+const errorOf = async (r: { json: () => Promise<unknown> }): Promise<string> => {
+  const j = await json(r);
+  return j && typeof j.error === 'string' ? j.error : '';
+};
 
 /** The JSON of an answer, or null when it is not JSON. */
 const json = async (r: { json: () => Promise<unknown> }): Promise<Record<string, unknown> | null> => {
@@ -78,19 +103,25 @@ export async function activate(p: Polar, f: Fetch, key: string, label: string): 
     const id = j && typeof j.id === 'string' && j.id ? j.id : '';
     return id ? { ok: true, id } : { ok: false, why: 'trouble' };
   }
-  // 404: no such key. 422: nothing that could be a key, as an empty or garbled paste.
-  if (r.status === 404 || r.status === 422) return { ok: false, why: 'unknown' };
-  // 403: the key is at its limit of browsers, or refunded, disabled or expired.
-  if (r.status === 403) return { ok: false, why: 'refused' };
+  // 422: nothing that could be a key, as an empty or garbled paste.
+  if (r.status === 422) return { ok: false, why: 'unknown' };
+  // 404: no such key, when Polar says so. 403: the key is at its limit of browsers, or refunded,
+  // disabled or expired. The same statuses from anything else are trouble on the way.
+  if (r.status === 404)
+    return { ok: false, why: (await errorOf(r)) === 'ResourceNotFound' ? 'unknown' : 'trouble' };
+  if (r.status === 403)
+    return { ok: false, why: (await errorOf(r)) === 'NotPermitted' ? 'refused' : 'trouble' };
   if (r.status === 429) return { ok: false, why: 'busy' };
   return { ok: false, why: 'trouble' };
 }
 
 /**
- * Ask whether a key kept in this browser still holds. Polar answers 404 when the key is refunded,
- * disabled or expired, or the activation has been freed. Anything but that, or a 200 for this
- * activation, leaves the question open, and the key stays: a buyer is never locked out because
- * Polar could not be asked.
+ * Ask whether a key kept in this browser still holds. Polar answers 404, with "ResourceNotFound"
+ * in its body, when the key is refunded, disabled or expired, or the activation has been freed,
+ * and that is 'gone'. So is a 200 that says the key is revoked or disabled. A 200 that grants the
+ * key is 'good'. Anything else leaves the question open ('unsure'), and the key stays: a 404 from
+ * something that is not Polar, an answer of another shape, no answer. A buyer is never locked out
+ * because Polar could not be asked, or because something else answered in its place.
  */
 export async function validate(p: Polar, f: Fetch, key: string, activation: string): Promise<Standing> {
   try {
@@ -99,12 +130,14 @@ export async function validate(p: Polar, f: Fetch, key: string, activation: stri
       organization_id: p.organization,
       activation_id: activation,
     });
-    if (r.status === 404) return 'gone';
+    if (r.status === 404) return (await errorOf(r)) === 'ResourceNotFound' ? 'gone' : 'unsure';
     if (r.status !== 200) return 'unsure';
     const j = await json(r);
     if (!j) return 'unsure';
+    // Polar answers 404 for an activation that is not the key's, so one named here is this one.
     const a = j.activation as { id?: unknown } | null | undefined;
-    return j.status === 'granted' && a?.id === activation ? 'good' : 'gone';
+    if (j.status === 'granted') return a == null || a.id === activation ? 'good' : 'unsure';
+    return j.status === 'revoked' || j.status === 'disabled' ? 'gone' : 'unsure';
   } catch {
     return 'unsure';
   }

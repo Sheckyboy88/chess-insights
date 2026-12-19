@@ -149,10 +149,20 @@ for (const look of Object.keys(NAMES) as Look[]) {
   });
 
   // The pass sold through Polar, as development sells it through the stand-in. The development
-  // server is on this machine, and the browser's proxy stops anything else, so the visitor is a
-  // plain browser profile and not one of `visitor`'s, which answer for the build's origin.
+  // server is on this machine, so the visitor is a browser profile of its own and not one of
+  // `visitor`'s, which answer for the build's origin. Anything asked of another machine is
+  // refused and written down, and the test then fails, as in the other tests.
   test(`career section, sold through the stand-in for Polar, ${NAMES[look]}`, async ({ browser }) => {
     const context = await browser.newContext({ ...LOOKS[look], deviceScaleFactor: scale(look) });
+    const here = new URL(DEV).origin;
+    const elsewhere: string[] = [];
+    await context.route(
+      (url) => url.origin !== here && url.protocol !== 'data:' && url.protocol !== 'blob:',
+      async (route) => {
+        elsewhere.push(route.request().url());
+        await route.abort('blockedbyclient');
+      },
+    );
     try {
       const page = await context.newPage();
       await page.goto(`${DEV}?u=${USERS[300]}&pass=polar`);
@@ -171,6 +181,7 @@ for (const look of Object.keys(NAMES) as Look[]) {
     } finally {
       await context.close();
     }
+    expect(elsewhere, 'requests for somewhere other than this machine').toEqual([]);
   });
 
   // A career on two sites, unlocked: the records that compare ratings name their site.

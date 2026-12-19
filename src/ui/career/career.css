@@ -624,6 +624,11 @@
   display: inline-flex;
   align-items: center;
 }
+/* Held while a key is checked: aria-disabled, so that the keyboard can stay on it. */
+.cr-pass button[aria-disabled='true'] {
+  opacity: 0.55;
+  cursor: default;
+}
 .cr-kept {
   margin: 12px 0 0;
   font-size: 14px;

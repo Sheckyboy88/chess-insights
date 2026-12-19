@@ -346,7 +346,7 @@ test.describe('the pass, sold through the stand-in for Polar', () => {
     await page.locator('#cr-key-in').fill('SYNTHETIC-PASS-FULL');
     await page.keyboard.press('Enter');
     await expect(page.locator('#cr-key-msg')).toHaveText(
-      "Polar won't unlock with this key. It is already in use in 3 browsers, its limit, or it has been refunded or disabled. A browser can be freed in Polar's customer portal.",
+      "Polar won't unlock with this key. It may already be in use in 3 browsers, its limit, or have been refunded or disabled. A browser can be freed in Polar's customer portal.",
     );
     await expect(page.locator('#cr-key-in')).toBeFocused();
     await expect(page.locator('.cr-full.cr-locked')).toBeVisible();

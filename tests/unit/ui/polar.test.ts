@@ -13,7 +13,16 @@ import {
   STAND_IN,
 } from '../../../src/fixtures/mock-polar.ts';
 import { forgetKept, keep, PASS_KEY, passMode, readKept, type Store } from '../../../src/ui/career/pass.ts';
-import { activate, browserName, label, REFUSED, validate, type Fetch } from '../../../src/ui/career/polar.ts';
+import {
+  activate,
+  browserName,
+  inTime,
+  label,
+  POLAR_WAIT_MS,
+  REFUSED,
+  validate,
+  type Fetch,
+} from '../../../src/ui/career/polar.ts';
 
 const POLAR: Polar = {
   provider: 'polar',
@@ -98,9 +107,16 @@ describe('asking Polar to activate a key', () => {
       const a = await activate(POLAR, answering(status, body).f, 'K', 'L');
       return a.ok ? 'ok' : a.why;
     };
-    expect(await why(404)).toBe('unknown');
+    expect(await why(404, { error: 'ResourceNotFound', detail: 'License key does not exist.' })).toBe(
+      'unknown',
+    );
     expect(await why(422)).toBe('unknown');
     expect(await why(403, { error: 'NotPermitted' })).toBe('refused');
+    // The same statuses without Polar's words are not Polar's refusals: something else answered.
+    expect(await why(404)).toBe('trouble');
+    expect(await why(404, { detail: 'Not Found' })).toBe('trouble');
+    expect(await why(403)).toBe('trouble');
+    expect(await why(403, '"Forbidden"')).toBe('trouble');
     expect(await why(429)).toBe('busy');
     expect(await why(500)).toBe('trouble');
     expect(await why(503)).toBe('trouble');
@@ -122,7 +138,7 @@ describe('asking Polar to activate a key', () => {
   it('has words for every refusal, naming how many browsers a key unlocks', () => {
     expect(REFUSED.unknown(POLAR)).toBe("Polar doesn't know this key. Check that it was copied whole.");
     expect(REFUSED.refused(POLAR)).toMatch(
-      /^Polar won't unlock with this key\. It is already in use in 3 browsers, its limit,/,
+      /^Polar won't unlock with this key\. It may already be in use in 3 browsers, its limit,/,
     );
     expect(REFUSED.refused({ ...POLAR, browsers: 1 })).toContain('in use in 1 browser, its limit');
     for (const w of Object.values(REFUSED)) expect(w(POLAR)).toMatch(/^[A-Z].*\.$/);
@@ -141,12 +157,27 @@ describe('asking Polar whether a kept key still holds', () => {
     });
   });
 
-  it('is gone only when Polar says so: a 404, or a 200 for another activation or not granted', async () => {
+  it('is gone only when Polar says so: its own 404, or a 200 that says the key is revoked or disabled', async () => {
     const v = (status: number, body: unknown = {}) => validate(POLAR, answering(status, body).f, 'K', 'a1');
-    expect(await v(404)).toBe('gone');
-    expect(await v(200, { status: 'granted', activation: { id: 'a2' } })).toBe('gone');
-    expect(await v(200, { status: 'granted', activation: null })).toBe('gone');
+    expect(await v(404, { error: 'ResourceNotFound', detail: 'License key does not exist.' })).toBe('gone');
     expect(await v(200, { status: 'revoked', activation: { id: 'a1' } })).toBe('gone');
+    expect(await v(200, { status: 'disabled' })).toBe('gone');
+    // A 200 that grants the key holds, with this activation or none named, which Polar may leave out.
+    expect(await v(200, { status: 'granted', activation: { id: 'a1' } })).toBe('good');
+    expect(await v(200, { status: 'granted', activation: null })).toBe('good');
+    expect(await v(200, { status: 'granted' })).toBe('good');
+  });
+
+  it('keeps the key when something other than Polar answers, or Polar answers in another shape', async () => {
+    const v = (status: number, body: unknown = {}) => validate(POLAR, answering(status, body).f, 'K', 'a1');
+    // A 404 from a proxy, or from an address written wrong, is not Polar's.
+    expect(await v(404)).toBe('unsure');
+    expect(await v(404, { detail: 'Not Found' })).toBe('unsure');
+    expect(await v(404, '"Not Found"')).toBe('unsure');
+    // Polar answers 404 for an activation that is not the key's: a 200 naming another is not Polar.
+    expect(await v(200, { status: 'granted', activation: { id: 'a2' } })).toBe('unsure');
+    expect(await v(200, {})).toBe('unsure');
+    expect(await v(200, { status: 'expired' })).toBe('unsure');
   });
 
   it('is unsure, and the key stays, whenever Polar cannot say', async () => {
@@ -159,6 +190,40 @@ describe('asking Polar whether a kept key still holds', () => {
     const garbled: Fetch = () =>
       Promise.resolve({ status: 200, json: () => Promise.reject(new SyntaxError('x')) });
     expect(await validate(POLAR, garbled, 'K', 'a1')).toBe('unsure');
+  });
+});
+
+describe('the time Polar is given to answer', () => {
+  it('is twenty seconds, after which the request is taken as unanswered and a late answer is not read', async () => {
+    expect(POLAR_WAIT_MS).toBe(20_000);
+    const timers: { fn: () => void; ms: number }[] = [];
+    let answer: (r: { status: number; json: () => Promise<unknown> }) => void = () => undefined;
+    const slow: Fetch = () => new Promise((r) => (answer = r));
+    const f = inTime(slow, POLAR_WAIT_MS, (fn, ms) => timers.push({ fn, ms }));
+    const asked = activate(POLAR, f, 'K', 'L');
+    expect(timers.map((t) => t.ms)).toEqual([20_000]);
+    timers[0].fn();
+    expect(await asked).toEqual({ ok: false, why: 'unreachable' });
+    // The answer that comes after changes nothing.
+    answer({ status: 200, json: () => Promise.resolve({ id: 'a1' }) });
+    expect(await asked).toEqual({ ok: false, why: 'unreachable' });
+    const checked = validate(POLAR, f, 'K', 'a1');
+    timers[1].fn();
+    expect(await checked).toBe('unsure');
+  });
+
+  it('changes nothing for an answer that comes in time', async () => {
+    const timers: (() => void)[] = [];
+    const f = inTime(answering(200, { id: 'a1' }).f, POLAR_WAIT_MS, (fn) => timers.push(fn));
+    expect(await activate(POLAR, f, 'K', 'L')).toEqual({ ok: true, id: 'a1' });
+    // The time runs out later, after the answer: nothing happens.
+    timers[0]();
+    const failing = inTime(
+      () => Promise.reject(new TypeError('Failed to fetch')),
+      1000,
+      () => undefined,
+    );
+    expect(await activate(POLAR, failing, 'K', 'L')).toEqual({ ok: false, why: 'unreachable' });
   });
 });
 
