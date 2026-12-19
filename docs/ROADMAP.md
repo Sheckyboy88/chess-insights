@@ -2,7 +2,7 @@
 
 The status board for the run-book in [PLAYBOOK.md](PLAYBOOK.md). Read it at the start of every session, after [CLAUDE.md](../CLAUDE.md) and the playbook.
 
-Last updated on 19 December 2026 by the career section, built at the owner's request and merged at the owner's word.
+Last updated on 19 December 2026 by the career section's follow-up, which sells the pass through Polar and is switched off.
 
 ## How to keep this file true
 
@@ -57,6 +57,7 @@ In the order the playbook runs them.
 | What | State | Pull request | Open questions |
 |---|---|---|---|
 | The career section: the career picture, fifteen records (three of them free), every streak, a calendar of days played, year by year, when you play, and a preview of the part a visitor would pay for. The owner asked on 16 December 2026 for free stats with the rest paid for, more records, and spectacular visuals. | merged | [#5](https://github.com/Sheckyboy88/chess-insights/pull/5) | Decision E: payments are off, and the paid part can only be previewed. |
+| Selling the pass through Polar, which the owner chose on 19 December 2026: the offer opens Polar's checkout, and the key it gives unlocks the paid part of every report in that browser. Built and switched off: a build holds none of it until payments are on. | in review | [#6](https://github.com/Sheckyboy88/chess-insights/pull/6) | It goes on only after the steps in "Before payments go on", below: the site off GitHub Pages (decision C), and Polar set up by the owner. |
 
 ### Step 14, at three checkpoints
 
@@ -78,7 +79,7 @@ The places where the playbook stops work until the owner answers. The full wordi
 | B | Art direction | Step 9b. It does not start until the owner picks one. | Not reached |
 | C | Hosting | The move in step 11. Prepare everything else meanwhile. | Not reached |
 | D | Stored summaries | Step 10, part 3 (instant share pages). Build the other parts of step 10 meanwhile. | Not reached |
-| E | Charging | Collecting any email address in step 12's demand test, and any billing. Also the career section's paid part, which is off until then. | Asked on 17 December 2026 |
+| E | Charging | Collecting any email address in step 12's demand test, and any billing. Also the career section's paid part, which is off until then. | Partly answered on 19 December 2026: the pass is sold through Polar, built and switched off. The rest waits |
 | F | Launch | Publishing. Step 13 only produces drafts. | Not reached |
 
 Record each answer here with its date, and add it to the decisions log in `CLAUDE.md`. For A, E and F, record only that the owner answered, the date, and whatever already ships on the site.
@@ -235,6 +236,18 @@ The career section's reviewers found the first two in what the page already did.
 - [ ] **A career with a month chess.com no longer has is never drawn.** The career section is drawn only from every game, and chess.com says a month it answers 410 for will never have data. The report says which months, and the section says how many. Records that stop at a missing month would let the rest be drawn. Fits: step 5. (`tests/unit/worker/host.test.ts`, "every game of the career, for the career section" › "are none for a career with months missing, which says what it lacks", and `tests/unit/ui/career-view.test.ts`, "says how many months have not loaded, and draws nothing of part of a career".)
 - [ ] **A tab opened before a release loses its career section.** At its next lookup it asks for the career script and worker that release had, which the deploy has removed. The section then says "Part of this page didn't download" and asks for a reload, and the report is all there. The loading worker can meet the same, which is why `src/main.ts` starts it as the page opens. Keeping the files of the release before for a while would end both. Fits: step 11, with the new host. (`tests/e2e/career.spec.ts`, "says so when its script does not arrive, and the report is all there", and the same for its worker, show what the visitor sees.)
 - [ ] **The career section's own styles go with its script.** Its stylesheet comes inside the script (`career.css?inline`), so when the script does not arrive, the heading and the sentence under it are drawn in the page's styles alone: the page's heading and error box, without the section's spacing. It reads well, but it is not the section's look. Fits: step 9b, which sets the site's styles. (The picture `career-missing` in a pull request's set shows it.)
+
+## Before payments go on
+
+Left by the career section's follow-up, which built the selling switched off. In this order:
+
+1. **Leave GitHub Pages.** Its terms rule out e-commerce, so nothing is sold from it. That is decision C and step 11.
+2. **Set Polar up.** The owner opens the account, as no session may: an organisation, payouts, a one-time product for the pass, a licence-key benefit on it (as many activations as the offer names browsers, buyers allowed to free their own, no expiry), and a checkout link. The price is the owner's, and stays out of this repository until payments go on.
+3. **Check Polar from the new home.** Polar's documentation calls its endpoints for licence keys safe for a public client and says nothing of CORS. Point a preview at the sandbox (`https://sandbox-api.polar.sh`, an organisation there, and a test key), activate a key and check it again from the site's new address. If a browser may not call them, a small proxy on the new host would.
+4. **Turn it on.** `src/config/payments.ts` gets a `Polar`: the API's address, the organisation's id, the checkout link, the price as the offer says it, and the number of browsers. The build then holds the selling code: the career section's script was 13,523 bytes compressed with it, of the 20,000 allowed, and its worker 11,721 of 12,500 (19 December 2026).
+5. **Change the tests that hold "payments off"**, on purpose and in the same pull request: in `tests/build/dist.test.ts`, "while payments are off, none of them holds the code that sells the pass", the storage test that says the career section keeps nothing, and the addresses each script holds; in `tests/characterisation/static.test.ts`, the addresses the site knows, which then include Polar's API; and in `tests/e2e/career.spec.ts`, "offers nothing to buy, in a build with payments off".
+6. **Say it where visitors read about privacy.** The footer says what the site keeps and sends. With payments on, it must say that a key pasted into the career section is sent to Polar and kept in the browser, and that Polar, which sells the pass, keeps what a buyer gives it at the checkout (rule 3).
+7. **Send buyers back.** Polar's checkout can send a buyer back to an address once they have paid. The tab they left has the box for a key waiting, so the report's own address will do.
 
 ## Notes for step 4
 

@@ -8,18 +8,23 @@
 // that was told to slow down, the report of a PGN file, the home page with Lichess chosen, and a
 // report in a browser that keeps nothing; and the career section, on its own, as every report has
 // it, in the preview of the lock, unlocked for a career on two sites, for a career with months
-// missing, and when its script does not arrive. `npm run screenshots` writes them again.
+// missing, and when its script does not arrive; and the pass sold through the stand-in for Polar,
+// in development, since a build sells nothing while payments are off: the offer, a key refused,
+// and the career unlocked. `npm run screenshots` writes them again.
 // They are a record for people to look at. What holds the two pages to the same pixels is
 // tests/e2e/parity.spec.ts, which compares them on every run.
 
 import { mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { Page } from '@playwright/test';
+import { MOCK_KEY } from '../../src/fixtures/mock-polar.ts';
 import { pgnFile } from './support/pgn.ts';
 import {
   capture,
+  DEV,
   expect,
   LICHESS_USERS,
+  LOOKS,
   lose,
   NEW,
   newerRelease,
@@ -141,6 +146,31 @@ for (const look of Object.keys(NAMES) as Look[]) {
     await page.keyboard.press('Enter');
     await expect(page.locator('.cr-full:not(.cr-locked)')).toBeVisible();
     await section(page, `career-open-${NAMES[look]}`);
+  });
+
+  // The pass sold through Polar, as development sells it through the stand-in. The development
+  // server is on this machine, and the browser's proxy stops anything else, so the visitor is a
+  // plain browser profile and not one of `visitor`'s, which answer for the build's origin.
+  test(`career section, sold through the stand-in for Polar, ${NAMES[look]}`, async ({ browser }) => {
+    const context = await browser.newContext({ ...LOOKS[look], deviceScaleFactor: scale(look) });
+    try {
+      const page = await context.newPage();
+      await page.goto(`${DEV}?u=${USERS[300]}&pass=polar`);
+      await reportShown(page);
+      await expect(page.locator('a#cr-buy')).toBeVisible();
+      await section(page, `career-polar-offer-${NAMES[look]}`);
+      await page.locator('#cr-have').click();
+      await page.locator('#cr-key-in').fill('SYNTHETIC-PASS-FULL');
+      await page.keyboard.press('Enter');
+      await expect(page.locator('#cr-key-msg')).toContainText("Polar won't unlock with this key.");
+      await section(page, `career-polar-refused-${NAMES[look]}`);
+      await page.locator('#cr-key-in').fill(MOCK_KEY);
+      await page.keyboard.press('Enter');
+      await expect(page.locator('.cr-kept')).toBeVisible();
+      await section(page, `career-polar-open-${NAMES[look]}`);
+    } finally {
+      await context.close();
+    }
   });
 
   // A career on two sites, unlocked: the records that compare ratings name their site.

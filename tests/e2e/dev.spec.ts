@@ -3,6 +3,7 @@
 // in this mode, so it is checked like the rest.
 
 import { test as base, expect, type Page, type Request } from '@playwright/test';
+import { activationOf, MOCK_KEY } from '../../src/fixtures/mock-polar.ts';
 import { FIXTURES } from '../../src/fixtures/standard.ts';
 import { DEV } from './support/address.ts';
 import { DB, putStored, storeEntries } from './support/site.ts';
@@ -43,6 +44,12 @@ const test = base.extend<{ seen: Seen }>({
 
 const mock = (seen: Seen): string[] => seen.here.filter((p) => p.startsWith('/mock-api/'));
 const mockLichess = (seen: Seen): string[] => seen.here.filter((p) => p.startsWith('/mock-lichess/'));
+/** What was asked of the stand-in for Polar, without its own address. */
+const polar = (seen: Seen): string[] =>
+  seen.here.filter((p) => p.startsWith('/mock-polar/')).map((p) => p.slice('/mock-polar'.length));
+/** The career section, once its picture is drawn to the last square. */
+const careerOn = (page: Page): Promise<void> =>
+  expect(page.locator('#cr-c')).toHaveAttribute('data-drawn', '1', { timeout: 30_000 });
 /** The report, once every game is in: the line above it, which says how far loading has got, has gone. */
 const reportOn = async (page: Page): Promise<void> => {
   await expect(page.locator('#report')).toBeVisible({ timeout: 90_000 });
@@ -254,4 +261,104 @@ test('a Lichess stream cut off half way through a game is picked up where it sto
   expect(new URL(exports[0], DEV).searchParams.has('until')).toBe(false);
   expect(new URL(exports[1], DEV).searchParams.has('until')).toBe(true);
   expect(seen.errors).toEqual([]);
+});
+
+// Payments are off, and a build holds none of the code that sells the pass (tests/build/). In
+// development `pass=polar` sells it through the stand-in for Polar on the development server
+// (src/fixtures/mock-polar.ts), so the whole way through is tried before it is turned on.
+test.describe('the pass, sold through the stand-in for Polar', () => {
+  const report = `${DEV}?u=${FIXTURES[300].user}&pass=polar`;
+
+  test('the offer opens the checkout in a tab of its own, its key unlocks the career, and the browser keeps it', async ({
+    page,
+    context,
+    seen,
+  }) => {
+    test.setTimeout(180_000);
+    await page.goto(report);
+    await reportOn(page);
+    await careerOn(page);
+    await expect(page.locator('.cr-full.cr-locked')).toBeVisible();
+    const offer = page.locator('a#cr-buy');
+    // The stand-in's price is a placeholder.
+    await expect(offer).toHaveText('Unlock the full career, $X');
+    await expect(offer).toHaveAttribute('href', '/mock-polar/checkout');
+    await expect(offer).toHaveAttribute('target', '_blank');
+    await expect(page.locator('.cr-pass-note')).toHaveText(
+      'One payment, through Polar, which then gives you a key. One key unlocks every report, in up to 3 browsers.',
+    );
+    // The checkout opens in a new tab, and the box for a key takes the offer's place.
+    const [checkout] = await Promise.all([context.waitForEvent('page'), offer.click()]);
+    await expect(checkout.locator('#key')).toHaveText(MOCK_KEY);
+    await checkout.close();
+    await expect(page.locator('#cr-key-in')).toBeFocused();
+    await expect(page.locator('#cr-key-in')).toHaveValue('');
+    await expect(page.locator('#cr-key .cr-pass-note')).toHaveText(
+      'The key is sent to Polar to be checked, and kept in this browser.',
+    );
+    await page.locator('#cr-key-in').fill(MOCK_KEY);
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.cr-full:not(.cr-locked)')).toBeVisible();
+    await expect(page.locator('#cr-full-h')).toBeFocused();
+    await expect(page.locator('.cr-kept')).toHaveText('Unlocked with your key, which this browser keeps.');
+    await expect(page.locator('.cr-wall .cr-rec')).toHaveCount(12);
+    expect(polar(seen)).toEqual(['/checkout', '/v1/customer-portal/license-keys/activate']);
+    const kept = JSON.parse(
+      (await page.evaluate(() => localStorage.getItem('ci-pass'))) ?? 'null',
+    ) as unknown;
+    expect(kept).toMatchObject({ v: 1, key: MOCK_KEY, activation: activationOf(MOCK_KEY) });
+    // Loaded again, the career is open at once, and Polar is asked nothing for a day.
+    await page.reload();
+    await reportOn(page);
+    await careerOn(page);
+    await expect(page.locator('.cr-full:not(.cr-locked)')).toBeVisible();
+    await expect(page.locator('.cr-kept')).toBeVisible();
+    expect(polar(seen)).toHaveLength(2);
+    expect(seen.errors).toEqual([]);
+  });
+
+  test('a key Polar refuses is said in the box, and a key it no longer accepts, checked a day later, locks the career again', async ({
+    page,
+    seen,
+  }) => {
+    test.setTimeout(180_000);
+    // A key this browser kept two days ago, since refunded.
+    const refunded = 'SYNTHETIC-PASS-REFUNDED';
+    await page.goto(DEV);
+    await page.evaluate(
+      ([key, activation]) =>
+        localStorage.setItem(
+          'ci-pass',
+          JSON.stringify({ v: 1, key, activation, checked: Date.now() - 2 * 86_400_000 }),
+        ),
+      [refunded, activationOf(refunded)],
+    );
+    await page.goto(report);
+    await reportOn(page);
+    await expect(page.locator('#cr-key-msg')).toHaveText(
+      'Polar no longer accepts the key this browser kept, so the full career is locked again. It may have been refunded, or this browser freed at Polar.',
+    );
+    await expect(page.locator('.cr-full.cr-locked')).toBeVisible();
+    await careerOn(page);
+    expect(await page.evaluate(() => localStorage.getItem('ci-pass'))).toBeNull();
+    expect(polar(seen)).toEqual(['/v1/customer-portal/license-keys/validate']);
+    // A key in use in as many browsers as it allows is refused, and nothing is kept.
+    await page.locator('#cr-key-in').fill('SYNTHETIC-PASS-FULL');
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#cr-key-msg')).toHaveText(
+      "Polar won't unlock with this key. It is already in use in 3 browsers, its limit, or it has been refunded or disabled. A browser can be freed in Polar's customer portal.",
+    );
+    await expect(page.locator('#cr-key-in')).toBeFocused();
+    await expect(page.locator('.cr-full.cr-locked')).toBeVisible();
+    expect(await page.evaluate(() => localStorage.getItem('ci-pass'))).toBeNull();
+    expect(polar(seen)).toEqual([
+      '/v1/customer-portal/license-keys/validate',
+      '/v1/customer-portal/license-keys/activate',
+    ]);
+    // Chromium writes every answer that is not ok into the console, and these two are the only ones.
+    expect(seen.errors).toEqual([
+      'Failed to load resource: the server responded with a status of 404 (Not Found)',
+      'Failed to load resource: the server responded with a status of 403 (Forbidden)',
+    ]);
+  });
 });

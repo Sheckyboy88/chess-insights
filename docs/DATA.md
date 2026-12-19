@@ -165,6 +165,20 @@ A file is read in this browser and never sent anywhere (`src/data/pgn-upload.ts`
 
 **A reading that stops.** A file read for a report of its own is the lookup, and stops with it. A file added to a report is read beside that report's lookup, under an id of its own, and the report goes on as it was; closing the form that adds it, or any new lookup, stops it. Either way, a reading that is stopped takes away what it kept of a file that is new, and leaves a file kept before as it was.
 
+## Polar
+
+Polar sells the pass that unlocks the whole career section, once payments are on (`src/config/payments.ts`). They are off, and while they are off a build holds none of this: the live site sends Polar nothing and keeps no key. Development sells through a stand-in for Polar (`src/fixtures/mock-polar.ts`) when a report's address asks for it (`pass=polar`), and never asks Polar itself unless `LIVE_API=1`. Written on 19 December 2026 from Polar's documentation, without sending Polar a request: this project's machines cannot reach it.
+
+**What its documentation says.** A product's licence-key benefit gives each buyer a key, which the buyer finds in Polar's customer portal once they have paid. The benefit sets how many activations a key allows, whether a buyer may free one in the customer portal, and whether the key expires. Three endpoints are made to be called from a public client, with no secret: [activate](https://polar.sh/docs/api-reference/customer-portal/license-keys/activate), [validate](https://polar.sh/docs/api-reference/customer-portal/license-keys/validate) and deactivate, each a `POST` under `/v1/customer-portal/license-keys/`, at `https://api.polar.sh` or at the sandbox, Polar's copy for tests, `https://sandbox-api.polar.sh`. Activating takes the key, the organisation's id and a label, and answers with the activation, whose `id` is kept; 403 when the key has reached its limit or is no longer granted, 404 when there is no such key. Validating takes the key and the organisation's id, and an activation's id, and answers 404 when the key is refunded, disabled or expired, or the activation is not the key's. [The licence-key benefit](https://polar.sh/docs/features/benefits/license-keys) describes the settings.
+
+**How the site uses it.** `src/ui/career/polar.ts` makes the requests and `src/ui/career/sale.ts` decides when.
+
+- A key pasted into the box is activated once, with a label naming the browser and the day ("Firefox on Android, Dec 19, 2026", `label` in `polar.ts`), which the customer portal shows the buyer among the key's activations. One request, and none again while it is answered, however often "Unlock" is pressed.
+- Polar's refusals are said in the box, each in its own words: a key Polar does not know (404, or 422 for something that cannot be a key), one at its limit or no longer granted (403), a request for a pause (429), trouble at Polar (anything else), and no answer at all.
+- A kept key is asked about again at most once a day, and when Polar could not say, not for another 10 minutes. Only a 404 locks the career again, and a 200 for another activation, which Polar's documentation says is a 404 too. Any other answer leaves the key in place, so a buyer is never locked out because Polar could not be asked. Before it acts on an answer, the page reads the key kept again, and judges only the key it asked about: another tab may have kept another meanwhile.
+- Every request is sent with no cookies, no referrer and `cache: 'no-store'`, and with nothing about the visitor's games. The checkout is Polar's page, opened by a link in a new tab.
+- Deactivating is not used: a buyer frees a browser in Polar's customer portal, which the page's refusal points to.
+
 ## What is kept of each game
 
 Two objects for each game, kept apart so that drawing a report reads only the smaller one (`src/core/types.ts`, made in `src/core/record.ts`):
@@ -222,6 +236,7 @@ The rest of what the browser keeps:
 | localStorage | `ci-careers` | The last eight reports: the query that opens each one, and its label |
 | localStorage | `ci-users` | The page before step 3's list of chess.com usernames. Read once, to begin `ci-careers` when it does not exist, and left as it is |
 | localStorage | `ci-gone` | The loader workers of pages that went for good in the last 15 seconds (closed, reloaded, or left and not kept in the back-forward cache), so that a reload can take their turn to ask a site at once |
+| localStorage | `ci-pass` | Once payments are on, and never while they are off: the key a visitor unlocked the career with, its activation's id at Polar, and when Polar last said the key holds (`{ v: 1, key, activation, checked }`, `readKept` in `src/ui/career/pass.ts`). Removed when Polar no longer accepts the key |
 | sessionStorage | `ci-lichess-pkce` | A Lichess sign-in in progress: the verifier, the state, the report to open, the redirect address and the client id. Removed when the visitor comes back |
 | sessionStorage | `ci-lichess-token` | The Lichess token and the account it was signed in for, while that account's download uses it |
 
@@ -279,6 +294,12 @@ Lichess
 - Whether Lichess sends `Retry-After`, and exposes it to a page (`Access-Control-Expose-Headers`), and how much longer than a minute "some limits" need.
 - The rate the stream runs at. The documented rates are ceilings.
 - What Lichess answers for an unknown user and a closed account. The site expects 404, and a profile with `disabled`.
+
+Polar
+
+- Whether Polar's endpoints for licence keys answer a page on another origin: the documentation calls them safe for a public client, and says nothing of CORS. The page sends JSON, which brings a preflight. The sandbox can show it before payments go on, from the site's new home.
+- That the answers are as the documentation describes them, which the stand-in follows: the activation's `id`, the 403 at the limit, the 404 for a refunded key, and a validation's `activation`.
+- Whether Polar asks a client to wait with 429, and for how long.
 
 Browsers
 
