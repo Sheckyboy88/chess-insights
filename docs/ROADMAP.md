@@ -2,7 +2,7 @@
 
 The status board for the run-book in [PLAYBOOK.md](PLAYBOOK.md). Read it at the start of every session, after [CLAUDE.md](../CLAUDE.md) and the playbook.
 
-Last updated on 17 December 2026 by the career section, built at the owner's request.
+Last updated on 19 December 2026 by the career section, built at the owner's request and merged at the owner's word.
 
 ## How to keep this file true
 
@@ -56,7 +56,7 @@ In the order the playbook runs them.
 
 | What | State | Pull request | Open questions |
 |---|---|---|---|
-| The career section: the career picture, fifteen records (three of them free), every streak, a calendar of days played, year by year, when you play, and a preview of the part a visitor would pay for. The owner asked on 16 December 2026 for free stats with the rest paid for, more records, and spectacular visuals. | in review | [#5](https://github.com/Sheckyboy88/chess-insights/pull/5) | Decision E: payments are off, and the paid part can only be previewed. |
+| The career section: the career picture, fifteen records (three of them free), every streak, a calendar of days played, year by year, when you play, and a preview of the part a visitor would pay for. The owner asked on 16 December 2026 for free stats with the rest paid for, more records, and spectacular visuals. | merged | [#5](https://github.com/Sheckyboy88/chess-insights/pull/5) | Decision E: payments are off, and the paid part can only be previewed. |
 
 ### Step 14, at three checkpoints
 
