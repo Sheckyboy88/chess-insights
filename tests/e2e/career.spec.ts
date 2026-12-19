@@ -240,6 +240,22 @@ test.describe('the preview of the lock', () => {
   });
 });
 
+test('offers nothing to buy, in a build with payments off, whatever the address asks for', async ({
+  visitor,
+}) => {
+  const { page, net } = await visitor();
+  // Development sells through a stand-in for Polar when the address asks (`pass=polar`). A build
+  // holds none of that code until payments are on (src/config/payments.ts).
+  await page.goto(`${NEW}?sample&pass=polar`);
+  await expect(page.locator('#report')).toBeVisible({ timeout: 60_000 });
+  await drawn(page);
+  await expect(page.locator('.cr-free .cr-rec')).toHaveCount(3);
+  await expect(page.locator('.cr-full')).toHaveCount(0);
+  await expect(page.locator('#cr-buy')).toHaveCount(0);
+  expect(await page.evaluate(() => localStorage.getItem('ci-pass'))).toBeNull();
+  expect(net.sent).toEqual([]);
+});
+
 test('draws in the colours of the dark scheme in the dark', async ({ visitor }) => {
   const { page } = await visitor({ look: 'dark' });
   await openReport(page, NEW, USERS[300]);

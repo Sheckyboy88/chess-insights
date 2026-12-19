@@ -8,6 +8,7 @@ import { gzipSync } from 'node:zlib';
 import { JSDOM } from 'jsdom';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
+import { PAYMENTS } from '../../src/config/payments.ts';
 import { fillPage } from '../../tools/page.ts';
 import { sha256 } from '../support/legacy.ts';
 
@@ -96,7 +97,7 @@ describe('the files', () => {
       // __vitePreload is not development code: see the test of how the page fetches the career section.
       const text = f === MAIN ? read(f).replace(/__vitePreload/g, '') : read(f);
       expect(text, f).not.toMatch(
-        /sourceMappingURL|mock-api|mock-lichess|localhost:8000|import\.meta\.env|__vite/,
+        /sourceMappingURL|mock-api|mock-lichess|mock-polar|localhost:8000|import\.meta\.env|__vite/,
       );
     }
   });
@@ -221,9 +222,22 @@ describe('what the scripts can reach', () => {
     expect(calls(MAIN, /indexedDB/g)).toBe(0);
     expect(calls(SAMPLE, /indexedDB|localStorage/g)).toBe(0);
     expect(calls(LOADER, /localStorage/g)).toBe(0);
-    // The career section keeps nothing: an unlocked preview lasts until the page is reloaded.
+    // The career section keeps nothing: an unlocked preview lasts until the page is reloaded. A
+    // build that sells the pass keeps its key in localStorage (the next test).
     for (const f of [CAREER, CAREER_WORKER])
       expect(calls(f, /indexedDB|localStorage|sessionStorage|document\.cookie/g), f).toBe(0);
+  });
+
+  it('while payments are off, none of them holds the code that sells the pass', () => {
+    // A build sells only once src/config/payments.ts names a payment service, and until then it
+    // leaves the selling code out (VITE_SELLS in vite.config.ts): nothing that asks Polar about a
+    // key, keeps one, or names the stand-in for Polar. Turning payments on changes this test, and
+    // the two above, on purpose: the section then asks Polar and keeps a key in localStorage.
+    expect(PAYMENTS.provider).toBe('none');
+    for (const f of [...SCRIPTS, STYLES, 'index.html']) {
+      expect(read(f), f).not.toMatch(/polar|license-keys/i);
+      expect(read(f), f).not.toMatch(/ci-pass|SYNTHETIC-PASS|cr-buy"[^>]*href/);
+    }
   });
 
   it('the page starts workers and the engine from files of the site only', () => {

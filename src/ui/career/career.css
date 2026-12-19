@@ -614,6 +614,26 @@
   color: #fff;
   min-height: 44px;
 }
+/* The checkout is a link, drawn as the offer's button. */
+.cr-pass a.btn {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+.cr-pass a.cr-link {
+  display: inline-flex;
+  align-items: center;
+}
+/* Held while a key is checked: aria-disabled, so that the keyboard can stay on it. */
+.cr-pass button[aria-disabled='true'] {
+  opacity: 0.55;
+  cursor: default;
+}
+.cr-kept {
+  margin: 12px 0 0;
+  font-size: 14px;
+  color: var(--mute);
+}
 .cr-pass-note {
   margin: 0;
   font-size: 14px;

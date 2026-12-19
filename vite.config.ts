@@ -1,7 +1,9 @@
 import { execSync } from 'node:child_process';
 import { build, defineConfig, type Plugin } from 'vite';
+import { PAYMENTS } from './src/config/payments.ts';
 import type * as DevServer from './src/fixtures/dev-server.ts';
-import { apiBase, lichessBase, MOCK_API, MOCK_LICHESS } from './tools/dev-api.ts';
+import type * as MockPolar from './src/fixtures/mock-polar.ts';
+import { apiBase, lichessBase, MOCK_API, MOCK_LICHESS, MOCK_POLAR } from './tools/dev-api.ts';
 import { fillPage } from './tools/page.ts';
 
 /**
@@ -189,6 +191,44 @@ function mockLichessServer(): Plugin {
 }
 
 /**
+ * The development server answers for Polar's API from src/fixtures/mock-polar.ts, at /mock-polar:
+ * activating and checking a pass key, and a page in place of Polar's checkout. A report opened
+ * with `pass=polar` in development sells the pass through it.
+ */
+function mockPolarServer(): Plugin {
+  return {
+    name: 'chess-insights:mock-polar',
+    apply: 'serve',
+    configureServer(server) {
+      server.middlewares.use(MOCK_POLAR, (req, res) => {
+        void (async () => {
+          const { mockPolar } = (await server.ssrLoadModule(
+            '/src/fixtures/mock-polar.ts',
+          )) as typeof MockPolar;
+          const chunks: Buffer[] = [];
+          for await (const c of req) chunks.push(c as Buffer);
+          const r = mockPolar({
+            method: req.method ?? 'GET',
+            path: (req.url ?? '/').split('?')[0],
+            body: Buffer.concat(chunks).toString('utf8'),
+          });
+          if (r === 'network') {
+            req.socket.destroy();
+            return;
+          }
+          res.statusCode = r.status;
+          for (const [k, v] of Object.entries(r.headers)) res.setHeader(k, v);
+          res.end(r.body);
+        })().catch((e: unknown) => {
+          res.statusCode = 500;
+          res.end(String(e));
+        });
+      });
+    },
+  };
+}
+
+/**
  * Vite wraps every import() in a helper, `__vitePreload`, that first fetches the stylesheets and
  * shared scripts the imported file needs. The career section needs neither: it carries its
  * stylesheet inside its script and shares only the page's own script, which is already there.
@@ -235,12 +275,17 @@ export default defineConfig(({ command }) => ({
     versionStamp(),
     mockApiServer(),
     mockLichessServer(),
+    mockPolarServer(),
   ],
   define: {
     // `npm run dev` talks to the mock API. LIVE_API=1 points it at chess.com, for use on a personal machine only.
     'import.meta.env.VITE_API_BASE': JSON.stringify(apiBase(command, process.env.LIVE_API)),
     // And to the stand-in for Lichess, under the same rule.
     'import.meta.env.VITE_LICHESS_BASE': JSON.stringify(lichessBase(command, process.env.LIVE_API)),
+    // Whether the build can sell the pass. While payments are off (src/config/payments.ts), a
+    // release build holds none of the code that sells: it is cut out behind this. Development
+    // keeps it, so that `pass=polar` can sell through the stand-in for Polar.
+    'import.meta.env.VITE_SELLS': JSON.stringify(command === 'serve' || PAYMENTS.provider !== 'none'),
   },
   build: {
     outDir: 'dist',

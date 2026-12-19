@@ -16,7 +16,7 @@
 // every visit fetches.
 
 import styles from './career.css?inline';
-import { PAYMENTS } from '../../config/payments.ts';
+import { PAYMENTS, type Payments } from '../../config/payments.ts';
 import type { RatingStats } from '../../core/types.ts';
 import { N } from '../../core/format.ts';
 import type { FromWorker, Lack } from '../../data/protocol.ts';
@@ -27,9 +27,13 @@ import { more, patch, type Rest } from '../patch.ts';
 import { CAREER_MISSING_HTML } from '../status-html.ts';
 import { streakChart } from './charts.ts';
 import type { CareerData } from './data.ts';
-import { compose, passMode } from './pass.ts';
+import { devPayments } from '../../fixtures/mock-polar.ts';
+import type { Sell } from './html.ts';
+import { compose, passMode, PASS_KEY, type PassMode, type Store } from './pass.ts';
 import { draw, hit, layout, step, type Ctx, type Layout } from './picture.ts';
+import { inTime, POLAR_WAIT_MS, type Fetch } from './polar.ts';
 import { noteOf, type FromCareer, type ToCareer } from './protocol.ts';
+import { makeSale, type Sale, type SaleEnv } from './sale.ts';
 
 /** The answer of the worker that loads games to `career` (src/data/protocol.ts). */
 export type CareerGames = Extract<FromWorker, { type: 'career' }>;
@@ -55,7 +59,24 @@ export interface SectionEnv {
   onResize: (fn: () => void) => void;
   /** Starts the section's worker. Left out, the page starts the one built from career.worker.ts. Tests give their own. */
   careerWorker?: () => WorkerLike<ToCareer, FromCareer>;
+  /** How the pass is sold. Left out, as src/config/payments.ts says, or in development through the stand-in for Polar when the address asks (`pass=polar`). */
+  payments?: Payments;
+  /** What asks Polar about a key. Left out, the page's own fetch. */
+  fetch?: Fetch;
+  /** localStorage, where a key is kept: a function, because touching it can throw where storage is blocked. Left out, the page's own. */
+  storage?: () => Store | null;
+  /** Calls back when another tab changes a value in localStorage, with its key. Left out, the page's storage event. */
+  onStorage?: (fn: (key: string | null) => void) => void;
+  /** The visitor's clock (ms). Left out, Date.now. */
+  now?: () => number;
 }
+
+/** How the pass is sold for the report showing: what the tests give, or what payments.ts says, or what development makes of it. */
+const paymentsFor = (env: SectionEnv): Payments =>
+  env.payments ??
+  (import.meta.env.DEV
+    ? devPayments(PAYMENTS, env.location.search, !!import.meta.env.VITE_API_BASE)
+    : PAYMENTS);
 
 // The development server serves a worker as the modules it is written in, and only a module
 // worker can import those. The build bundles the worker into one classic script, which every
@@ -69,6 +90,57 @@ const careerWorker = (): WorkerLike<ToCareer, FromCareer> =>
         ToCareer,
         FromCareer
       >);
+
+/**
+ * The sale, with what it needs of the page. Only a build that sells calls this, so a build that
+ * does not leaves it, and everything it calls, out.
+ */
+function saleFor(
+  env: SectionEnv,
+  win: Window & typeof globalThis,
+  view: Pick<SaleEnv, 'redraw' | 'say'> & { changed: () => void },
+): Sale {
+  let store: Store | null = null;
+  try {
+    store = env.storage ? env.storage() : win.localStorage;
+  } catch {
+    // The browser refuses localStorage: a key unlocks the page until it goes.
+  }
+  const sale = makeSale({
+    payments: () => paymentsFor(env),
+    // The page's own fetch, called as itself, so that a test of the build counts it.
+    fetch: inTime(env.fetch ?? ((url, init) => fetch(url, init)), POLAR_WAIT_MS, env.setTimeout),
+    store,
+    now: env.now ?? Date.now,
+    userAgent: win.navigator.userAgent,
+    redraw: view.redraw,
+    say: view.say,
+  });
+  // A key kept or forgotten in another tab unlocks or locks this one too. Another tab's daily
+  // check rewrites the key too, and that changes nothing here, so nothing is drawn again.
+  const heard = (key: string | null): void => {
+    if (key !== PASS_KEY && key !== null) return;
+    const was = sale.unlocked();
+    sale.changed();
+    if (sale.polar() && sale.unlocked() !== was) view.changed();
+  };
+  if (env.onStorage) env.onStorage(heard);
+  else win.addEventListener('storage', (e) => heard(e.key));
+  return sale;
+}
+
+/** Hold a button while Polar is asked, or let it go: marked, and left where the keyboard can stay on it. */
+function hold(b: Element, busy: boolean): void {
+  if (busy) b.setAttribute('aria-disabled', 'true');
+  else b.removeAttribute('aria-disabled');
+}
+
+/** Whether the keyboard is where a visitor waits for Polar: in the box for a key, or nowhere. */
+function waiting(box: HTMLElement): boolean {
+  const doc = box.ownerDocument;
+  const at = doc.activeElement;
+  return !at || at === doc.body || !!box.querySelector('#cr-key')?.contains(at);
+}
 
 /** The section of each page, made the first time the page draws a report, with its worker. */
 const sections = new WeakMap<Document, Section>();
@@ -160,6 +232,21 @@ class Section {
   private laying = 0;
   /** An element to put the keyboard on once it is in the page. */
   private focusNext = '';
+  /** Selling the pass, in a build that sells (`VITE_SELLS`), else null. */
+  private readonly sale: Sale | null;
+  /**
+   * What the box for a key says, through every drawing of it (the section's worker writes it
+   * empty), and whether its button waits for Polar.
+   */
+  private words = '';
+  private busy = false;
+  /** Said while the career was away: the next career comes with the box for a key, which says it. */
+  private unseen = false;
+  /** The box's live region that holds its words, and the last one that came, which is written a moment later. */
+  private wrote: Element | null = null;
+  private soon: Element | null = null;
+  /** The report Unlock was last pressed in (`gen`): Polar's answer moves the keyboard only while it shows. */
+  private unlockGen = -1;
 
   constructor(box: HTMLElement, env: SectionEnv, worker: Connect<ToCareer, FromCareer>) {
     this.box = box;
@@ -191,6 +278,25 @@ class Section {
     else (scheme as { addListener?: (f: () => void) => void } | undefined)?.addListener?.(repaint);
     void doc.fonts?.ready.then(() => this.paint());
     env.onResize(() => this.resize());
+    // Made only in a build that sells: a build that does not holds none of the code (`VITE_SELLS`).
+    this.sale = import.meta.env.VITE_SELLS
+      ? saleFor(env, this.win, {
+          redraw: (step, focus) => {
+            this.stepNow = step;
+            // With no career on the page, the visitor has moved on: the keyboard stays where it is.
+            if (!this.d) return;
+            // It stays too once another report has come, or once it has left the box for a key:
+            // Polar's answer moves it only from where the visitor waits, on the report Unlock was
+            // pressed in.
+            if (focus && this.gen === this.unlockGen && waiting(this.box)) this.focusNext = focus;
+            this.draw();
+          },
+          say: (words, busy) => this.say(words, busy),
+          changed: () => {
+            if (this.d) this.draw();
+          },
+        })
+      : null;
     // Started now, with the first report, so that its file has arrived by the time loading ends.
     this.send = worker(
       (m) => this.heard(m),
@@ -208,7 +314,7 @@ class Section {
     }
     // The worker writes the part the pass unlocks, open and locked, only for a visitor who can see
     // it. Which of them shows is decided when it is drawn.
-    const pass = passMode(PAYMENTS, this.env.location.search, unlocked);
+    const pass = this.mode();
     r.games().then(
       (a) => {
         // A newer report has come, or the lookup has been replaced: the newer one asks for itself.
@@ -227,6 +333,7 @@ class Section {
           site: r.rating?.site ?? null,
           paid: pass.mode !== 'off',
           preview: pass.preview,
+          sell: pass.sell,
           sample: !!a.sample,
         });
       },
@@ -275,7 +382,9 @@ class Section {
 
   private render(d: CareerData, id: number): void {
     this.fresh = id !== this.id;
-    if (this.fresh) this.stepNow = 'offer';
+    // A new lookup starts at the offer, unless Polar answered while the career was away: the box
+    // for a key then comes back and says what.
+    if (this.fresh && !(import.meta.env.VITE_SELLS && this.unseen)) this.stepNow = 'offer';
     this.d = d;
     this.id = id;
     this.forget();
@@ -289,8 +398,37 @@ class Section {
     this.pinned = false;
     this.tipAt = -1;
     this.pictured = false;
-    const pass = passMode(PAYMENTS, this.env.location.search, unlocked);
-    this.write(compose(this.d!, pass.mode, this.stepNow));
+    const pass = this.mode();
+    const sold = import.meta.env.VITE_SELLS && !!pass.sell;
+    this.write(compose(this.d!, pass.mode, this.stepNow, sold ? this.sale!.keptLine() : ''));
+    if (sold) this.sale!.check();
+  }
+
+  /** Whether the part the pass unlocks shows, locked or open, and how it is sold when it is. */
+  private mode(): { mode: PassMode; preview: boolean; sell: Sell | null } {
+    const p = import.meta.env.VITE_SELLS && this.sale?.polar();
+    if (p)
+      return {
+        mode: this.sale!.unlocked() ? 'open' : 'locked',
+        preview: false,
+        sell: { price: p.price, checkout: p.checkout, browsers: p.browsers },
+      };
+    return { ...passMode(paymentsFor(this.env), this.env.location.search, unlocked), sell: null };
+  }
+
+  /**
+   * Say how a key went in the box for it, now or once the box is in the page, and hold its button
+   * while Polar is asked. The button is held with aria-disabled and not disabled, which would take
+   * the keyboard off it: pressed again, it says Polar is still being asked.
+   */
+  private say(words: string, busy: boolean): void {
+    this.words = words;
+    this.busy = busy;
+    const msg = this.$('#cr-key-msg');
+    this.unseen = !msg && !!words && !this.d;
+    if (msg) msg.textContent = words;
+    const b = this.$('#cr-key button[type="submit"]');
+    if (b) hold(b, busy);
   }
 
   private $<T extends Element = HTMLElement>(sel: string): T | null {
@@ -316,7 +454,7 @@ class Section {
       h?.setAttribute('tabindex', '-1');
       h?.focus();
     }
-    if (this.unlaid.length) this.env.setTimeout(() => this.lay(mine), 0);
+    this.next(mine);
   }
 
   /** Put the next piece in place, and have the browser lay it out in this task. */
@@ -325,7 +463,16 @@ class Section {
     this.unlaid = more(this.unlaid, PIECE);
     this.box.getBoundingClientRect();
     this.placed();
+    this.next(mine);
+  }
+
+  /**
+   * Ask for the next piece, or, with every piece in place, forget an element the keyboard was to
+   * go to that the drawing did not bring: a later drawing that brings it was not asked to.
+   */
+  private next(mine: number): void {
     if (this.unlaid.length) this.env.setTimeout(() => this.lay(mine), 0);
+    else this.focusNext = '';
   }
 
   /** A piece has gone in: draw what came with it, mark the record shown, and put the keyboard where it was asked for. */
@@ -344,6 +491,26 @@ class Section {
     if (to) {
       this.focusNext = '';
       to.focus();
+    }
+    if (import.meta.env.VITE_SELLS) {
+      const msg = this.$('#cr-key-msg');
+      if (msg) {
+        this.unseen = false;
+        if (msg === this.wrote) {
+          // The same box, drawn again: the worker writes it empty, so its words go back at once.
+          if (msg.textContent !== this.words) msg.textContent = this.words;
+        } else if (msg !== this.soon) {
+          // A box that has just come, with its live region. Written in the task that put it in
+          // the page, a screen reader may not say it, so its words are written a moment later.
+          this.soon = msg;
+          this.env.setTimeout(() => {
+            this.wrote = msg;
+            if (msg.textContent !== this.words) msg.textContent = this.words;
+          }, 100);
+        }
+      }
+      const b = this.busy && this.$('#cr-key button[type="submit"]');
+      if (b) hold(b, true);
     }
   }
 
@@ -556,6 +723,13 @@ class Section {
       else this.unplace();
       return;
     }
+    if (import.meta.env.VITE_SELLS && this.stepNow === 'offer' && t.closest('a#cr-buy')) {
+      // The checkout opens in a new tab as the link's own action, which a link taken out of the
+      // page would not take. The box for a key takes the offer's place after it, ready for when
+      // the buyer comes back with one.
+      this.env.setTimeout(() => this.toKey(), 0);
+      return;
+    }
     const b = t.closest('button');
     // A note the mouse put up, pressed anywhere: it stays, with its buttons, as a tap would leave it.
     if (!b && !this.pinned && this.tipAt >= 0 && t.closest('#cr-tip')) {
@@ -582,11 +756,18 @@ class Section {
       const gone = !!b.closest('#cr-hl');
       this.toggle(b.dataset.show === this.pressed ? '' : b.dataset.show);
       if (gone) this.$('#cr-c')?.focus();
-    } else if (b.id === 'cr-buy' || b.id === 'cr-have') {
-      this.stepNow = 'key';
-      this.focusNext = '#cr-key-in';
-      this.draw();
-    }
+    } else if (b.id === 'cr-buy' || b.id === 'cr-have') this.toKey();
+  }
+
+  /** From the offer to the box for a key. */
+  private toKey(): void {
+    if (!this.d) return;
+    this.stepNow = 'key';
+    this.focusNext = '#cr-key-in';
+    // The box opens empty, unless Polar is still being asked about a key: what came back while
+    // the offer showed was about a key pasted on another report.
+    if (import.meta.env.VITE_SELLS && !this.busy) this.words = '';
+    this.draw();
   }
 
   /** Show one record on the picture, or every game again with ''. */
@@ -633,13 +814,19 @@ class Section {
     if ((e.target as Element).id !== 'cr-key') return;
     e.preventDefault();
     const key = this.$<HTMLInputElement>('#cr-key-in')?.value.trim() ?? '';
-    const msg = this.$('#cr-key-msg');
-    if (!key) {
-      if (msg) msg.textContent = 'Paste the key from your receipt first.';
-      return;
+    if (!key)
+      return this.say(
+        import.meta.env.VITE_SELLS && this.sale?.polar()
+          ? 'Paste the key Polar gave you first.'
+          : 'Paste the key from your receipt first.',
+        this.busy,
+      );
+    if (import.meta.env.VITE_SELLS && this.sale?.polar()) {
+      this.unlockGen = this.gen;
+      return this.sale.submit(key);
     }
-    // Only the preview can be unlocked so far: payments are off (src/config/payments.ts).
-    if (this.d && passMode(PAYMENTS, this.env.location.search, false).preview) {
+    // With payments off, only the preview can be unlocked (src/config/payments.ts).
+    if (this.d && passMode(paymentsFor(this.env), this.env.location.search, false).preview) {
       unlocked = true;
       this.focusNext = '#cr-full-h';
       this.draw();

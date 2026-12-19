@@ -21,3 +21,6 @@ export const MOCK_LICHESS = '/mock-lichess';
 /** The address written into a page as Lichess's. Empty means lichess.org, under the same rule as `apiBase`. */
 export const lichessBase = (command: 'serve' | 'build', liveApi: string | undefined): string =>
   command === 'serve' && liveApi !== '1' ? MOCK_LICHESS : '';
+
+/** Where the development server answers in place of Polar's API (src/fixtures/mock-polar.ts). */
+export const MOCK_POLAR = '/mock-polar';

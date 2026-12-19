@@ -139,6 +139,21 @@ In development the stand-in's clock stands at the moment the last of these games
 
 In development each stand-in is made once and kept, so a failure that comes "once" comes once while the server runs: start `npm run dev` again to see it again. A pause that the site starts is kept in the browser, and outlasts the server.
 
+## The stand-in for Polar
+
+`mock-polar.ts` is one function from a request to what Polar would answer about a licence key (`mockPolar`): activating a key in a browser, and checking a kept key again, each as Polar's documentation describes it, and a page in place of Polar's checkout, which shows a key and takes no payment. `STAND_IN` is how development sells through it: its address on the development server, its organisation, its checkout, a placeholder price, `$X`, and three browsers to a key. It is used behind `npm run dev` (at `/mock-polar`), where `pass=polar` in a report's address sells through it, in the unit tests, and in the end-to-end tests of development mode. Nothing here or there sends Polar a request or takes a payment.
+
+| Key | What happens |
+|---|---|
+| `SYNTHETIC-PASS` | Activates, in any number of browsers, and holds. The checkout page shows it. |
+| `SYNTHETIC-PASS-REFUNDED` | Activates, and is refunded at once: checked again, Polar answers 404. |
+| `SYNTHETIC-PASS-FULL` | Refused: in use in as many browsers as it allows (403). |
+| `SYNTHETIC-PASS-BUSY` | Polar asks for a pause (429, with `retry-after: 60`). |
+| `SYNTHETIC-PASS-DOWN` | Polar is in trouble (503). |
+| `SYNTHETIC-PASS-OFFLINE` | No answer at all: the connection drops. |
+
+Any other key is one Polar does not know (404), and so is any of these sent with another organisation's id, except the three that stand for a pause, trouble and no answer, which come first, as they would at Polar. A body that is not JSON, or lacks a field, is refused as Polar's validation refuses it (422). An activation's id is made from its key (`activationOf`), the same every time, so that tests can share the stand-in: it keeps no count of a key's activations, and answers no preflight, since the development server serves it on the page's own origin. An address where Polar has no endpoint is answered 404 without Polar's words (`{"detail": "Not Found"}`), as the framework Polar's API is built on answers one, so that a page asking at the wrong address is told of trouble and never that a key was refused.
+
 ## The sample report
 
 `sample.ts` serves the 3,000-game fixture under the name "Sample Player", which has a space in it and so cannot be a chess.com username. The games are moved forward in whole weeks so that the last one ended within the week before the visit: "Last 3 months" always has games in it, and weekdays and hours stay where they were. Game addresses are not chess.com addresses, so the report draws no link to a game or a profile that does not exist.

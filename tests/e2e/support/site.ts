@@ -482,10 +482,21 @@ export async function startEngine(page: Page, losses: 5 | 10 | 20): Promise<void
   await page.locator('#eng-go').click();
 }
 
-/** Start the engine check and wait for its result. */
+/** Start the engine check and wait for its result. A check that brings none writes down what its card said. */
 export async function runEngine(page: Page, losses: 5 | 10 | 20, timeout = 240_000): Promise<void> {
   await startEngine(page, losses);
-  await expect(page.locator('#eng .eng-games')).toBeVisible({ timeout });
+  try {
+    await expect(page.locator('#eng .eng-games')).toBeVisible({ timeout });
+  } catch (e) {
+    // The error says only that no result came. The card says where the check was: the engine
+    // still loading, a game being analysed, or the page's own words for what went wrong.
+    const card = await page
+      .locator('#eng')
+      .innerText({ timeout: 5_000 })
+      .catch((why: unknown) => `could not be read (${String(why)})`);
+    note(base.info(), 'engine card', card.replace(/\s+/g, ' ').trim());
+    throw e;
+  }
 }
 
 /** The database the new page keeps games in (src/data/store.ts), and the one the page before step 3 kept. */
