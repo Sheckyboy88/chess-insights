@@ -41,6 +41,30 @@ function page(): Plugin {
   };
 }
 
+/**
+ * Ships the stylesheet without its comments, and with nothing else changed: it is not minified
+ * (`cssMinify` below says why). What draws the page is held under 26 KB compressed
+ * (tests/build/dist.test.ts), and the comments were about 200 bytes of it. A comment is taken out
+ * only where it begins a line and its line ends with it, so nothing inside a string or an address
+ * can be, and its body holds no end of a comment, so a comment with a rule after it on its line is
+ * left whole, rule and all. A test of the build checks that no comment is left, and that the rest
+ * is the stylesheet as written.
+ */
+function stylesheetWithoutComments(): Plugin {
+  return {
+    name: 'chess-insights:stylesheet-comments',
+    apply: 'build',
+    enforce: 'post',
+    generateBundle(_, bundle) {
+      for (const file of Object.values(bundle))
+        if (file.type === 'asset' && file.fileName.endsWith('.css'))
+          file.source = (
+            typeof file.source === 'string' ? file.source : new TextDecoder().decode(file.source)
+          ).replace(/^\/\*(?:[^*]|\*(?!\/))*\*\/\n/gm, '');
+    },
+  };
+}
+
 /** Writes version.json beside the page: which commit this build is. The live check after a deploy waits for it. */
 function versionStamp(): Plugin {
   return {
@@ -165,6 +189,27 @@ function mockLichessServer(): Plugin {
 }
 
 /**
+ * Vite wraps every import() in a helper, `__vitePreload`, that first fetches the stylesheets and
+ * shared scripts the imported file needs. The career section needs neither: it carries its
+ * stylesheet inside its script and shares only the page's own script, which is already there.
+ * Given nothing to fetch, the helper only imports, and its 3 KB (about 1 KB compressed) would be
+ * part of every first visit. So the build gives it one line that only imports. Vite's own
+ * helper is a module with this name, and a plugin that runs before Vite's may answer for it.
+ * `tests/build/dist.test.ts` checks that the list of files to fetch first is still empty,
+ * which is what makes one line enough, and that the line is what the page carries.
+ */
+function importWithoutHelper(): Plugin {
+  const HELPER = '\0vite/preload-helper.js';
+  return {
+    name: 'chess-insights:import-without-helper',
+    apply: 'build',
+    enforce: 'pre',
+    resolveId: (id) => (id === HELPER ? id : null),
+    load: (id) => (id === HELPER ? 'export const __vitePreload = (load) => load();' : null),
+  };
+}
+
+/**
  * The browsers the old page ran in. It needs ResizeObserver (Chrome 64, Firefox 69,
  * Safari 13.1), AbortController (Chrome 66) and object spread, which gives these versions.
  * Vite's default would raise that floor.
@@ -183,7 +228,14 @@ export default defineConfig(({ command }) => ({
   // The site lives under /chess-insights/ on GitHub Pages, and may move: relative addresses work anywhere.
   base: './',
   publicDir: 'public',
-  plugins: [page(), versionStamp(), mockApiServer(), mockLichessServer()],
+  plugins: [
+    importWithoutHelper(),
+    page(),
+    stylesheetWithoutComments(),
+    versionStamp(),
+    mockApiServer(),
+    mockLichessServer(),
+  ],
   define: {
     // `npm run dev` talks to the mock API. LIVE_API=1 points it at chess.com, for use on a personal machine only.
     'import.meta.env.VITE_API_BASE': JSON.stringify(apiBase(command, process.env.LIVE_API)),
@@ -194,7 +246,8 @@ export default defineConfig(({ command }) => ({
     outDir: 'dist',
     target: TARGET,
     // Vite's CSS minifier rewrites (max-width:820px) into range syntax, which Safari before 16.4
-    // ignores. The stylesheet ships as written, and a test checks it against the page it came from.
+    // ignores. The stylesheet ships as written, less its comments (`stylesheetWithoutComments`),
+    // and a test checks it against the page it came from.
     cssMinify: false,
     // Fonts stay files: inlined, the Latin fonts alone would add 90 KB to the stylesheet.
     assetsInlineLimit: 0,

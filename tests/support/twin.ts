@@ -422,6 +422,10 @@ const NEW_PARTS: readonly (readonly [selector: string, why: string])[] = [
     '#not-kept',
     'The note under a report in a browser that keeps nothing, which says so. The old page said nothing. New in step 3.',
   ],
+  [
+    '#career',
+    "The career section, between the filters and the cards: the career picture and its records. Added on 17 December 2026, at the owner's request.",
+  ],
 ];
 const NEW_SELECTOR = NEW_PARTS.map(([s]) => s).join(', ');
 

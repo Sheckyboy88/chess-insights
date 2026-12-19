@@ -1610,6 +1610,14 @@ describe('the address', () => {
     expect([p.el('#copy').textContent, p.said()]).toEqual([words, words]);
   });
 
+  it('leaves out the preview of the pass, so that the link opens the report as anyone sees it', async () => {
+    const p = started('?pass=preview&u=anna&x=1');
+    p.loader.say(report(1, [chess('anna')]));
+    p.click('#copy');
+    await settle();
+    expect(p.copied).toEqual([`${SITE}?u=anna&x=1`]);
+  });
+
   it('is copied as "?sample" for the sample, whatever else it says', async () => {
     const p = started('?sample=1&x=2#part');
     p.sample.say(sampleReport(1));

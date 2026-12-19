@@ -36,6 +36,8 @@ startApp({
   // would otherwise ask for a worker file that is no longer there.
   loader: connect(loaderWorker),
   sampleLoader: connect(sampleWorker),
+  // Fetched with the first report of the first lookup. It brings its own stylesheet.
+  career: () => import('./ui/career/career.ts'),
   onHide: (fn) => window.addEventListener('pagehide', (e: PageTransitionEvent) => fn(e.persisted)),
   onStorage: (fn) => window.addEventListener('storage', (e: StorageEvent) => fn(e.key)),
   engine: createEngine({

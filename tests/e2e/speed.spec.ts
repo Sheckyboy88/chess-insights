@@ -4,7 +4,8 @@
 // page itself, from the moment the form is submitted: when the report is first drawn, each report
 // the worker sends while games arrive and the last, and every stretch the page's main thread was
 // busy for 50 ms or more (the browser's long tasks, and its long animation frames where it
-// reports them), up to the moment the numbers are read, half a second after the last drawing.
+// reports them), up to the moment the numbers are read: half a second after the last drawing,
+// which is the career section's, put in place and its picture filled in once every game is in.
 //
 // Before each measurement the observers are shown to work: a task of 120 ms, made on purpose,
 // has to be seen. With the processor slowed, the same work is timed on the page's main thread
@@ -43,6 +44,7 @@ import {
   type VisitorOptions,
 } from './support/site.ts';
 import {
+  during,
   outOfOrder,
   reportsWrong,
   ROUNDS,
@@ -57,7 +59,7 @@ import {
 interface Measured {
   /** What it has written down, with every entry the browser has made so far, and when it was asked. */
   __speed: () => Speed;
-  /** Settles half a second after the line above the report has gone, every game in. */
+  /** Settles half a second after the career section has been drawn, once every game is in. */
   __done: Promise<void>;
   /** The browser's own clock, in ms: the one its entries are dated by. */
   __now: () => number;
@@ -75,6 +77,7 @@ function observe(): void {
     first: 0,
     firstFrame: 0,
     done: 0,
+    career: 0,
     read: 0,
     reports: [],
     tasks: [],
@@ -140,7 +143,8 @@ function observe(): void {
   document.addEventListener('DOMContentLoaded', () => {
     const report = document.getElementById('report')!;
     const strip = document.getElementById('strip')!;
-    new MutationObserver(() => {
+    const career = document.getElementById('career')!;
+    const seen = new MutationObserver(() => {
       if (!speed.submit) return;
       if (!report.hidden && !speed.first) {
         speed.first = now();
@@ -150,11 +154,20 @@ function observe(): void {
           heard.disconnect();
         }).observe(report);
       }
-      if (speed.first && strip.hidden && !speed.done) {
-        speed.done = now();
+      if (speed.first && strip.hidden && !speed.done) speed.done = now();
+      // The career section is worked out once every game is in, and drawn after the report: its
+      // picture filled in, or what went wrong said in its place, which the test then refuses.
+      if (speed.done && !speed.career && career.querySelector('#cr-c[data-drawn="1"], .err')) {
+        speed.career = now();
         setTimeout(finished, 500);
       }
-    }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['hidden'] });
+    });
+    seen.observe(document.body, {
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['hidden', 'data-drawn'],
+    });
+    seen.observe(career, { subtree: true, childList: true });
   });
 }
 
@@ -195,6 +208,10 @@ async function submit(page: Page, user: string): Promise<Speed> {
   await page.evaluate(() => (window as unknown as Measured).__done);
   const s = await page.evaluate(() => (window as unknown as Measured).__speed());
   await reportDone(page, 180_000);
+  await expect(page.locator('#cr-c'), 'the career section, its picture filled in').toHaveAttribute(
+    'data-drawn',
+    '1',
+  );
   return s;
 }
 
@@ -275,6 +292,99 @@ test('20,000 games on a processor four times slower: the first report within 3 s
     .toBeGreaterThanOrEqual(3);
   hold(info, 'first visit, 4× slower', s);
   hold(info, 'second visit, 4× slower', again);
+});
+
+/**
+ * Runs in the page: settles once the career section holds `selector`, no longer reads `unlike`
+ * (its text before a change, or '' for any), and has not changed for half a second, so that every
+ * piece of it is in place and its picture drawn. Waited for in the page, as `submit` waits.
+ */
+function settled([selector, unlike]: [string, string]): Promise<void> {
+  const box = document.getElementById('career')!;
+  return new Promise((resolve) => {
+    let quiet = 0;
+    const seen = new MutationObserver(() => wait());
+    const wait = (): void => {
+      clearTimeout(quiet);
+      quiet = window.setTimeout(() => {
+        if (!box.querySelector(selector) || (unlike && box.textContent === unlike)) return;
+        seen.disconnect();
+        resolve();
+      }, 500);
+    };
+    seen.observe(box, { subtree: true, childList: true, attributes: true, characterData: true });
+    wait();
+  });
+}
+
+// The part of the career section a visitor would pay for is the most the page puts in place at
+// once: about 1,700 elements for the 20,000-game career, where the part anyone sees is under 200.
+// Payments are off, so today only the preview of the lock shows it (`pass=preview`), and a visitor
+// who had paid would see it in every report. Counted from just before "Unlock the full career" is
+// pressed, through the key and the part unlocked, to the career drawn again for one time class.
+// While it is measured, the test's own work in the page is the presses, an observer that waits
+// for the page to settle, and a few short reads between the steps. Each is counted with the
+// page's own tasks, so it can only make the figure worse.
+test('20,000 games, the paid part of the career unlocked in the preview, on a processor four times slower: the page never busy for 100 ms', async ({
+  visitor,
+}, info) => {
+  test.setTimeout(300_000);
+  const { context, page } = await measured(visitor);
+  await page.goto(NEW);
+  const full = await page.evaluate(work, ROUNDS);
+  const cdp = await context.newCDPSession(page);
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+  await page.goto(`${NEW}?u=${BIG}&pass=preview`);
+  await reportDone(page, 180_000);
+  await expect(page.locator('#cr-c')).toHaveAttribute('data-drawn', '1');
+  await expect(page.locator('#cr-buy')).toBeVisible();
+  await page.evaluate(settled, ['.cr-locked', ''] as [string, string]);
+  // Timed on the page that is measured: the slowing has to have lasted through its loading.
+  const slowed = await page.evaluate(work, ROUNDS);
+  note(info, 'machine', `load average ${load()}`);
+  await observersWork(page);
+  const from = await page.evaluate(() => (window as unknown as Measured).__now());
+  await page.locator('#cr-buy').click();
+  await page.evaluate(settled, ['#cr-key-in', ''] as [string, string]);
+  await expect(page.locator('#cr-key-in')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await page.evaluate(settled, ['.cr-full:not(.cr-locked)', ''] as [string, string]);
+  const opened = await page.evaluate(
+    () => document.getElementById('career')!.getElementsByTagName('*').length,
+  );
+  const before = await page.evaluate(() => document.getElementById('career')!.textContent);
+  await page.locator('#filters [data-cls="blitz"]').click();
+  await page.evaluate(settled, ['.cr-full:not(.cr-locked)', before] as [string, string]);
+  const s = await page.evaluate(() => (window as unknown as Measured).__speed());
+  const tasks = during({ ...s, submit: from }, s.tasks);
+  const frames = s.frames ? during({ ...s, submit: from }, s.frames) : [];
+  const longest = Math.round(Math.max(0, ...tasks.map((t) => t.duration)));
+  note(
+    info,
+    'unlocked, then blitz',
+    JSON.stringify({
+      elements: opened,
+      read: Math.round(s.read - from),
+      longest,
+      tasks: tasks.map((t) => `${Math.round(t.duration)} ms at ${Math.round(t.start - from)}`).join(', '),
+      frames: frames
+        .filter((f) => f.duration >= 80)
+        .map(
+          (f) =>
+            `${Math.round(f.duration)} ms at ${Math.round(f.start - from)} (drawing ${Math.round(f.render)}; ${f.script})`,
+        )
+        .join(', '),
+    }),
+  );
+  note(info, 'the same work on the main thread', `${slowedBy(full.times, slowed.times).toFixed(1)}× slower`);
+  expect
+    .soft(slowedBy(full.times, slowed.times), 'how many times slower the main thread was')
+    .toBeGreaterThanOrEqual(3);
+  // The part unlocked was drawn, and for blitz games alone afterwards.
+  expect.soft(opened, 'elements in the career section, unlocked').toBeGreaterThan(1000);
+  await expect(page.locator('#filters [data-cls="blitz"]')).toHaveAttribute('aria-checked', 'true');
+  await expect(page.locator('#cr-c')).toHaveAttribute('data-drawn', '1');
+  expect.soft(longest, "the longest task of the page's main thread, in ms").toBeLessThan(100);
 });
 
 // A phone on a mobile connection, as Lighthouse's phone profile has it (its "slow 4G"): each

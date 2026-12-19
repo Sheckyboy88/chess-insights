@@ -24,7 +24,14 @@ import { syncChessCom } from '../data/chesscom.ts';
 import { Failed, Paused, type Client, type Waiting } from '../data/client.ts';
 import { syncLichess, type LichessSignIn } from '../data/lichess.ts';
 import { readFile, type FilePlan } from '../data/pgn-upload.ts';
-import { REPORT_CHANGED, type EngineGame, type FromWorker, type ToWorker } from '../data/protocol.ts';
+import {
+  gameRows,
+  REPORT_CHANGED,
+  type EngineGame,
+  type FromWorker,
+  type Lack,
+  type ToWorker,
+} from '../data/protocol.ts';
 import { cleanProfile, type Feed, type Outcome, type SourceEnv } from '../data/source.ts';
 import type { MonthEntry, Store } from '../data/store.ts';
 import { filtersView } from '../ui/filters-html.ts';
@@ -74,7 +81,9 @@ interface Together {
   v: number;
   /** Games that could not be read. */
   x: number;
-  /** Whose rating each game carries, for a career on more than one site. */
+  /** Where each game was played: its account's site, and for a file the site its games name. */
+  site: (g: GameRecord) => RatingPool;
+  /** The same, for a career on more than one site, and otherwise left out: every rating is one site's. */
   pool?: (g: SessionGame) => RatingPool;
 }
 
@@ -99,8 +108,16 @@ interface Held {
    * since: still arriving, or stopped part-way. They are not counted among the months that are in.
    */
   part: Set<string>;
+  /**
+   * Months that have come whole to this worker. A month this browser kept unfinished on an earlier
+   * visit, the month then being played or one cut short, lacks what came after it was kept, and is
+   * part of a whole career only once it has come whole again.
+   */
+  fresh: Set<string>;
   /** Every month the account can have, once the source has said. */
   plan: string[] | null;
+  /** Whether the site has listed the account's months to this worker: `plan` may be an earlier visit's list. */
+  listed: boolean;
   failed: Set<string>;
   state: HeldState;
   pause: Breaker | null;
@@ -148,6 +165,9 @@ interface Job {
 
 const isAbort = (e: unknown): boolean => (e as { name?: string } | null)?.name === 'AbortError';
 
+/** What an account is once its site has said there is nothing more to send. */
+const SENDS_NOTHING: ReadonlySet<HeldState> = new Set(['missing', 'closed', 'empty']);
+
 const SITE_NAME: Readonly<Record<Site, string>> = {
   'chess.com': 'chess.com',
   lichess: 'Lichess',
@@ -191,7 +211,9 @@ export function createHost(
           profile: null,
           months: new Map(),
           part: new Set(),
+          fresh: new Set(),
           plan: null,
+          listed: false,
           failed: new Set(),
           state: 'new',
           pause: null,
@@ -233,7 +255,8 @@ export function createHost(
     }
     const games = sessions(collect(lists)).games;
     const mixed = new Set(pools.values()).size > 1;
-    together = { version, career, games, v, x, pool: mixed ? (g) => pools.get(g.u) ?? 'file' : undefined };
+    const site = (g: GameRecord): RatingPool => pools.get(g.u) ?? 'file';
+    together = { version, career, games, v, x, site, pool: mixed ? site : undefined };
     return together;
   }
 
@@ -355,6 +378,34 @@ export function createHost(
     const all = new Set<string>();
     for (const a of j.career) for (const [ym, m] of held.get(keyOf(a))?.months ?? []) if (m.gone) all.add(ym);
     return [...all].sort();
+  }
+
+  /**
+   * What the career lacks, for the career section, which is drawn only from a whole career: a
+   * record of part of one can run across a month that is missing. An account is judged by the
+   * months its site has listed to this worker, because it may have played since the list kept on an
+   * earlier visit. A month is whole once it is finished, or once it has come whole to this worker,
+   * and not failed since. An account with no such player, a closed account, or one with no games,
+   * has nothing more to send: it leaves the rest whole, unless it holds games from an earlier
+   * visit, which are judged by the list kept then.
+   */
+  function lackOf(j: Job): Lack {
+    const months = new Set<string>();
+    const stale = new Set<string>();
+    let unknown = j.running;
+    for (const a of j.career) {
+      const h = held.get(keyOf(a))!;
+      const over = SENDS_NOTHING.has(h.state);
+      if (a.site === 'file') unknown ||= h.state !== 'done';
+      else if (over && !h.months.size) continue;
+      else if (h.plan && (h.listed || over))
+        for (const ym of h.plan) {
+          if (!isIn(h, ym) || h.failed.has(ym)) months.add(ym);
+          else if (!h.months.get(ym)!.done && !h.fresh.has(ym)) stale.add(ym);
+        }
+      else unknown = true;
+    }
+    return { months: months.size, stale: stale.size, gone: goneOf(j).length, unknown };
   }
 
   /** What the report should say is missing from it, once loading has ended. */
@@ -500,13 +551,16 @@ export function createHost(
       plan: (months) => {
         if (!mine()) return;
         h.plan = months;
+        h.listed = true;
         stripSoon(j);
       },
       month: (ym, m, part) => {
         // A month the report had nothing of is not in until it has come whole. One this browser
         // kept before, read again, stays in meanwhile: the count never goes back.
-        if (!part) h.part.delete(ym);
-        else if (!h.months.has(ym)) h.part.add(ym);
+        if (!part) {
+          h.part.delete(ym);
+          h.fresh.add(ym);
+        } else if (!h.months.has(ym)) h.part.add(ym);
         h.months.set(ym, m);
         h.failed.delete(ym);
         version++;
@@ -921,6 +975,27 @@ export function createHost(
       job.f = { ...m.f };
       job.now = m.now;
       draw(job);
+    } else if (m.type === 'career') {
+      const j = job;
+      const lack = j?.id === m.id && j.drawn ? lackOf(j) : null;
+      if (lack && !lack.months && !lack.stale && !lack.gone && !lack.unknown) {
+        const t = gamesOf(j!);
+        post({
+          type: 'career',
+          req: m.req,
+          games: gameRows(t.games, t.site),
+          f: j!.f,
+          now: j!.now,
+          sample: !!env!.sample,
+        });
+      } else
+        post({
+          type: 'career',
+          req: m.req,
+          games: '',
+          ...(lack && { lack }),
+          ...(j && j.id > m.id && { newer: true }),
+        });
     } else if (m.type === 'moves')
       moves(m).catch((e: unknown) =>
         post({ type: 'moves-error', req: m.req, message: (e as Error)?.message || String(e) }),

@@ -24,8 +24,8 @@ import {
 } from './site.ts';
 
 /**
- * What only the new page has, by selector: the sample report's two parts from step 2, and step
- * 3's. Each is taken out of a reading with the white space before it, and so is every form
+ * What only the new page has, by selector: the sample report's two parts from step 2, step 3's,
+ * and the career section. Each is taken out of a reading with the white space before it, and so is every form
  * control in it, and each is hidden on the new page of a pair, so that the two pages are laid
  * out alike. The same list as NEW_PARTS in tests/support/twin.ts.
  */
@@ -40,6 +40,7 @@ export const NEW_PARTS = [
   '#add',
   '#add-open',
   '#not-kept',
+  '#career',
 ] as const;
 const NEW_SELECTOR = NEW_PARTS.join(', ');
 

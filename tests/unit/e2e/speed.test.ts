@@ -27,14 +27,15 @@ const sent = (partial: readonly number[], last: number): Drawing[] => [
 /**
  * A lookup that went as it should, in the page's clock: submitted at 1,000 ms, a first report
  * 140 ms later and one every two seconds after it, the last at 7,900 ms, every game in at
- * 8,000 ms, and the numbers read half a second after that.
+ * 8,000 ms, the career section drawn at 8,800 ms, and the numbers read half a second after that.
  */
 const lookup = (over: Partial<Speed> = {}): Speed => ({
   submit: 1000,
   first: 1150,
   firstFrame: 1160,
   done: 8000,
-  read: 8510,
+  career: 8800,
+  read: 9310,
   reports: sent([1140, 3150, 5160, 7170], 7900),
   tasks: [],
   frames: [],
@@ -56,6 +57,12 @@ describe('the long tasks and frames the speed test counts', () => {
     const s = summary(lookup({ tasks: [{ start: 8001, duration: 130 }] }));
     expect(s.longest).toBe(130);
     expect(s.tasks).toBe('130 ms at 7001');
+  });
+
+  it('counts the career section’s tasks, which come after every game is in', () => {
+    const s = summary(lookup({ tasks: [{ start: 8400, duration: 70 }] }));
+    expect(s.longest).toBe(70);
+    expect(s.tasks).toBe('70 ms at 7400');
   });
 
   it('counts the task that handles the submit, which began before it', () => {
@@ -98,7 +105,8 @@ describe('the long tasks and frames the speed test counts', () => {
       first: 150,
       drawn: 160,
       done: 7000,
-      read: 7510,
+      career: 7800,
+      read: 8310,
       reports: 5,
       allowed: 5,
       between: 2010,
@@ -139,10 +147,21 @@ describe('the marks, in the order a lookup makes them', () => {
   });
 
   it('says so when every game was in before the last report came, or the numbers were read before it', () => {
-    expect(outOfOrder(lookup({ done: 7800, read: 7800 }))).toEqual([
+    expect(outOfOrder(lookup({ done: 7800 }))).toEqual([
       'every game in (6800 ms) came before the last report from the worker (6900 ms)',
-      'the numbers read (6800 ms) came no later than every game in (6800 ms)',
     ]);
+    expect(outOfOrder(lookup({ done: 7800, career: 7800, read: 7800 }))).toEqual([
+      'every game in (6800 ms) came before the last report from the worker (6900 ms)',
+      'the career section drawn (6800 ms) came no later than every game in (6800 ms)',
+      'the numbers read (6800 ms) came no later than the career section drawn (6800 ms)',
+    ]);
+  });
+
+  it('says so when the career section was drawn no later than every game was in, or never', () => {
+    expect(outOfOrder(lookup({ career: 8000 }))).toEqual([
+      'the career section drawn (7000 ms) came no later than every game in (7000 ms)',
+    ]);
+    expect(outOfOrder(lookup({ career: 0 }))).toEqual(['the career section drawn: missing']);
   });
 
   it('lets a report be put on the page in the moment it arrives, and the line above it go in the moment the last arrives', () => {

@@ -6,7 +6,9 @@
 // arrive, a report of a chess.com account and a Lichess account together, the same report while
 // Lichess's games load with the offer to sign in, the form that adds an account, a Lichess account
 // that was told to slow down, the report of a PGN file, the home page with Lichess chosen, and a
-// report in a browser that keeps nothing. `npm run screenshots` writes them again.
+// report in a browser that keeps nothing; and the career section, on its own, as every report has
+// it, in the preview of the lock, unlocked for a career on two sites, for a career with months
+// missing, and when its script does not arrive. `npm run screenshots` writes them again.
 // They are a record for people to look at. What holds the two pages to the same pixels is
 // tests/e2e/parity.spec.ts, which compares them on every run.
 
@@ -53,6 +55,32 @@ async function save(page: Page, name: string): Promise<void> {
 }
 /** The report once every game is in: on the old page, once it is there at all. */
 const reportShown = (page: Page): Promise<void> => reportDone(page, 120_000);
+/** The career picture fills in over 0.65 s once the report is there. A picture waits for its last square. */
+const careerDrawn = (page: Page): Promise<void> =>
+  expect(page.locator('#cr-c')).toHaveAttribute('data-drawn', '1', { timeout: 30_000 });
+
+/**
+ * The career section alone, cut from a picture of the whole page taken from the top, where the
+ * row of filters, which stays in view as the page scrolls, is in its own place above it. Unless
+ * the section says it has no picture (`pictured` false), it waits for the picture's last square.
+ */
+async function section(page: Page, name: string, pictured = true): Promise<void> {
+  if (pictured) await careerDrawn(page);
+  // No focus ring on whatever was pressed last.
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await capture(page, async () => {
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await settled(page);
+    const box = (await page.locator('#career').boundingBox())!;
+    const width = page.viewportSize()!.width;
+    return page.screenshot({
+      path: `${DIR}${name}.png`,
+      fullPage: true,
+      clip: { x: 0, y: Math.max(0, box.y - 16), width, height: box.height + 32 },
+      animations: 'disabled',
+    });
+  });
+}
 /** A phone's screen has two device pixels to each CSS pixel or more. The other pictures are one to one. */
 const scale = (look: Look): number => (look === 'phone' ? 2 : 1);
 
@@ -72,6 +100,7 @@ for (const look of Object.keys(NAMES) as Look[]) {
         const { page } = await visitor({ look, scale: scale(look) });
         await page.goto(`${SITES[when]}?u=${USERS[size]}`);
         await reportShown(page);
+        if (when === 'after') await careerDrawn(page);
         await save(page, `report-${size}-${NAMES[look]}-${when}`);
         await runEngine(page, 5);
         await capture(page, async () => {
@@ -91,7 +120,63 @@ for (const look of Object.keys(NAMES) as Look[]) {
     await page.goto(NEW);
     await page.locator('.note.sample a').click();
     await reportShown(page);
+    await careerDrawn(page);
     await save(page, `sample-${NAMES[look]}-after`);
+  });
+
+  test(`career section, ${NAMES[look]}`, async ({ visitor }) => {
+    const { page } = await visitor({ look, scale: scale(look) });
+    await page.goto(`${NEW}?sample`);
+    await reportShown(page);
+    await section(page, `career-free-${NAMES[look]}`);
+  });
+
+  test(`career section, preview of the lock, ${NAMES[look]}`, async ({ visitor }) => {
+    const { page } = await visitor({ look, scale: scale(look) });
+    await page.goto(`${NEW}?sample&pass=preview`);
+    await reportShown(page);
+    await section(page, `career-locked-${NAMES[look]}`);
+    await page.locator('#cr-buy').click();
+    await expect(page.locator('#cr-key-in')).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.cr-full:not(.cr-locked)')).toBeVisible();
+    await section(page, `career-open-${NAMES[look]}`);
+  });
+
+  // A career on two sites, unlocked: the records that compare ratings name their site.
+  test(`career section of a chess.com and a Lichess account, unlocked in the preview, ${NAMES[look]}`, async ({
+    visitor,
+  }) => {
+    test.setTimeout(180_000);
+    const { page } = await visitor({ look, scale: scale(look) });
+    await page.goto(`${NEW}?u=${USERS[300]}&l=${LICHESS_USERS[800]}&pass=preview`);
+    await reportShown(page);
+    await careerDrawn(page);
+    await page.locator('#cr-buy').click();
+    await expect(page.locator('#cr-key-in')).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.cr-full:not(.cr-locked)')).toBeVisible();
+    await section(page, `career-two-sites-open-${NAMES[look]}`);
+  });
+
+  // The section is drawn only from a whole career, and says what is missing in its place.
+  test(`career section of a career with months missing, ${NAMES[look]}`, async ({ visitor }) => {
+    // Two months fail every time: the page asks four times, with waits of 7 seconds in all.
+    test.setTimeout(120_000);
+    const { page } = await visitor({ look, scale: scale(look) });
+    await page.goto(`${NEW}?u=synthetic-two-months-fail`);
+    await reportShown(page);
+    await expect(page.locator('#career .cr-sub')).toContainText("2 months haven't loaded");
+    await section(page, `career-months-missing-${NAMES[look]}`, false);
+  });
+
+  test(`career section whose script does not arrive, ${NAMES[look]}`, async ({ visitor }) => {
+    const { page, context } = await visitor({ look, scale: scale(look) });
+    await lose(context, PARTS.career, 1000);
+    await page.goto(`${NEW}?u=${USERS[300]}`);
+    await reportShown(page);
+    await expect(page.locator('#career .err')).toContainText("Part of this page didn't download");
+    await section(page, `career-missing-${NAMES[look]}`, false);
   });
 
   test(`the worker that loads games does not arrive, ${NAMES[look]}`, async ({ visitor }) => {

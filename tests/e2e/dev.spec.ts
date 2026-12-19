@@ -220,6 +220,9 @@ test('a second visit asks again for the month in progress, the browser revalidat
     expect((await r.response())!.status(), r.url()).toBe(200);
   }
   await expect(second.locator('#who p')).toContainText('300 games from Jan 2026 to Dec 2026');
+  // The career section is worked out once every game is in, and drawn a moment after the report.
+  for (const p of [first, second])
+    await expect(p.locator('#cr-c')).toHaveAttribute('data-drawn', '1', { timeout: 30_000 });
   expect(await second.locator('#report').innerText()).toBe(await first.locator('#report').innerText());
 
   const here = new URL(DEV).origin;
