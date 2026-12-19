@@ -1312,10 +1312,13 @@ describe('the pass, sold through Polar', () => {
     }
     expect(sh.store.map.size).toBe(0);
     expect(sh.asked.map((a) => a.body.key)).toEqual(cases.map(([k]) => k));
-    // An empty box asks Polar nothing.
+    // An empty box asks Polar nothing, and says so, also once the section is drawn again.
     paste(p, '   ');
     expect(p.text('#cr-key-msg')).toBe('Paste the key Polar gave you first.');
     expect(sh.asked).toHaveLength(cases.length);
+    p.show({ f: { rated: true } });
+    await answered(p);
+    expect(p.text('#cr-key-msg')).toBe('Paste the key Polar gave you first.');
     // And a good key still unlocks.
     paste(p, MOCK_KEY);
     await answered(p);
@@ -1332,10 +1335,11 @@ describe('the pass, sold through Polar', () => {
     await answered(p);
     paste(p, MOCK_KEY);
     expect(p.text('#cr-key-msg')).toBe('Still asking Polar about the key…');
-    // Drawn again meanwhile, for the filters, the box still waits, its button held.
+    // Drawn again meanwhile, for the filters, the box still waits, its button held, and still says so.
     p.show({ f: { rated: true } });
     await answered(p);
     expect(p.$('#cr-key button[type="submit"]')!.getAttribute('aria-disabled')).toBe('true');
+    expect(p.text('#cr-key-msg')).toBe('Still asking Polar about the key…');
     expect(sh.asked).toHaveLength(1);
     sh.release();
     await answered(p);
@@ -1396,6 +1400,21 @@ describe('the pass, sold through Polar', () => {
     expect(p.doc.activeElement?.id).toBe('cr-c');
   });
 
+  it('still says why it locked again once the section is drawn again for the filters', async () => {
+    const sh = shop();
+    const refunded = 'SYNTHETIC-PASS-REFUNDED';
+    keep(sh.store, { key: refunded, activation: activationOf(refunded), checked: NOW });
+    sh.clock.now = NOW + RECHECK_MS + HOUR;
+    const p = await drawnPage('', {}, sh.env());
+    await answered(p);
+    expect(p.text('#cr-key-msg')).toBe(GONE);
+    // The section's worker writes the box empty: what it says is the page's to keep.
+    p.show({ f: { rated: true } });
+    await answered(p);
+    expect(p.$('.cr-locked')).not.toBeNull();
+    expect(p.text('#cr-key-msg')).toBe(GONE);
+  });
+
   it('judges only the key it asked Polar about: one another tab kept meanwhile stays', async () => {
     const sh = shop();
     const refunded = 'SYNTHETIC-PASS-REFUNDED';
@@ -1454,6 +1473,13 @@ describe('the pass, sold through Polar', () => {
     await answered(p);
     expect(p.$('.cr-locked')).not.toBeNull();
     expect(p.text('#cr-key-msg')).toBe(GONE);
+    // Said once: the report after it starts at the offer.
+    p.show({ id: 3, final: false });
+    await p.settle();
+    p.show({ id: 3 });
+    await answered(p);
+    expect(p.$('#cr-have')).not.toBeNull();
+    expect(p.$('#cr-key-msg')).toBeNull();
   });
 
   it('asks again about a key kept while the clock was ahead, at once', async () => {
@@ -1486,6 +1512,108 @@ describe('the pass, sold through Polar', () => {
     expect(p.doc.activeElement).toBe(elsewhere);
   });
 
+  it('leaves the keyboard alone when Polar answers once the next report is drawn', async () => {
+    const sh = shop();
+    const p = await drawnPage('', {}, sh.env());
+    p.click(p.$('#cr-have'));
+    await p.settle();
+    sh.hold();
+    paste(p, MOCK_KEY);
+    // Another report comes before Polar answers, at once, as one this browser keeps can, and the
+    // visitor's last press left the keyboard on nothing.
+    p.show({ id: 2, final: false });
+    await p.settle();
+    p.show({ id: 2 });
+    await answered(p);
+    expect(p.$('.cr-locked')).not.toBeNull();
+    (p.doc.activeElement as HTMLElement | null)?.blur();
+    sh.release();
+    await answered(p);
+    expect(p.$('.cr-locked')).toBeNull();
+    expect(p.doc.activeElement).toBe(p.doc.body);
+  });
+
+  it('leaves the keyboard where the visitor took it while Polar answered, on the same report', async () => {
+    const sh = shop();
+    const p = await drawnPage('', {}, sh.env());
+    p.click(p.$('#cr-have'));
+    await p.settle();
+    sh.hold();
+    paste(p, MOCK_KEY);
+    p.$<HTMLCanvasElement>('#cr-c')!.focus();
+    sh.release();
+    await answered(p);
+    expect(p.$('.cr-locked')).toBeNull();
+    expect(p.doc.activeElement?.id).toBe('cr-c');
+  });
+
+  it('shows the next report at its offer when a refusal came while a key from another tab had it open', async () => {
+    const sh = shop();
+    const p = await drawnPage('', {}, sh.env());
+    p.click(p.$('#cr-have'));
+    await p.settle();
+    sh.hold();
+    paste(p, 'NOT-A-KEY');
+    // While Polar answers, a key kept in another tab opens the career, and the refusal comes then.
+    keep(sh.store, { key: MOCK_KEY, activation: activationOf(MOCK_KEY), checked: NOW });
+    for (const heard of sh.tabs) heard(PASS_KEY);
+    await p.settle();
+    sh.release();
+    await answered(p);
+    expect(p.$('.cr-locked')).toBeNull();
+    // Another report comes, and then the other tab forgets its key: the offer shows, not the box.
+    p.show({ id: 2, final: false });
+    await p.settle();
+    p.show({ id: 2 });
+    await answered(p);
+    sh.store.map.clear();
+    for (const heard of sh.tabs) heard(null);
+    await p.settle();
+    expect(p.$('#cr-have')).not.toBeNull();
+    expect(p.$('#cr-key-msg')).toBeNull();
+  });
+
+  it('opens the box for a key empty when a refusal came while the offer showed', async () => {
+    const sh = shop();
+    const p = await drawnPage('', {}, sh.env());
+    p.click(p.$('#cr-have'));
+    await p.settle();
+    sh.hold();
+    paste(p, 'NOT-A-KEY');
+    // Another report comes before Polar answers, at the offer, and the refusal comes while it shows.
+    p.show({ id: 2, final: false });
+    await p.settle();
+    p.show({ id: 2 });
+    await answered(p);
+    sh.release();
+    await answered(p);
+    expect(p.$('#cr-have')).not.toBeNull();
+    // The box opened on this report says nothing about the key pasted on the other.
+    p.click(p.$('#cr-have'));
+    await p.settle();
+    expect(p.$<HTMLInputElement>('#cr-key-in')!.value).toBe('');
+    expect(p.text('#cr-key-msg')).toBe('');
+  });
+
+  it('forgets where the keyboard was to go when the drawing it was asked of does not bring it', async () => {
+    const sh = shop();
+    const p = await drawnPage('', {}, sh.env());
+    // The visitor follows the offer to Polar's checkout, and the box for a key is to come next,
+    // with the keyboard in it. Before it does, a key kept in another tab opens the career.
+    p.click(p.$('#cr-buy'));
+    keep(sh.store, { key: MOCK_KEY, activation: activationOf(MOCK_KEY), checked: NOW });
+    for (const heard of sh.tabs) heard(PASS_KEY);
+    await p.settle();
+    expect(p.$('.cr-locked')).toBeNull();
+    p.$<HTMLCanvasElement>('#cr-c')!.focus();
+    // That tab forgets the key, and the box for a key comes: the keyboard stays where it is.
+    sh.store.map.clear();
+    for (const heard of sh.tabs) heard(null);
+    await p.settle();
+    expect(p.$('#cr-key-in')).not.toBeNull();
+    expect(p.doc.activeElement?.id).toBe('cr-c');
+  });
+
   it('gives Polar twenty seconds, then says it could not be reached and lets Unlock go', async () => {
     const sh = shop();
     const p = await drawnPage('', {}, sh.env());
@@ -1509,6 +1637,27 @@ describe('the pass, sold through Polar', () => {
     await answered(p);
     expect(sh.asked).toHaveLength(2);
     expect(p.$('.cr-locked')).toBeNull();
+  });
+
+  it('counts the body of Polar’s answer in the twenty seconds, and lets Unlock go after them', async () => {
+    const sh = shop();
+    // Polar's status comes, and the body after it never does.
+    const stalls: Fetch = (url, init) =>
+      sh
+        .fetch(url, init)
+        .then((r) => ({ status: r.status, json: () => new Promise<unknown>(() => undefined) }));
+    const p = await drawnPage('', {}, { ...sh.env(), fetch: stalls });
+    p.click(p.$('#cr-have'));
+    await p.settle();
+    paste(p, MOCK_KEY);
+    await answered(p);
+    expect(p.text('#cr-key-msg')).toBe('Asking Polar about the key…');
+    p.late();
+    await answered(p);
+    expect(p.text('#cr-key-msg')).toBe(REFUSED.trouble(POLAR));
+    expect(p.$('#cr-key button[type="submit"]')!.getAttribute('aria-disabled')).toBeNull();
+    expect(p.$('.cr-locked')).not.toBeNull();
+    expect(sh.store.map.size).toBe(0);
   });
 
   it('is not drawn again when another tab only writes down that its daily check passed', async () => {
@@ -1542,6 +1691,23 @@ describe('the pass, sold through Polar', () => {
     expect(sh.asked).toHaveLength(1);
     sh.clock.now += 2000;
     p.show({ f: { rated: false } });
+    await answered(p);
+    expect(sh.asked).toHaveLength(2);
+    expect(p.$('.cr-locked')).toBeNull();
+  });
+
+  it('asks again at once when the clock has gone back since Polar could not say', async () => {
+    const sh = shop();
+    const down = 'SYNTHETIC-PASS-DOWN';
+    keep(sh.store, { key: down, activation: activationOf(down), checked: NOW });
+    sh.clock.now = NOW + RECHECK_MS + 2 * HOUR;
+    const p = await drawnPage('', {}, sh.env());
+    await answered(p);
+    expect(sh.asked).toHaveLength(1);
+    // The clock is put back an hour: a day has still passed since Polar last said the key holds,
+    // and the ten minutes are counted from a time that is now ahead.
+    sh.clock.now -= HOUR;
+    p.show({ f: { rated: true } });
     await answered(p);
     expect(sh.asked).toHaveLength(2);
     expect(p.$('.cr-locked')).toBeNull();

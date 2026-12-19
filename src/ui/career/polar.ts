@@ -44,16 +44,18 @@ export const REFUSED: Record<Refusal, (p: Polar) => string> = {
 export const POLAR_WAIT_MS = 20 * 1000;
 
 /**
- * `f`, given up on after `ms`: the request is then taken as unanswered, and an answer that comes
- * later is not read. `later` is the page's setTimeout.
+ * `f`, given up on `ms` after it is asked, the body of its answer included: the request is then
+ * taken as unanswered, and what comes later is not read. `later` is the page's setTimeout.
  */
 export const inTime =
   (f: Fetch, ms: number, later: (fn: () => void, ms: number) => unknown): Fetch =>
-  (url, init) =>
-    new Promise((answered, failed) => {
+  (url, init) => {
+    const late = new Promise<never>((_, failed) => {
       later(() => failed(new Error('Polar did not answer in time.')), ms);
-      f(url, init).then(answered, failed);
     });
+    const within = <T>(p: Promise<T>): Promise<T> => Promise.race([p, late]);
+    return within(f(url, init)).then((r) => ({ status: r.status, json: () => within(r.json()) }));
+  };
 
 /** POST a JSON body to one of Polar's endpoints for licence keys, with no cookies, referrer or cache. */
 const ask = (p: Polar, f: Fetch, what: 'activate' | 'validate', body: object) =>

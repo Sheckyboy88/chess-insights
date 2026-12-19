@@ -212,6 +212,28 @@ describe('the time Polar is given to answer', () => {
     expect(await checked).toBe('unsure');
   });
 
+  it('counts the body of the answer in the twenty seconds: a status with no body after it is no answer', async () => {
+    const timers: (() => void)[] = [];
+    const never = () => new Promise<unknown>(() => undefined);
+    const f = (status: number): Fetch =>
+      inTime(
+        () => Promise.resolve({ status, json: never }),
+        POLAR_WAIT_MS,
+        (fn) => timers.push(fn),
+      );
+    const asked = activate(POLAR, f(200), 'K', 'L');
+    const refused = activate(POLAR, f(404), 'K', 'L');
+    const checked = validate(POLAR, f(200), 'K', 'a1');
+    const gone = validate(POLAR, f(404), 'K', 'a1');
+    // The statuses have come, and the bodies are still on their way when the time runs out.
+    await new Promise((done) => setTimeout(done, 0));
+    for (const t of timers) t();
+    expect(await asked).toEqual({ ok: false, why: 'trouble' });
+    expect(await refused).toEqual({ ok: false, why: 'trouble' });
+    expect(await checked).toBe('unsure');
+    expect(await gone).toBe('unsure');
+  });
+
   it('changes nothing for an answer that comes in time', async () => {
     const timers: (() => void)[] = [];
     const f = inTime(answering(200, { id: 'a1' }).f, POLAR_WAIT_MS, (fn) => timers.push(fn));
@@ -404,6 +426,15 @@ describe('the stand-in for Polar', () => {
     expect(status(ask(V, of(MOCK_KEY, { activation_id: 'not-an-id' })))).toBe(422);
     expect(status(ask(A, of(MOCK_KEY, { label: 'L' }), 'GET'))).toBe(405);
     expect(status(ask('/v1/elsewhere', {}))).toBe(404);
+  });
+
+  it('answers an address with no endpoint without Polar’s words, which the page reads as trouble on the way', async () => {
+    expect(json(ask('/v1/elsewhere', {}))).toEqual({ detail: 'Not Found' });
+    // Polar named at an address one step off: no key is refused, and a kept key stays.
+    const { f } = standIn();
+    const astray: Polar = { ...POLAR, api: `${POLAR.api}/v2` };
+    expect(await activate(astray, f, MOCK_KEY, 'L')).toEqual({ ok: false, why: 'trouble' });
+    expect(await validate(astray, f, MOCK_KEY, activationOf(MOCK_KEY))).toBe('unsure');
   });
 
   it('serves a page in place of the checkout, which gives the key and takes no payment', () => {

@@ -135,6 +135,13 @@ function hold(b: Element, busy: boolean): void {
   else b.removeAttribute('aria-disabled');
 }
 
+/** Whether the keyboard is where a visitor waits for Polar: in the box for a key, or nowhere. */
+function waiting(box: HTMLElement): boolean {
+  const doc = box.ownerDocument;
+  const at = doc.activeElement;
+  return !at || at === doc.body || !!box.querySelector('#cr-key')?.contains(at);
+}
+
 /** The section of each page, made the first time the page draws a report, with its worker. */
 const sections = new WeakMap<Document, Section>();
 
@@ -227,9 +234,19 @@ class Section {
   private focusNext = '';
   /** Selling the pass, in a build that sells (`VITE_SELLS`), else null. */
   private readonly sale: Sale | null;
-  /** What the box for a key says once it is in the page, and whether its button waits for Polar. */
-  private sayNext = '';
+  /**
+   * What the box for a key says, through every drawing of it (the section's worker writes it
+   * empty), and whether its button waits for Polar.
+   */
+  private words = '';
   private busy = false;
+  /** Said while the career was away: the next career comes with the box for a key, which says it. */
+  private unseen = false;
+  /** The box's live region that holds its words, and the last one that came, which is written a moment later. */
+  private wrote: Element | null = null;
+  private soon: Element | null = null;
+  /** The report Unlock was last pressed in (`gen`): Polar's answer moves the keyboard only while it shows. */
+  private unlockGen = -1;
 
   constructor(box: HTMLElement, env: SectionEnv, worker: Connect<ToCareer, FromCareer>) {
     this.box = box;
@@ -268,7 +285,10 @@ class Section {
             this.stepNow = step;
             // With no career on the page, the visitor has moved on: the keyboard stays where it is.
             if (!this.d) return;
-            this.focusNext = focus;
+            // It stays too once another report has come, or once it has left the box for a key:
+            // Polar's answer moves it only from where the visitor waits, on the report Unlock was
+            // pressed in.
+            if (focus && this.gen === this.unlockGen && waiting(this.box)) this.focusNext = focus;
             this.draw();
           },
           say: (words, busy) => this.say(words, busy),
@@ -348,8 +368,6 @@ class Section {
     this.L = null;
     this.drawing++;
     this.forget();
-    // Whatever the keyboard was to go to belonged to the career that has gone.
-    this.focusNext = '';
     this.write(html);
   }
 
@@ -364,9 +382,9 @@ class Section {
 
   private render(d: CareerData, id: number): void {
     this.fresh = id !== this.id;
-    // A new lookup starts at the offer, unless there is something to say in the box for a key:
-    // what Polar answered while the career was away.
-    if (this.fresh && !(import.meta.env.VITE_SELLS && this.sayNext)) this.stepNow = 'offer';
+    // A new lookup starts at the offer, unless Polar answered while the career was away: the box
+    // for a key then comes back and says what.
+    if (this.fresh && !(import.meta.env.VITE_SELLS && this.unseen)) this.stepNow = 'offer';
     this.d = d;
     this.id = id;
     this.forget();
@@ -404,9 +422,10 @@ class Section {
    * the keyboard off it: pressed again, it says Polar is still being asked.
    */
   private say(words: string, busy: boolean): void {
+    this.words = words;
     this.busy = busy;
     const msg = this.$('#cr-key-msg');
-    this.sayNext = msg ? '' : words;
+    this.unseen = !msg && !!words && !this.d;
     if (msg) msg.textContent = words;
     const b = this.$('#cr-key button[type="submit"]');
     if (b) hold(b, busy);
@@ -435,7 +454,7 @@ class Section {
       h?.setAttribute('tabindex', '-1');
       h?.focus();
     }
-    if (this.unlaid.length) this.env.setTimeout(() => this.lay(mine), 0);
+    this.next(mine);
   }
 
   /** Put the next piece in place, and have the browser lay it out in this task. */
@@ -444,7 +463,16 @@ class Section {
     this.unlaid = more(this.unlaid, PIECE);
     this.box.getBoundingClientRect();
     this.placed();
+    this.next(mine);
+  }
+
+  /**
+   * Ask for the next piece, or, with every piece in place, forget an element the keyboard was to
+   * go to that the drawing did not bring: a later drawing that brings it was not asked to.
+   */
+  private next(mine: number): void {
     if (this.unlaid.length) this.env.setTimeout(() => this.lay(mine), 0);
+    else this.focusNext = '';
   }
 
   /** A piece has gone in: draw what came with it, mark the record shown, and put the keyboard where it was asked for. */
@@ -465,16 +493,21 @@ class Section {
       to.focus();
     }
     if (import.meta.env.VITE_SELLS) {
-      const words = this.sayNext;
-      if (words && this.$('#cr-key-msg')) {
-        this.sayNext = '';
-        // The box has just come, with its live region. Written in the task that put it in the
-        // page, a screen reader may not say it, so it is written a moment later, unless something
-        // newer has been said there meanwhile.
-        this.env.setTimeout(() => {
-          const msg = this.$('#cr-key-msg');
-          if (msg && !msg.textContent) msg.textContent = words;
-        }, 100);
+      const msg = this.$('#cr-key-msg');
+      if (msg) {
+        this.unseen = false;
+        if (msg === this.wrote) {
+          // The same box, drawn again: the worker writes it empty, so its words go back at once.
+          if (msg.textContent !== this.words) msg.textContent = this.words;
+        } else if (msg !== this.soon) {
+          // A box that has just come, with its live region. Written in the task that put it in
+          // the page, a screen reader may not say it, so its words are written a moment later.
+          this.soon = msg;
+          this.env.setTimeout(() => {
+            this.wrote = msg;
+            if (msg.textContent !== this.words) msg.textContent = this.words;
+          }, 100);
+        }
       }
       const b = this.busy && this.$('#cr-key button[type="submit"]');
       if (b) hold(b, true);
@@ -731,6 +764,9 @@ class Section {
     if (!this.d) return;
     this.stepNow = 'key';
     this.focusNext = '#cr-key-in';
+    // The box opens empty, unless Polar is still being asked about a key: what came back while
+    // the offer showed was about a key pasted on another report.
+    if (import.meta.env.VITE_SELLS && !this.busy) this.words = '';
     this.draw();
   }
 
@@ -778,16 +814,17 @@ class Section {
     if ((e.target as Element).id !== 'cr-key') return;
     e.preventDefault();
     const key = this.$<HTMLInputElement>('#cr-key-in')?.value.trim() ?? '';
-    const msg = this.$('#cr-key-msg');
-    if (!key) {
-      if (msg)
-        msg.textContent =
-          import.meta.env.VITE_SELLS && this.sale?.polar()
-            ? 'Paste the key Polar gave you first.'
-            : 'Paste the key from your receipt first.';
-      return;
+    if (!key)
+      return this.say(
+        import.meta.env.VITE_SELLS && this.sale?.polar()
+          ? 'Paste the key Polar gave you first.'
+          : 'Paste the key from your receipt first.',
+        this.busy,
+      );
+    if (import.meta.env.VITE_SELLS && this.sale?.polar()) {
+      this.unlockGen = this.gen;
+      return this.sale.submit(key);
     }
-    if (import.meta.env.VITE_SELLS && this.sale?.polar()) return this.sale.submit(key);
     // With payments off, only the preview can be unlocked (src/config/payments.ts).
     if (this.d && passMode(paymentsFor(this.env), this.env.location.search, false).preview) {
       unlocked = true;

@@ -142,7 +142,9 @@ export function mockPolar(req: PolarRequest): PolarReply | 'network' {
       body: CHECKOUT,
     };
   const m = /^\/v1\/customer-portal\/license-keys\/(activate|validate)$/.exec(req.path);
-  if (!m) return reply(404, { error: 'ResourceNotFound', detail: 'Not found' });
+  // An address with no endpoint, answered as the framework Polar's API is built on (FastAPI) answers
+  // one, without Polar's "ResourceNotFound": the page must not take it for Polar refusing a key.
+  if (!m) return reply(404, { detail: 'Not Found' });
   if (req.method !== 'POST') return reply(405, { detail: 'Method Not Allowed' });
   let b: Record<string, unknown>;
   try {
