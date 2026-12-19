@@ -57,7 +57,7 @@ In the order the playbook runs them.
 | What | State | Pull request | Open questions |
 |---|---|---|---|
 | The career section: the career picture, fifteen records (three of them free), every streak, a calendar of days played, year by year, when you play, and a preview of the part a visitor would pay for. The owner asked on 16 December 2026 for free stats with the rest paid for, more records, and spectacular visuals. | merged | [#5](https://github.com/Sheckyboy88/chess-insights/pull/5) | Decision E: payments are off, and the paid part can only be previewed. |
-| Selling the pass through Polar, which the owner chose on 19 December 2026: the offer opens Polar's checkout, and the key it gives unlocks the paid part of every report in that browser. Built and switched off: a build holds none of it until payments are on. | in review | [#6](https://github.com/Sheckyboy88/chess-insights/pull/6) | It goes on only after the steps in "Before payments go on", below: the site off GitHub Pages (decision C), and Polar set up by the owner. |
+| Selling the pass through Polar, which the owner chose on 19 December 2026: the offer opens Polar's checkout, and the key it gives unlocks the paid part of every report in that browser. Built and switched off: a build holds none of it until payments are on. | merged | [#6](https://github.com/Sheckyboy88/chess-insights/pull/6) | It goes on only after the steps in "Before payments go on", below: the site off GitHub Pages (decision C), and Polar set up by the owner. |
 
 ### Step 14, at three checkpoints
 
