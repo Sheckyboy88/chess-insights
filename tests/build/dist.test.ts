@@ -445,7 +445,7 @@ describe('the weight of a first visit', () => {
   // the worker the page starts at once and needs for the first report. The new look of
   // 21 December 2026 (the logo and the icon, the theme in light and dark, the motion, and the
   // picture in the hero, about 1 KB of the script on its own) took what draws the page from
-  // 25,796 bytes to 27,698, and a first visit from 64,747 to 66,649.
+  // 25,796 bytes to 28,005, and a first visit from 64,747 to 66,956.
   const parts = (): Record<string, number> => ({
     page: gzip('index.html'),
     styles: gzip(STYLES),
