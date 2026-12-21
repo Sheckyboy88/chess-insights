@@ -17,18 +17,20 @@ import { career, dateOf, localDay, type Tz } from '../../../src/core/records.ts'
 import { filePool, type RatingPool } from '../../../src/core/stats.ts';
 import type { Filters, GameRecord } from '../../../src/core/types.ts';
 import type { Polar } from '../../../src/config/payments.ts';
+import type { Account } from '../../../src/data/accounts.ts';
 import { gameRows, type Lack } from '../../../src/data/protocol.ts';
 import {
   activationOf,
   devPayments,
   MOCK_KEY,
+  MOCK_KEY_2,
   mockPolar,
   STAND_IN,
 } from '../../../src/fixtures/mock-polar.ts';
 import type * as CareerCode from '../../../src/ui/career/career.ts';
-import { keep, PASS_KEY, readKept, type Store } from '../../../src/ui/career/pass.ts';
+import { keepAll, PASS_KEY, readKept, type Kept, type Store } from '../../../src/ui/career/pass.ts';
 import { label, REFUSED, type Fetch } from '../../../src/ui/career/polar.ts';
-import { GONE, RECHECK_MS, RETRY_MS } from '../../../src/ui/career/sale.ts';
+import { elsewhere, GONE, RECHECK_MS, RETRY_MS } from '../../../src/ui/career/sale.ts';
 import { layout, monthKey } from '../../../src/ui/career/picture.ts';
 import type { FromCareer, ToCareer } from '../../../src/ui/career/protocol.ts';
 import { careerWork } from '../../../src/ui/career/work.ts';
@@ -52,6 +54,10 @@ const UTC: Tz = () => 0;
 const GAMES = loadNew(download(standardPlayer(300))).games;
 /** The visitor's clock: the filters' periods count back from it. */
 const NOW = Date.UTC(2026, 11, 17, 12);
+/** Whose report the tests show, unless they say: one chess.com account. */
+const ME: readonly Account[] = [{ site: 'chess.com', name: 'synthetic-player-300-games' }];
+/** Another player's report. */
+const BEN: readonly Account[] = [{ site: 'lichess', name: 'ben' }];
 
 /** The career section's code, fetched afresh: what it remembers lasts as long as a page would. */
 async function fresh(): Promise<CareerModule> {
@@ -81,6 +87,8 @@ interface Report {
   games: readonly GameRecord[];
   f: Partial<Filters>;
   rating: { cls: string; site?: 'chess.com' | 'Lichess' | 'file' } | null;
+  /** Whose report it is: its accounts. */
+  career: readonly Account[];
   /** The worker that loads games fails before it answers, with these words. */
   fails: string;
   /** What the worker that loads games answers in place of the games, or beside them. */
@@ -157,6 +165,10 @@ function page(
     strokeRect: () => drawn.rings++,
   };
   window.HTMLCanvasElement.prototype.getContext = (() => ctx) as never;
+  // jsdom has no canvas to make a picture of: a canvas gives a PNG of three bytes.
+  window.HTMLCanvasElement.prototype.toBlob = function (done: BlobCallback) {
+    done(new window.Blob(['png'], { type: 'image/png' }));
+  };
   window.open = (url?: string | URL) => {
     opened.push(String(url));
     return null;
@@ -224,11 +236,21 @@ function page(
     drawn,
     opened,
     show: (over: Partial<Report> = {}) => {
-      const r: Report = { id: 1, final: true, games: GAMES, f: {}, rating: null, fails: '', ...over };
+      const r: Report = {
+        id: 1,
+        final: true,
+        games: GAMES,
+        f: {},
+        rating: null,
+        career: ME,
+        fails: '',
+        ...over,
+      };
       m.show(env, {
         id: r.id,
         final: r.final,
         rating: r.rating,
+        career: r.career,
         games: async () => {
           await r.until;
           if (r.fails) throw new Error(r.fails);
@@ -381,7 +403,7 @@ describe('the section', () => {
       site: 'Lichess',
       paid: false,
       preview: false,
-      sell: null,
+      sold: false,
       sample: false,
     });
     p.show({ rating: { cls: 'blitz' } });
@@ -441,6 +463,7 @@ describe('the section', () => {
         id: 1,
         final: true,
         rating: null,
+        career: ME,
         games: () => Promise.resolve({ type: 'career', req: 1, games: '', newer: true }),
       },
     );
@@ -1040,11 +1063,12 @@ describe('the lock', () => {
     expect(p.doc.querySelectorAll('.cr-free .cr-rec')).toHaveLength(3);
     expect(p.$('.cr-full')).toBeNull();
     expect(p.$('#cr-buy')).toBeNull();
+    expect(p.$('.cr-terms')).toBeNull();
     // The worker is not asked to write it either.
-    expect(p.asked[0]).toMatchObject({ paid: false, preview: false });
+    expect(p.asked[0]).toMatchObject({ paid: false, preview: false, sold: false });
   });
 
-  it('can be tried with pass=preview: unlocked with the preview key, in this tab only', async () => {
+  it('can be tried with pass=preview: unlocked with the preview key, for its report, in this tab only', async () => {
     let p = await drawnPage('?sample&pass=preview');
     expect(p.asked[0]).toMatchObject({ paid: true, preview: true });
     expect(p.$('.cr-full.cr-locked')).not.toBeNull();
@@ -1063,18 +1087,25 @@ describe('the lock', () => {
     expect(p.$('.cr-locked')).toBeNull();
     expect(p.$('.cr-full')).not.toBeNull();
     expect(p.doc.activeElement?.id).toBe('cr-full-h');
-    expect(p.text('.cr-preview')).toMatch(/^Preview: unlocked in this tab only/);
+    expect(p.text('.cr-preview')).toMatch(/^Preview: this report is unlocked in this tab only/);
     expect(p.doc.querySelectorAll('.cr-wall .cr-rec').length).toBeGreaterThan(8);
     // The streak chart is drawn at the width of its box, and again at a new width.
     expect(p.$('#cr-streaks-box svg')!.getAttribute('width')).toBe('700');
     p.width = 390;
     p.resize();
     expect(p.$('#cr-streaks-box svg')!.getAttribute('width')).toBe('390');
-    // It stays open for the next report in the tab...
+    // It stays open for the next report of the player in the tab, and with an account added, as
+    // a key would. Another player's report is locked...
     p.show({ id: 2, games: GAMES.slice(0, 100) });
     await p.settle();
     expect(p.$('.cr-locked')).toBeNull();
     expect(p.$('.cr-full')).not.toBeNull();
+    p.show({ id: 3, career: [...ME, ...BEN] });
+    await p.settle();
+    expect(p.$('.cr-locked')).toBeNull();
+    p.show({ id: 4, career: BEN });
+    await p.settle();
+    expect(p.$('.cr-locked')).not.toBeNull();
     // ...and a new page starts locked again.
     p = await drawnPage('?sample&pass=preview');
     expect(p.$('.cr-locked')).not.toBeNull();
@@ -1109,6 +1140,147 @@ describe('the lock', () => {
     await p.settle();
     expect(p.$('#cr-key')).toBeNull();
     expect(p.$('#cr-buy')).not.toBeNull();
+  });
+});
+
+describe('the copy to keep', () => {
+  /** A page whose report is of Hikaru, with every file it hands the browser to save written down. */
+  async function keeping(search = '?u=hikaru', env: Partial<CareerCode.SectionEnv> = {}) {
+    const saved: { name: string; html: string }[] = [];
+    const p = await drawnPage(
+      search,
+      {},
+      { now: () => NOW, save: (name, html) => saved.push({ name, html }), ...env },
+    );
+    p.$('#who')!.innerHTML = '<h2>Hikaru <span class="tt">GM</span></h2>';
+    return { p, saved };
+  }
+
+  it('is offered with every career: after it, or at the head of the full career once that is open', async () => {
+    let p = await drawnPage('?u=someone');
+    const row = p.$('#cr-keep')!;
+    expect(p.text('#cr-dl')).toBe('Download this report');
+    expect(p.$('#cr-dl')!.getAttribute('type')).toBe('button');
+    expect(p.text('#cr-keep > span')).toBe(
+      'One file with all of this report as it is now. It opens in any browser, without this site.',
+    );
+    // Its line is a live region, there before anything is said in it.
+    expect(p.$('#cr-keep-msg')!.getAttribute('role')).toBe('status');
+    expect(row.parentElement).toBe(p.box);
+    expect(row.previousElementSibling?.id).toBe('cr-rest');
+    expect(row.nextElementSibling?.className).toBe('cr-about');
+    p = await drawnPage('?sample&pass=preview');
+    expect(p.$('#cr-rest + #cr-keep')).not.toBeNull();
+    p.click(p.$('#cr-buy'));
+    await p.settle();
+    p.$<HTMLInputElement>('#cr-key-in')!.value = 'PREVIEW';
+    p.submitKey();
+    await p.settle();
+    expect(p.$('.cr-full > .cr-preview + #cr-keep')).not.toBeNull();
+    expect(p.box.querySelectorAll('#cr-keep')).toHaveLength(1);
+    // There is nothing to keep while games arrive, or of part of a career.
+    p.show({ id: 2, final: false });
+    await p.settle();
+    expect(p.$('#cr-keep')).toBeNull();
+  });
+
+  it('makes one file of the report on the page and hands it to the browser to save', async () => {
+    const { p, saved } = await keeping();
+    const button = p.$('#cr-dl')!;
+    button.focus();
+    p.click(button);
+    expect(p.text('#cr-keep-msg')).toBe('Making the file…');
+    // Held while the file is made, and marked so, but not disabled: the keyboard stays on it.
+    expect(button.getAttribute('aria-disabled')).toBe('true');
+    expect(p.doc.activeElement).toBe(button);
+    await vi.waitFor(() => expect(saved).toHaveLength(1));
+    const [file] = saved;
+    expect(file.name).toBe('chess-insights-hikaru-2026-12-17.html');
+    expect(p.text('#cr-keep-msg')).toBe(`Handed to your browser to save: ${file.name}.`);
+    expect(button.getAttribute('aria-disabled')).toBeNull();
+    // The picture of every game is in it as two images, for a light setting and for dark.
+    const d = new JSDOM(file.html).window.document;
+    const img = d.querySelector('.cr-pic-box picture img')!;
+    expect(img.getAttribute('src')).toBe('data:image/png;base64,cG5n');
+    expect(d.querySelector('.cr-pic-box picture source')!.getAttribute('media')).toBe(
+      '(prefers-color-scheme: dark)',
+    );
+    // Its name is the picture's, less what it says of the keyboard.
+    expect(img.getAttribute('alt')).toBe(
+      'Every game as one square, 300 games in the order they were played, one row a month.',
+    );
+    expect([img.getAttribute('width'), img.getAttribute('height')]).toEqual([
+      String(pictureOf(GAMES, 700).W),
+      String(pictureOf(GAMES, 700).H),
+    ]);
+    // Drawn whole twice more for it, once in each setting, and the picture on the page is as it was.
+    expect(d.querySelectorAll('canvas, button, script')).toHaveLength(0);
+    expect(p.$('#cr-c')).not.toBeNull();
+  });
+
+  it('makes one file at a time, and none for a report that has gone meanwhile', async () => {
+    const { p, saved } = await keeping();
+    p.click(p.$('#cr-dl'));
+    p.click(p.$('#cr-dl'));
+    await vi.waitFor(() => expect(saved).toHaveLength(1));
+    await new Promise((done) => setTimeout(done, 20));
+    expect(saved).toHaveLength(1);
+    // Asked for, and then another report comes before the file is made: nothing is saved, and the
+    // line says nothing about the report before.
+    p.click(p.$('#cr-dl'));
+    p.show({ id: 2, games: GAMES.slice(0, 100) });
+    await p.settle();
+    await new Promise((done) => setTimeout(done, 20));
+    await p.settle();
+    expect(saved).toHaveLength(1);
+    expect(p.text('#cr-keep-msg')).toBe('');
+    expect(p.$('#cr-dl')!.getAttribute('aria-disabled')).toBeNull();
+    // That report can be kept in its turn.
+    p.click(p.$('#cr-dl'));
+    await vi.waitFor(() => expect(saved).toHaveLength(2));
+  });
+
+  it('says why when the file cannot be made, and lets the button go', async () => {
+    const { p, saved } = await keeping();
+    // The browser will not draw on another canvas, as when it is out of memory.
+    p.window.HTMLCanvasElement.prototype.getContext = (() => null) as never;
+    p.click(p.$('#cr-dl'));
+    await vi.waitFor(() => expect(p.text('#cr-keep-msg')).not.toBe('Making the file…'));
+    expect(p.text('#cr-keep-msg')).toBe("Couldn't make the file. The browser could not draw the picture.");
+    expect(p.$('#cr-dl')!.getAttribute('aria-disabled')).toBeNull();
+    expect(saved).toEqual([]);
+  });
+
+  it('keeps what its line says when the section is drawn again for the filters', async () => {
+    const { p, saved } = await keeping();
+    p.click(p.$('#cr-dl'));
+    await vi.waitFor(() => expect(saved).toHaveLength(1));
+    p.show({ f: { rated: true } });
+    await p.settle();
+    expect(p.text('#cr-keep-msg')).toBe(`Handed to your browser to save: ${saved[0].name}.`);
+  });
+
+  it('holds the full career a buyer unlocked, and only what the report shows', async () => {
+    const { p, saved } = await keeping('?sample&pass=preview');
+    p.click(p.$('#cr-dl'));
+    await vi.waitFor(() => expect(saved).toHaveLength(1));
+    let d = new JSDOM(saved[0].html).window.document;
+    expect(d.querySelector('.cr-full')).toBeNull();
+    expect(d.querySelector('.cr-locked, .cr-pass, #cr-buy')).toBeNull();
+    p.click(p.$('#cr-buy'));
+    await p.settle();
+    p.$<HTMLInputElement>('#cr-key-in')!.value = 'PREVIEW';
+    p.submitKey();
+    await p.settle();
+    p.click(p.$('#cr-dl'));
+    await vi.waitFor(() => expect(saved).toHaveLength(2));
+    d = new JSDOM(saved[1].html).window.document;
+    expect(d.querySelector('.cr-full .cr-wall')).not.toBeNull();
+    expect(d.querySelectorAll('.cr-wall .cr-rec').length).toBeGreaterThan(8);
+    // The streak chart and the calendar are drawn in it, as they are on the page.
+    expect(d.querySelector('#cr-streaks-box svg')).not.toBeNull();
+    // What says how it was unlocked, and the preview's warning, are the page's, not the report's.
+    expect(d.querySelector('.cr-preview, .cr-kept, #cr-keep')).toBeNull();
   });
 });
 
@@ -1196,23 +1368,32 @@ describe('the pass, sold through Polar', () => {
 
   const kept = (sh: Shop) => readKept(sh.store);
 
-  it('offers the pass at its price, with Polar’s checkout as a link that opens in a new tab', async () => {
+  /** The key for the report of `career`, as this browser keeps it once Polar has activated it. */
+  const keptFor = (key: string, checked: number, career: readonly Account[] = ME): Kept => ({
+    key,
+    activation: activationOf(key),
+    accounts: career.map((a) => `${a.site}:${a.name}`).sort(),
+    checked,
+  });
+
+  /** Keep these keys in the shop's localStorage, in place of any it keeps, as another visit or tab would. */
+  const keep = (sh: Shop, ...keys: Kept[]): void => void keepAll(sh.store, keys);
+
+  it('offers the report at its price, with Polar’s checkout as a link that opens in a new tab', async () => {
     const sh = shop();
     const p = await drawnPage('', {}, sh.env());
-    expect(p.asked[0]).toMatchObject({
-      paid: true,
-      preview: false,
-      sell: { price: '$X', checkout: 'https://polar.test/checkout/abc', browsers: 3 },
-    });
+    expect(p.asked[0]).toMatchObject({ paid: true, preview: false, sold: true });
     const buy = p.$<HTMLAnchorElement>('#cr-buy')!;
     expect(buy.tagName).toBe('A');
     expect(buy.getAttribute('href')).toBe('https://polar.test/checkout/abc');
     expect(buy.target).toBe('_blank');
     expect(buy.rel).toBe('noopener');
-    expect(buy.textContent).toBe('Unlock the full career, $X');
-    expect(p.text('.cr-pass-note')).toBe(
-      'One payment, through Polar, which then gives you a key. One key unlocks every report, in up to 3 browsers.',
-    );
+    expect(buy.textContent).toBe('Unlock this report, $X');
+    const notes = [...p.doc.querySelectorAll('.cr-locked .cr-pass-note')].map((n) => n.textContent);
+    expect(notes).toEqual([
+      'One report: synthetic-player-300-games on chess.com, in this browser. Pay once through Polar, paste the key it gives you here, and download a copy to keep.',
+      "This site reads the games chess.com and Lichess share in public. Either can change or stop that at any time, and this site could then stop working. You're buying this report as it stands today, not updates. Refunds within 14 days of paying.",
+    ]);
     expect(p.$('#cr-have')).not.toBeNull();
     // Nothing is asked of Polar, and nothing kept, until a key is pasted.
     expect(sh.asked).toEqual([]);
@@ -1234,7 +1415,7 @@ describe('the pass, sold through Polar', () => {
     expect(p.$('.cr-pass-acts')).toBeNull();
     expect(p.doc.activeElement?.id).toBe('cr-key-in');
     expect(p.text('#cr-key > p')).toBe(
-      'Polar shows your key in its customer portal once you have paid. Buy the pass, $X',
+      "Polar shows your key in its customer portal once you've paid. Buy this report, $X",
     );
     const again = p.$<HTMLAnchorElement>('#cr-key a')!;
     expect([again.getAttribute('href'), again.target, again.rel]).toEqual([
@@ -1243,8 +1424,10 @@ describe('the pass, sold through Polar', () => {
       'noopener',
     ]);
     expect(p.text('#cr-key .cr-pass-note')).toBe(
-      'The key is sent to Polar to be checked, and kept in this browser.',
+      "The key opens synthetic-player-300-games on chess.com in this browser. It's sent to Polar to be checked, and kept here.",
     );
+    // The terms of sale are a step away from the box too.
+    expect(p.$('#cr-key + .cr-terms')).not.toBeNull();
     // The input holds no key of its own.
     expect(p.$<HTMLInputElement>('#cr-key-in')!.value).toBe('');
     // The link in the box opens the checkout again and leaves the box as it is.
@@ -1282,13 +1465,188 @@ describe('the pass, sold through Polar', () => {
     expect(p.text('.cr-kept')).toBe('Unlocked with your key, which this browser keeps.');
     expect(p.$('.cr-preview')).toBeNull();
     expect(p.doc.activeElement?.id).toBe('cr-full-h');
-    expect(kept(sh)).toEqual({ key: MOCK_KEY, activation: activationOf(MOCK_KEY), checked: NOW });
-    expect(JSON.parse(sh.store.map.get(PASS_KEY)!)).toMatchObject({ v: 1 });
-    // The next report of the same visit is open too, and asks Polar nothing.
+    expect(kept(sh)).toEqual([keptFor(MOCK_KEY, NOW)]);
+    expect(JSON.parse(sh.store.map.get(PASS_KEY)!)).toEqual({
+      v: 2,
+      keys: [
+        {
+          key: MOCK_KEY,
+          activation: activationOf(MOCK_KEY),
+          accounts: ['chess.com:synthetic-player-300-games'],
+          checked: NOW,
+        },
+      ],
+    });
+    // The next report of the player in the same visit is open too, and asks Polar nothing.
     p.show({ id: 2, games: GAMES.slice(0, 100) });
     await answered(p);
     expect(p.$('.cr-locked')).toBeNull();
     expect(sh.asked).toHaveLength(1);
+    // Another player's report is not, and its offer names that player.
+    p.show({ id: 3, career: BEN });
+    await answered(p);
+    expect(p.$('.cr-locked')).not.toBeNull();
+    expect(p.text('.cr-pass-note')).toMatch(/^One report: ben on Lichess, in this browser\./);
+    expect(sh.asked).toHaveLength(1);
+  });
+
+  it('opens the report a key was bought on, and one with an account added, and no other', async () => {
+    const sh = shop();
+    keep(sh, keptFor(MOCK_KEY, NOW));
+    const p = await drawnPage('', {}, sh.env());
+    expect(p.$('.cr-locked')).toBeNull();
+    const cases: [readonly Account[], boolean][] = [
+      // The player adds an account of their own: the report stays open.
+      [[...BEN, ...ME], true],
+      // Another player, the same name on another site, and a file are other reports.
+      [BEN, false],
+      [[{ site: 'lichess', name: 'synthetic-player-300-games' }], false],
+      [[{ site: 'file', name: '0123456789abcdef' }], false],
+    ];
+    let id = 1;
+    for (const [career, open] of cases) {
+      p.show({ id: ++id, career });
+      await answered(p);
+      expect(!p.$('.cr-locked'), JSON.stringify(career)).toBe(open);
+    }
+    // Shown, a report is asked of Polar again only once a day: none of these asked anything.
+    expect(sh.asked).toEqual([]);
+  });
+
+  it('refuses a key kept for another report without asking Polar, and names that report', async () => {
+    const sh = shop();
+    keep(sh, keptFor(MOCK_KEY, NOW, BEN));
+    const p = await drawnPage('', {}, sh.env());
+    expect(p.$('.cr-locked')).not.toBeNull();
+    p.click(p.$('#cr-have'));
+    await p.settle();
+    paste(p, ` ${MOCK_KEY} `);
+    await answered(p);
+    expect(p.text('#cr-key-msg')).toBe(elsewhere('ben on Lichess'));
+    expect(p.text('#cr-key-msg')).toBe(
+      'This key opened another report: ben on Lichess. A key opens only the report it was bought for.',
+    );
+    expect(p.$('#cr-key button[type="submit"]')!.getAttribute('aria-disabled')).toBeNull();
+    expect(p.$('.cr-locked')).not.toBeNull();
+    expect(sh.asked).toEqual([]);
+    expect(kept(sh)).toEqual([keptFor(MOCK_KEY, NOW, BEN)]);
+  });
+
+  it('keeps a key for each report bought in the browser, and opens each with its own', async () => {
+    const sh = shop();
+    const p = await drawnPage('', {}, sh.env());
+    p.click(p.$('#cr-have'));
+    await p.settle();
+    paste(p, MOCK_KEY);
+    await answered(p);
+    expect(p.$('.cr-locked')).toBeNull();
+    // Another player's report, bought with a key of its own.
+    p.show({ id: 2, career: BEN });
+    await answered(p);
+    expect(p.$('.cr-locked')).not.toBeNull();
+    p.click(p.$('#cr-have'));
+    await p.settle();
+    paste(p, MOCK_KEY_2);
+    await answered(p);
+    expect(p.$('.cr-locked')).toBeNull();
+    expect(kept(sh)).toEqual([keptFor(MOCK_KEY, NOW), keptFor(MOCK_KEY_2, NOW, BEN)]);
+    // Each opens its own, on a later visit too.
+    for (const career of [ME, BEN]) {
+      const later = await drawnPage('', { career }, sh.env());
+      expect(later.$('.cr-locked'), career[0].name).toBeNull();
+    }
+    expect(sh.asked.map((a) => a.what)).toEqual(['activate', 'activate']);
+  });
+
+  it('locks only the report whose key Polar no longer accepts, and says so only there', async () => {
+    const sh = shop();
+    const refunded = 'SYNTHETIC-PASS-REFUNDED';
+    keep(sh, keptFor(refunded, NOW), keptFor(MOCK_KEY_2, NOW + RECHECK_MS, BEN));
+    sh.clock.now = NOW + RECHECK_MS + HOUR;
+    const p = await drawnPage('', {}, sh.env());
+    await answered(p);
+    expect(sh.asked.map((a) => a.what)).toEqual(['validate']);
+    expect(p.$('.cr-locked')).not.toBeNull();
+    expect(p.text('#cr-key-msg')).toBe(GONE);
+    expect(kept(sh)).toEqual([keptFor(MOCK_KEY_2, NOW + RECHECK_MS, BEN)]);
+    // The other report is still open, and says nothing of it.
+    p.show({ id: 2, career: BEN });
+    await answered(p);
+    expect(p.$('.cr-locked')).toBeNull();
+    expect(p.$('#cr-key-msg')).toBeNull();
+    expect(sh.asked).toHaveLength(1);
+  });
+
+  it('says nothing on the report showing when the key Polar no longer accepts opened the one before', async () => {
+    const sh = shop();
+    const refunded = 'SYNTHETIC-PASS-REFUNDED';
+    keep(sh, keptFor(refunded, NOW, BEN));
+    sh.clock.now = NOW + RECHECK_MS + HOUR;
+    sh.hold();
+    const p = await drawnPage('', { career: BEN }, sh.env());
+    expect(p.$('.cr-locked')).toBeNull();
+    expect(sh.asked.map((a) => a.what)).toEqual(['validate']);
+    // The visitor moves on to a report no key opens before Polar answers.
+    p.show({ id: 2, career: ME });
+    await answered(p);
+    expect(p.$('.cr-locked')).not.toBeNull();
+    sh.release();
+    await answered(p);
+    expect(kept(sh)).toEqual([]);
+    // Its offer stays, with nothing said about a key it never had.
+    expect(p.$('#cr-buy')).not.toBeNull();
+    expect(p.$('#cr-key-msg')).toBeNull();
+  });
+
+  it('stays open, saying nothing, when Polar no longer accepts one of two keys that open the report', async () => {
+    const sh = shop();
+    const refunded = 'SYNTHETIC-PASS-REFUNDED';
+    const both = [...ME, ...BEN];
+    // A key bought on the player's own report, due to be asked about again, and one bought on the
+    // report with their Lichess account too, which opens this report as well.
+    keep(sh, keptFor(refunded, NOW), keptFor(MOCK_KEY_2, NOW + RECHECK_MS, both));
+    sh.clock.now = NOW + RECHECK_MS + HOUR;
+    const p = await drawnPage('', { career: both }, sh.env());
+    await answered(p);
+    expect(sh.asked.map((a) => a.body.key)).toEqual([refunded]);
+    expect(kept(sh)).toEqual([keptFor(MOCK_KEY_2, NOW + RECHECK_MS, both)]);
+    expect(p.$('.cr-locked')).toBeNull();
+    expect(p.text('.cr-kept')).toBe('Unlocked with your key, which this browser keeps.');
+    // Once another tab forgets the other key too, the report locks at its offer: nothing was said
+    // here about a key.
+    keep(sh);
+    for (const heard of sh.tabs) heard(PASS_KEY);
+    await answered(p);
+    expect(p.$('.cr-locked')).not.toBeNull();
+    expect(p.$('#cr-buy')).not.toBeNull();
+    expect(p.$('#cr-key-msg')).toBeNull();
+  });
+
+  it('keeps a key once when another tab kept the same key for the report while Polar answered', async () => {
+    const sh = shop();
+    const p = await drawnPage('', {}, sh.env());
+    p.click(p.$('#cr-have'));
+    await p.settle();
+    sh.hold();
+    paste(p, MOCK_KEY);
+    // The other tab's storage event has not reached this one yet.
+    keep(sh, keptFor(MOCK_KEY, NOW - HOUR));
+    sh.release();
+    await answered(p);
+    expect(p.$('.cr-locked')).toBeNull();
+    expect(kept(sh)).toEqual([keptFor(MOCK_KEY, NOW)]);
+  });
+
+  it('opens the sample’s full career, to show what one report unlocks, and asks Polar nothing', async () => {
+    const sh = shop();
+    const p = await drawnPage('?sample', { answer: { sample: true } }, sh.env());
+    expect(p.$('.cr-locked')).toBeNull();
+    expect(p.$('.cr-full')).not.toBeNull();
+    expect(p.text('.cr-kept')).toBe("The sample's full career is open, to show what one report unlocks.");
+    expect(p.$('#cr-buy')).toBeNull();
+    await answered(p);
+    expect(sh.asked).toEqual([]);
+    expect(sh.store.map.size).toBe(0);
   });
 
   it('says why Polar would not unlock, keeps nothing, and lets the visitor try again', async () => {
@@ -1349,7 +1707,7 @@ describe('the pass, sold through Polar', () => {
 
   it('opens at once on a later visit with the key this browser kept, and asks Polar again only once a day', async () => {
     const sh = shop();
-    keep(sh.store, { key: MOCK_KEY, activation: activationOf(MOCK_KEY), checked: NOW });
+    keep(sh, keptFor(MOCK_KEY, NOW));
     sh.clock.now = NOW + RECHECK_MS - HOUR;
     let p = await drawnPage('', {}, sh.env());
     expect(p.asked[0]).toMatchObject({ paid: true });
@@ -1368,7 +1726,7 @@ describe('the pass, sold through Polar', () => {
       },
     ]);
     expect(p.$('.cr-locked')).toBeNull();
-    expect(kept(sh)?.checked).toBe(NOW + RECHECK_MS + HOUR);
+    expect(kept(sh)[0]?.checked).toBe(NOW + RECHECK_MS + HOUR);
     // ...and not again that day, however often the section is drawn.
     p.show({ f: { rated: true } });
     await answered(p);
@@ -1378,7 +1736,7 @@ describe('the pass, sold through Polar', () => {
   it('locks again when Polar no longer accepts the kept key, says why, and forgets it', async () => {
     const sh = shop();
     const refunded = 'SYNTHETIC-PASS-REFUNDED';
-    keep(sh.store, { key: refunded, activation: activationOf(refunded), checked: NOW });
+    keep(sh, keptFor(refunded, NOW));
     sh.clock.now = NOW + RECHECK_MS + HOUR;
     sh.hold();
     const p = await drawnPage('', {}, sh.env());
@@ -1403,7 +1761,7 @@ describe('the pass, sold through Polar', () => {
   it('still says why it locked again once the section is drawn again for the filters', async () => {
     const sh = shop();
     const refunded = 'SYNTHETIC-PASS-REFUNDED';
-    keep(sh.store, { key: refunded, activation: activationOf(refunded), checked: NOW });
+    keep(sh, keptFor(refunded, NOW));
     sh.clock.now = NOW + RECHECK_MS + HOUR;
     const p = await drawnPage('', {}, sh.env());
     await answered(p);
@@ -1418,19 +1776,19 @@ describe('the pass, sold through Polar', () => {
   it('judges only the key it asked Polar about: one another tab kept meanwhile stays', async () => {
     const sh = shop();
     const refunded = 'SYNTHETIC-PASS-REFUNDED';
-    keep(sh.store, { key: refunded, activation: activationOf(refunded), checked: NOW });
+    keep(sh, keptFor(refunded, NOW));
     sh.clock.now = NOW + RECHECK_MS + HOUR;
     sh.hold();
     const p = await drawnPage('', {}, sh.env());
     expect(sh.asked.map((a) => a.what)).toEqual(['validate']);
     // While Polar answers about the refunded key, another tab keeps a good one, and its storage
     // event has not reached this tab yet.
-    const fresh = { key: MOCK_KEY, activation: activationOf(MOCK_KEY), checked: sh.clock.now };
-    keep(sh.store, fresh);
+    const fresh = keptFor(MOCK_KEY, sh.clock.now);
+    keep(sh, fresh);
     sh.release();
     await answered(p);
     expect(p.$('.cr-locked')).toBeNull();
-    expect(kept(sh)).toEqual(fresh);
+    expect(kept(sh)).toEqual([fresh]);
     // The key now kept was checked a moment ago, so nothing more is asked.
     p.show({ f: { rated: true } });
     await answered(p);
@@ -1441,11 +1799,12 @@ describe('the pass, sold through Polar', () => {
   it('writes why it locked again a moment after the box for a key, for a career small enough to come whole', async () => {
     const sh = shop();
     const refunded = 'SYNTHETIC-PASS-REFUNDED';
-    keep(sh.store, { key: refunded, activation: activationOf(refunded), checked: NOW });
+    keep(sh, keptFor(refunded, NOW));
     sh.clock.now = NOW + RECHECK_MS + HOUR;
     sh.hold();
-    // Twelve games: the whole section goes into the page in the task that draws it.
-    const p = await drawnPage('', { games: GAMES.slice(0, 12) }, sh.env());
+    // Three games: the whole section goes into the page in the task that draws it, the terms of
+    // sale and all.
+    const p = await drawnPage('', { games: GAMES.slice(0, 3) }, sh.env());
     expect(p.$('.cr-locked')).toBeNull();
     sh.release();
     await new Promise((done) => setTimeout(done, 0));
@@ -1459,7 +1818,7 @@ describe('the pass, sold through Polar', () => {
   it('says why the career locked again when Polar answers while the next report loads', async () => {
     const sh = shop();
     const refunded = 'SYNTHETIC-PASS-REFUNDED';
-    keep(sh.store, { key: refunded, activation: activationOf(refunded), checked: NOW });
+    keep(sh, keptFor(refunded, NOW));
     sh.clock.now = NOW + RECHECK_MS + HOUR;
     sh.hold();
     const p = await drawnPage('', {}, sh.env());
@@ -1484,11 +1843,11 @@ describe('the pass, sold through Polar', () => {
 
   it('asks again about a key kept while the clock was ahead, at once', async () => {
     const sh = shop();
-    keep(sh.store, { key: MOCK_KEY, activation: activationOf(MOCK_KEY), checked: NOW + 365 * 24 * HOUR });
+    keep(sh, keptFor(MOCK_KEY, NOW + 365 * 24 * HOUR));
     const p = await drawnPage('', {}, sh.env());
     await answered(p);
     expect(sh.asked.map((a) => a.what)).toEqual(['validate']);
-    expect(kept(sh)).toEqual({ key: MOCK_KEY, activation: activationOf(MOCK_KEY), checked: NOW });
+    expect(kept(sh)).toEqual([keptFor(MOCK_KEY, NOW)]);
     expect(p.$('.cr-locked')).toBeNull();
   });
 
@@ -1555,7 +1914,7 @@ describe('the pass, sold through Polar', () => {
     sh.hold();
     paste(p, 'NOT-A-KEY');
     // While Polar answers, a key kept in another tab opens the career, and the refusal comes then.
-    keep(sh.store, { key: MOCK_KEY, activation: activationOf(MOCK_KEY), checked: NOW });
+    keep(sh, keptFor(MOCK_KEY, NOW));
     for (const heard of sh.tabs) heard(PASS_KEY);
     await p.settle();
     sh.release();
@@ -1601,7 +1960,7 @@ describe('the pass, sold through Polar', () => {
     // The visitor follows the offer to Polar's checkout, and the box for a key is to come next,
     // with the keyboard in it. Before it does, a key kept in another tab opens the career.
     p.click(p.$('#cr-buy'));
-    keep(sh.store, { key: MOCK_KEY, activation: activationOf(MOCK_KEY), checked: NOW });
+    keep(sh, keptFor(MOCK_KEY, NOW));
     for (const heard of sh.tabs) heard(PASS_KEY);
     await p.settle();
     expect(p.$('.cr-locked')).toBeNull();
@@ -1662,12 +2021,12 @@ describe('the pass, sold through Polar', () => {
 
   it('is not drawn again when another tab only writes down that its daily check passed', async () => {
     const sh = shop();
-    keep(sh.store, { key: MOCK_KEY, activation: activationOf(MOCK_KEY), checked: NOW });
+    keep(sh, keptFor(MOCK_KEY, NOW));
     const p = await drawnPage('', {}, sh.env());
     p.$<HTMLCanvasElement>('#cr-c')!.focus();
     p.key('ArrowLeft');
     expect(p.$('#cr-tip')!.hidden).toBe(false);
-    keep(sh.store, { key: MOCK_KEY, activation: activationOf(MOCK_KEY), checked: NOW + HOUR });
+    keep(sh, keptFor(MOCK_KEY, NOW + HOUR));
     for (const heard of sh.tabs) heard(PASS_KEY);
     await p.settle();
     // The note the keyboard put up is still there.
@@ -1678,13 +2037,13 @@ describe('the pass, sold through Polar', () => {
   it('keeps the key when Polar cannot say, and asks again no sooner than ten minutes later', async () => {
     const sh = shop();
     const down = 'SYNTHETIC-PASS-DOWN';
-    keep(sh.store, { key: down, activation: activationOf(down), checked: NOW });
+    keep(sh, keptFor(down, NOW));
     sh.clock.now = NOW + RECHECK_MS + HOUR;
     const p = await drawnPage('', {}, sh.env());
     await answered(p);
     expect(sh.asked).toHaveLength(1);
     expect(p.$('.cr-locked')).toBeNull();
-    expect(kept(sh)).toEqual({ key: down, activation: activationOf(down), checked: NOW });
+    expect(kept(sh)).toEqual([keptFor(down, NOW)]);
     sh.clock.now += RETRY_MS - 1000;
     p.show({ f: { rated: true } });
     await answered(p);
@@ -1699,7 +2058,7 @@ describe('the pass, sold through Polar', () => {
   it('asks again at once when the clock has gone back since Polar could not say', async () => {
     const sh = shop();
     const down = 'SYNTHETIC-PASS-DOWN';
-    keep(sh.store, { key: down, activation: activationOf(down), checked: NOW });
+    keep(sh, keptFor(down, NOW));
     sh.clock.now = NOW + RECHECK_MS + 2 * HOUR;
     const p = await drawnPage('', {}, sh.env());
     await answered(p);
@@ -1729,7 +2088,7 @@ describe('the pass, sold through Polar', () => {
       await answered(p);
       expect(p.$('.cr-locked')).toBeNull();
       expect(p.text('.cr-kept')).toBe(
-        "Unlocked until this page is closed or reloaded. This browser isn't keeping the key, so it will need pasting again, and Polar counts each paste as one more browser.",
+        "Unlocked until this page is closed or reloaded: this browser isn't keeping the key. Download the report now to keep a copy. To open it here again, free this browser in Polar's customer portal, then paste the key.",
       );
       expect(sh.store.map.size).toBe(0);
     }
@@ -1739,7 +2098,7 @@ describe('the pass, sold through Polar', () => {
     const sh = shop();
     const p = await drawnPage('', {}, sh.env());
     expect(p.$('.cr-locked')).not.toBeNull();
-    keep(sh.store, { key: MOCK_KEY, activation: activationOf(MOCK_KEY), checked: NOW });
+    keep(sh, keptFor(MOCK_KEY, NOW));
     for (const heard of sh.tabs) heard('ci-recent');
     await p.settle();
     expect(p.$('.cr-locked')).not.toBeNull();
@@ -1773,12 +2132,12 @@ describe('the pass, sold through Polar', () => {
   it('in development, sells through the stand-in for Polar when the address asks: pass=polar', async () => {
     expect(import.meta.env.DEV).toBe(true);
     const p = await drawnPage('?pass=polar', {}, { fetch: shop().fetch, storage: () => null });
-    expect(p.asked[0]).toMatchObject({
-      sell: { price: '$X', checkout: '/mock-polar/checkout', browsers: 3 },
-    });
+    expect(p.asked[0]).toMatchObject({ paid: true, sold: true });
+    expect(p.$('#cr-buy')!.getAttribute('href')).toBe('/mock-polar/checkout');
+    expect(p.text('#cr-buy')).toBe('Unlock this report, $X');
     // Without it, development shows what the live site shows: payments off.
     const off = await drawnPage('', {}, { storage: () => null });
-    expect(off.asked[0]).toMatchObject({ paid: false, sell: null });
+    expect(off.asked[0]).toMatchObject({ paid: false, sold: false });
   });
 
   it('in development, never asks Polar itself unless LIVE_API=1 took the stand-ins away', () => {
@@ -1788,11 +2147,12 @@ describe('the pass, sold through Polar', () => {
     expect(devPayments(none, '?u=a&pass=preview', true)).toEqual(none);
     expect(devPayments(none, '?u=a&pass=polar', true)).toEqual(STAND_IN);
     expect(devPayments(none, '?u=a&pass=polar', false)).toEqual(STAND_IN);
-    // Payments on: the stand-in, at the price and the number of browsers payments.ts names, with or
-    // without the address asking. With LIVE_API=1, Polar as payments.ts names it.
-    const sold: Polar = { ...POLAR, price: '$Y', browsers: 2 };
+    // Payments on: the stand-in, on the terms payments.ts sets, with or without the address asking.
+    // With LIVE_API=1, Polar as payments.ts names it.
+    const terms = { price: '$Y', browsers: 2, refundDays: 30, support: 'https://help.example/refunds' };
+    const sold: Polar = { ...POLAR, ...terms };
     for (const search of ['', '?pass=polar'])
-      expect(devPayments(sold, search, true)).toEqual({ ...STAND_IN, price: '$Y', browsers: 2 });
+      expect(devPayments(sold, search, true)).toEqual({ ...STAND_IN, ...terms });
     expect(devPayments(sold, '', false)).toBe(sold);
   });
 });

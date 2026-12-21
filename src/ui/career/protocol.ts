@@ -5,7 +5,6 @@
 
 import type { Filters } from '../../core/types.ts';
 import type { CareerData } from './data.ts';
-import type { Sell } from './html.ts';
 
 /** What the page asks of the career section's worker. */
 export interface ToCareer {
@@ -23,8 +22,8 @@ export interface ToCareer {
   /** Whether to write the paid part: payments are on, or the owner is previewing them. */
   paid: boolean;
   preview: boolean;
-  /** How the pass is sold, for the offer: its price and where it is bought. Null while it is not sold. */
-  sell: Sell | null;
+  /** Whether reports are sold: the view then writes the offer, and how a report was unlocked. */
+  sold: boolean;
   /** The sample report's career, whose games a generator wrote. */
   sample: boolean;
 }

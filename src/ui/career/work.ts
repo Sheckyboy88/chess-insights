@@ -30,7 +30,7 @@ export function careerWork(tz: Tz): (m: ToCareer) => FromCareer {
       return {
         type: 'shown',
         seq: m.seq,
-        data: careerData({ c, tz, paid: m.paid, preview: m.preview, sell: m.sell, sample: m.sample }),
+        data: careerData({ c, tz, paid: m.paid, preview: m.preview, sold: m.sold, sample: m.sample }),
       };
     } catch (e) {
       return { type: 'failed', seq: m.seq, message: (e as Error)?.message || String(e) };

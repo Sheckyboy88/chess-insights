@@ -16,9 +16,10 @@
 // every visit fetches.
 
 import styles from './career.css?inline';
-import { PAYMENTS, type Payments } from '../../config/payments.ts';
+import { PAYMENTS, type Payments, type Polar } from '../../config/payments.ts';
 import type { RatingStats } from '../../core/types.ts';
 import { N } from '../../core/format.ts';
+import { keyOf, type Account } from '../../data/accounts.ts';
 import type { FromWorker, Lack } from '../../data/protocol.ts';
 import { connect, type Connect, type WorkerLike } from '../../worker/connect.ts';
 import { FIRST, PIECE } from '../app.ts';
@@ -28,12 +29,13 @@ import { CAREER_MISSING_HTML } from '../status-html.ts';
 import { streakChart } from './charts.ts';
 import type { CareerData } from './data.ts';
 import { devPayments } from '../../fixtures/mock-polar.ts';
-import type { Sell } from './html.ts';
-import { compose, passMode, PASS_KEY, type PassMode, type Store } from './pass.ts';
+import { keepHtml, palette, pngOf, reportFile, saveFile, type Pictures } from './keep.ts';
+import { reportName, soldHtml } from './offer.ts';
+import { compose, covers, passMode, PASS_KEY, reportOf, type PassMode, type Store } from './pass.ts';
 import { draw, hit, layout, step, type Ctx, type Layout } from './picture.ts';
 import { inTime, POLAR_WAIT_MS, type Fetch } from './polar.ts';
 import { noteOf, type FromCareer, type ToCareer } from './protocol.ts';
-import { makeSale, type Sale, type SaleEnv } from './sale.ts';
+import { GONE, makeSale, type Sale, type SaleEnv } from './sale.ts';
 
 /** The answer of the worker that loads games to `career` (src/data/protocol.ts). */
 export type CareerGames = Extract<FromWorker, { type: 'career' }>;
@@ -46,6 +48,8 @@ export interface ReportNote {
   final: boolean;
   /** The rating card's time class, and its site when it names one: whose peak the section shows. */
   rating: Pick<RatingStats, 'cls' | 'site'> | null;
+  /** The accounts it is a report of. A key opens the report it was bought on (pass.ts). */
+  career: readonly Account[];
   /** Ask the worker that drew the report for every game of the career. Rejected when that worker fails. */
   games: () => Promise<CareerGames>;
 }
@@ -69,6 +73,8 @@ export interface SectionEnv {
   onStorage?: (fn: (key: string | null) => void) => void;
   /** The visitor's clock (ms). Left out, Date.now. */
   now?: () => number;
+  /** Hands a file to the browser to save. Left out, as a download (`saveFile` in keep.ts). Tests give their own. */
+  save?: (name: string, html: string) => void;
 }
 
 /** How the pass is sold for the report showing: what the tests give, or what payments.ts says, or what development makes of it. */
@@ -98,13 +104,17 @@ const careerWorker = (): WorkerLike<ToCareer, FromCareer> =>
 function saleFor(
   env: SectionEnv,
   win: Window & typeof globalThis,
-  view: Pick<SaleEnv, 'redraw' | 'say'> & { changed: () => void },
+  view: Pick<SaleEnv, 'redraw' | 'say' | 'lost'> & {
+    changed: () => void;
+    /** The report on the page, as a key keeps it. */
+    report: () => readonly string[];
+  },
 ): Sale {
   let store: Store | null = null;
   try {
     store = env.storage ? env.storage() : win.localStorage;
   } catch {
-    // The browser refuses localStorage: a key unlocks the page until it goes.
+    // The browser refuses localStorage: a key unlocks its report until the page goes.
   }
   const sale = makeSale({
     payments: () => paymentsFor(env),
@@ -115,14 +125,16 @@ function saleFor(
     userAgent: win.navigator.userAgent,
     redraw: view.redraw,
     say: view.say,
+    name: reportName,
+    lost: view.lost,
   });
-  // A key kept or forgotten in another tab unlocks or locks this one too. Another tab's daily
-  // check rewrites the key too, and that changes nothing here, so nothing is drawn again.
+  // A key kept or forgotten in another tab unlocks or locks the report it opens here too. Another
+  // tab's daily check rewrites the keys too, and that changes nothing here, so nothing is drawn again.
   const heard = (key: string | null): void => {
     if (key !== PASS_KEY && key !== null) return;
-    const was = sale.unlocked();
+    const was = sale.unlocked(view.report());
     sale.changed();
-    if (sale.polar() && sale.unlocked() !== was) view.changed();
+    if (sale.polar() && sale.unlocked(view.report()) !== was) view.changed();
   };
   if (env.onStorage) env.onStorage(heard);
   else win.addEventListener('storage', (e) => heard(e.key));
@@ -154,11 +166,17 @@ export function show(env: SectionEnv, r: ReportNote): void {
   s.show(r);
 }
 
-/** Whether the preview of the lock has been unlocked in this tab. Never stored. */
-let unlocked = false;
+/** The reports whose preview has been unlocked in this tab, as `reportOf` keeps them. Never stored. */
+const previewed: string[][] = [];
+
+/** What the open part says on the sample report, once reports are sold: its career is open to show what one report unlocks. */
+const SAMPLE_LINE = `<p class="cr-kept">The sample's full career is open, to show what one report unlocks.</p>`;
 
 /** The keys that move the picture's cursor. */
 const NAV = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'];
+
+/** The font of the years beside the picture. */
+const FONT = '500 12px Inter, system-ui, sans-serif';
 
 /**
  * Pixels between a game's square and its note. The stylesheet's `.cr-tip::before` spans them, so
@@ -202,8 +220,11 @@ class Section {
   /** Bumped by every report, so that what was asked for an older one is dropped when it comes. */
   private gen = 0;
   private seq = 0;
-  /** What the section's worker has been asked and not yet answered: its number, the report and the lookup it is for. */
-  private want: { seq: number; gen: number; id: number } | null = null;
+  /**
+   * What the section's worker has been asked and not yet answered: its number, the report and the
+   * lookup it is for, that report's accounts as a key keeps them, and whether it is the sample.
+   */
+  private want: { seq: number; gen: number; id: number; report: string[]; sample: boolean } | null = null;
   /** The career on the page, or null, and the lookup it is of. */
   private d: CareerData | null = null;
   private id = -1;
@@ -247,6 +268,14 @@ class Section {
   private soon: Element | null = null;
   /** The report Unlock was last pressed in (`gen`): Polar's answer moves the keyboard only while it shows. */
   private unlockGen = -1;
+  /** The report on the page, as a key keeps it (`reportOf` in pass.ts), and whether it is the sample. */
+  private report: string[] = [];
+  private sample = false;
+  /** The accounts of a key Polar no longer accepts, said when a report it opened is next drawn. */
+  private lostFor: readonly string[] | null = null;
+  /** What the line of the download says, through every drawing of it, and whether a file is being made. */
+  private keepWords = '';
+  private keeping = false;
 
   constructor(box: HTMLElement, env: SectionEnv, worker: Connect<ToCareer, FromCareer>) {
     this.box = box;
@@ -292,9 +321,23 @@ class Section {
             this.draw();
           },
           say: (words, busy) => this.say(words, busy),
+          // A key Polar no longer accepts locks the report it opened where that report shows, and
+          // is said there; with no career on the page, it is said when one it opened comes.
+          lost: (accounts) => {
+            if (!this.d) {
+              this.lostFor = accounts;
+              return;
+            }
+            if (!covers(accounts, this.report) || this.sale!.unlocked(this.report)) return;
+            // Said first, so that the box for a key comes with it.
+            this.say(GONE, false);
+            this.stepNow = 'key';
+            this.draw();
+          },
           changed: () => {
             if (this.d) this.draw();
           },
+          report: () => this.report,
         })
       : null;
     // Started now, with the first report, so that its file has arrived by the time loading ends.
@@ -322,7 +365,7 @@ class Section {
         if (a.lack) return this.clear(lackHtml(a.lack));
         if (!a.games || !a.f || a.now === undefined) return this.clear(failedHtml(LOST));
         const seq = ++this.seq;
-        this.want = { seq, gen, id: r.id };
+        this.want = { seq, gen, id: r.id, report: reportOf(r.career.map(keyOf)), sample: !!a.sample };
         this.send({
           type: 'show',
           seq,
@@ -333,7 +376,7 @@ class Section {
           site: r.rating?.site ?? null,
           paid: pass.mode !== 'off',
           preview: pass.preview,
-          sell: pass.sell,
+          sold: !!pass.sold,
           sample: !!a.sample,
         });
       },
@@ -349,7 +392,7 @@ class Section {
     if (m.type === 'ready' || !w || m.seq !== w.seq || w.gen !== this.gen) return;
     this.want = null;
     if (m.type === 'failed') this.clear(failedHtml(m.message));
-    else this.render(m.data, w.id);
+    else this.render(m.data, w);
   }
 
   /**
@@ -380,13 +423,25 @@ class Section {
     this.tipAt = -1;
   }
 
-  private render(d: CareerData, id: number): void {
-    this.fresh = id !== this.id;
-    // A new lookup starts at the offer, unless Polar answered while the career was away: the box
-    // for a key then comes back and says what.
-    if (this.fresh && !(import.meta.env.VITE_SELLS && this.unseen)) this.stepNow = 'offer';
+  private render(d: CareerData, w: { id: number; report: string[]; sample: boolean }): void {
+    this.fresh = w.id !== this.id;
+    this.report = w.report;
+    this.sample = w.sample;
+    if (this.fresh) {
+      // A new lookup starts at the offer, unless Polar answered while the career was away: the
+      // box for a key then comes back and says what. A key Polar no longer accepts is said on the
+      // next report it opened, and on no other.
+      const lost = import.meta.env.VITE_SELLS && !!this.lostFor && covers(this.lostFor, w.report);
+      this.lostFor = null;
+      if (lost && !this.sale?.unlocked(w.report)) {
+        this.words = GONE;
+        this.stepNow = 'key';
+      } else if (!(import.meta.env.VITE_SELLS && this.unseen)) this.stepNow = 'offer';
+      // What the download said was about the report before.
+      if (!this.keeping) this.keepWords = '';
+    }
     this.d = d;
-    this.id = id;
+    this.id = w.id;
     this.forget();
     this.draw();
   }
@@ -399,21 +454,40 @@ class Section {
     this.tipAt = -1;
     this.pictured = false;
     const pass = this.mode();
-    const sold = import.meta.env.VITE_SELLS && !!pass.sell;
-    this.write(compose(this.d!, pass.mode, this.stepNow, sold ? this.sale!.keptLine() : ''));
-    if (sold) this.sale!.check();
+    const p = import.meta.env.VITE_SELLS ? pass.sold : null;
+    this.write(
+      compose(
+        this.d!,
+        pass.mode,
+        this.stepNow,
+        p ? (this.sample ? SAMPLE_LINE : this.sale!.keptLine(this.report)) : '',
+        p && pass.mode === 'locked' ? soldHtml(this.stepNow, p, reportName(this.report)) : '',
+        keepHtml(this.keepWords, this.keeping),
+      ),
+    );
+    if (p && !this.sample) this.sale!.check(this.report);
   }
 
-  /** Whether the part the pass unlocks shows, locked or open, and how it is sold when it is. */
-  private mode(): { mode: PassMode; preview: boolean; sell: Sell | null } {
+  /**
+   * Whether the part a payment unlocks shows, locked or open, and how reports are sold when they
+   * are. The sample's is open once they are: it shows what one report unlocks, and is never sold.
+   */
+  private mode(): { mode: PassMode; preview: boolean; sold: Polar | null } {
     const p = import.meta.env.VITE_SELLS && this.sale?.polar();
     if (p)
       return {
-        mode: this.sale!.unlocked() ? 'open' : 'locked',
+        mode: this.sample || this.sale!.unlocked(this.report) ? 'open' : 'locked',
         preview: false,
-        sell: { price: p.price, checkout: p.checkout, browsers: p.browsers },
+        sold: p,
       };
-    return { ...passMode(paymentsFor(this.env), this.env.location.search, unlocked), sell: null };
+    return {
+      ...passMode(
+        paymentsFor(this.env),
+        this.env.location.search,
+        previewed.some((r) => covers(r, this.report)),
+      ),
+      sold: null,
+    };
   }
 
   /**
@@ -593,7 +667,7 @@ class Section {
       label: v('--mute', '#575e74'),
       bg: v('--bg', '#fff'),
       ring: v('--ink', '#0f1220'),
-      font: '500 12px Inter, system-ui, sans-serif',
+      font: FONT,
       only: this.only,
       cursor: this.cursor,
       upTo,
@@ -737,6 +811,10 @@ class Section {
       return;
     }
     if (!b || !this.d) return;
+    if (b.id === 'cr-dl') {
+      void this.download();
+      return;
+    }
     if (b.dataset.tip) {
       const which = b.dataset.tip;
       if (which === 'close') {
@@ -823,13 +901,82 @@ class Section {
       );
     if (import.meta.env.VITE_SELLS && this.sale?.polar()) {
       this.unlockGen = this.gen;
-      return this.sale.submit(key);
+      return this.sale.submit(key, this.report);
     }
-    // With payments off, only the preview can be unlocked (src/config/payments.ts).
+    // With payments off, only the preview can be unlocked (src/config/payments.ts), and only for
+    // the report it is unlocked on, as a key would be.
     if (this.d && passMode(paymentsFor(this.env), this.env.location.search, false).preview) {
-      unlocked = true;
+      previewed.push(this.report);
       this.focusNext = '#cr-full-h';
       this.draw();
     }
+  }
+
+  // ---------- the copy to keep ----------
+
+  /** Make the file of the report on the page and hand it to the browser, saying how it went. */
+  private async download(): Promise<void> {
+    if (this.keeping || !this.d) return;
+    const gen = this.gen;
+    this.keepSay('Making the file…', true);
+    try {
+      const pictures = await this.pictures();
+      // Another report has come meanwhile: its own file is made when it is asked for.
+      if (gen !== this.gen) return this.keepSay('', false);
+      const file = reportFile(this.env.doc, new Date((this.env.now ?? Date.now)()), pictures);
+      if (this.env.save) this.env.save(file.name, file.html);
+      else saveFile(this.win, file.name, file.html);
+      this.keepSay(`Handed to your browser to save: ${file.name}.`, false);
+    } catch (e) {
+      this.keepSay(`Couldn't make the file. ${(e as Error)?.message || String(e)}`, false);
+    }
+  }
+
+  /** Say how the download goes, in its line, and hold its button while the file is made. */
+  private keepSay(words: string, busy: boolean): void {
+    this.keepWords = words;
+    this.keeping = busy;
+    const msg = this.$('#cr-keep-msg');
+    if (msg) msg.textContent = words;
+    const b = this.$('#cr-dl');
+    if (b) hold(b, busy);
+  }
+
+  /**
+   * The picture of every game as the file shows it: drawn again, whole, with no record shown and no
+   * cursor, at the size it has on the page, once in the colours of a light setting and once in
+   * dark. Null when the box was too narrow for a picture.
+   */
+  private async pictures(): Promise<Pictures | null> {
+    const L = this.L;
+    const d = this.d;
+    if (!L || !d) return null;
+    const ratio = Math.min(2, this.win.devicePixelRatio || 1);
+    const image = (dark: boolean): Promise<string> => {
+      const c = this.env.doc.createElement('canvas');
+      c.width = Math.round(L.W * ratio);
+      c.height = Math.round(L.H * ratio);
+      const ctx = c.getContext('2d');
+      if (!ctx) throw new Error('The browser could not draw the picture.');
+      ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+      const v = palette(this.env.doc, dark);
+      draw(ctx, L, d.results, {
+        fill: [v('--cl', '#ec5e1a'), v('--cd', '#858b9c'), v('--cw', '#036639')],
+        rule: v('--line', '#e1e4ee'),
+        label: v('--mute', '#575e74'),
+        bg: v('--bg', '#fff'),
+        ring: v('--ink', '#0f1220'),
+        font: FONT,
+        only: null,
+        cursor: -1,
+        upTo: Infinity,
+      });
+      return pngOf(c, this.win);
+    };
+    const light = await image(false);
+    const dark = await image(true);
+    // The picture's name, less what it says of the keyboard, which an image has no use for.
+    const alt = (this.$('#cr-c')?.getAttribute('aria-label') ?? '').split('. ')[0];
+    return { light, dark, alt: alt ? `${alt}.` : 'Every game, one square each.', width: L.W, height: L.H };
   }
 }

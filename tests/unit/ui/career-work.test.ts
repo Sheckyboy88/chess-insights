@@ -32,7 +32,7 @@ const ask = (
   site: null,
   paid: false,
   preview: false,
-  sell: null,
+  sold: false,
   sample: false,
   ...over,
 });

@@ -2,8 +2,9 @@
 // chess.com and Lichess, and the page asks this machine for everything. Later steps are built
 // in this mode, so it is checked like the rest.
 
+import { readFileSync } from 'node:fs';
 import { test as base, expect, type Page, type Request } from '@playwright/test';
-import { activationOf, MOCK_KEY } from '../../src/fixtures/mock-polar.ts';
+import { activationOf, MOCK_KEY, MOCK_KEY_2 } from '../../src/fixtures/mock-polar.ts';
 import { FIXTURES } from '../../src/fixtures/standard.ts';
 import { DEV } from './support/address.ts';
 import { DB, putStored, storeEntries } from './support/site.ts';
@@ -263,11 +264,12 @@ test('a Lichess stream cut off half way through a game is picked up where it sto
   expect(seen.errors).toEqual([]);
 });
 
-// Payments are off, and a build holds none of the code that sells the pass (tests/build/). In
-// development `pass=polar` sells it through the stand-in for Polar on the development server
+// Payments are off, and a build holds none of the code that sells a report (tests/build/). In
+// development `pass=polar` sells through the stand-in for Polar on the development server
 // (src/fixtures/mock-polar.ts), so the whole way through is tried before it is turned on.
-test.describe('the pass, sold through the stand-in for Polar', () => {
-  const report = `${DEV}?u=${FIXTURES[300].user}&pass=polar`;
+test.describe('a report, sold through the stand-in for Polar', () => {
+  const user = FIXTURES[300].user;
+  const report = `${DEV}?u=${user}&pass=polar`;
 
   test('the offer opens the checkout in a tab of its own, its key unlocks the career, and the browser keeps it', async ({
     page,
@@ -281,12 +283,24 @@ test.describe('the pass, sold through the stand-in for Polar', () => {
     await expect(page.locator('.cr-full.cr-locked')).toBeVisible();
     const offer = page.locator('a#cr-buy');
     // The stand-in's price is a placeholder.
-    await expect(offer).toHaveText('Unlock the full career, $X');
+    await expect(offer).toHaveText('Unlock this report, $X');
     await expect(offer).toHaveAttribute('href', '/mock-polar/checkout');
     await expect(offer).toHaveAttribute('target', '_blank');
-    await expect(page.locator('.cr-pass-note')).toHaveText(
-      'One payment, through Polar, which then gives you a key. One key unlocks every report, in up to 3 browsers.',
+    await expect(page.locator('.cr-locked .cr-pass-note')).toHaveText([
+      `One report: ${user} on chess.com, in this browser. Pay once through Polar, paste the key it gives you here, and download a copy to keep.`,
+      "This site reads the games chess.com and Lichess share in public. Either can change or stop that at any time, and this site could then stop working. You're buying this report as it stands today, not updates. Refunds within 14 days of paying.",
+    ]);
+    await expect(page.locator('.cr-plain')).toBeVisible();
+    // The terms of sale open from their name, by keyboard too.
+    const terms = page.locator('details.cr-terms');
+    await expect(terms.locator('li').first()).toBeHidden();
+    await terms.locator('summary').focus();
+    await page.keyboard.press('Enter');
+    await expect(terms.locator('li')).toHaveCount(6);
+    await expect(terms.locator('li').nth(4)).toHaveText(
+      'Refunds. Ask within 14 days of paying, at refunds@example.com. After that there are no refunds, except where the law gives you one.',
     );
+    await expect(terms.locator('a[href="mailto:refunds@example.com"]')).toBeVisible();
     // The checkout opens in a new tab, and the box for a key takes the offer's place.
     const [checkout] = await Promise.all([context.waitForEvent('page'), offer.click()]);
     await expect(checkout.locator('#key')).toHaveText(MOCK_KEY);
@@ -294,7 +308,7 @@ test.describe('the pass, sold through the stand-in for Polar', () => {
     await expect(page.locator('#cr-key-in')).toBeFocused();
     await expect(page.locator('#cr-key-in')).toHaveValue('');
     await expect(page.locator('#cr-key .cr-pass-note')).toHaveText(
-      'The key is sent to Polar to be checked, and kept in this browser.',
+      `The key opens ${user} on chess.com in this browser. It's sent to Polar to be checked, and kept here.`,
     );
     await page.locator('#cr-key-in').fill(MOCK_KEY);
     await page.keyboard.press('Enter');
@@ -306,7 +320,18 @@ test.describe('the pass, sold through the stand-in for Polar', () => {
     const kept = JSON.parse(
       (await page.evaluate(() => localStorage.getItem('ci-pass'))) ?? 'null',
     ) as unknown;
-    expect(kept).toMatchObject({ v: 1, key: MOCK_KEY, activation: activationOf(MOCK_KEY) });
+    expect(kept).toMatchObject({
+      v: 2,
+      keys: [{ key: MOCK_KEY, activation: activationOf(MOCK_KEY), accounts: [`chess.com:${user}`] }],
+    });
+    // The copy to keep holds the full career, and nothing of the lock or of how it was unlocked.
+    await expect(page.locator('.cr-full > .cr-kept + #cr-keep')).toBeVisible();
+    const [download] = await Promise.all([page.waitForEvent('download'), page.locator('#cr-dl').click()]);
+    const file = readFileSync(await download.path(), 'utf8');
+    // The stylesheet comes whole, so only the body is read for what was left out.
+    const body = file.slice(file.indexOf('<body'));
+    expect((body.match(/<li class="cr-rec"/g) ?? []).length).toBe(15);
+    expect(body).not.toMatch(/cr-kept|cr-locked|cr-buy|cr-key|Polar/);
     // Loaded again, the career is open at once, and Polar is asked nothing for a day.
     await page.reload();
     await reportOn(page);
@@ -314,6 +339,50 @@ test.describe('the pass, sold through the stand-in for Polar', () => {
     await expect(page.locator('.cr-full:not(.cr-locked)')).toBeVisible();
     await expect(page.locator('.cr-kept')).toBeVisible();
     expect(polar(seen)).toHaveLength(2);
+    expect(seen.errors).toEqual([]);
+  });
+
+  test('a key opens the report it was bought on, and another player’s report needs a key of its own', async ({
+    page,
+    seen,
+  }) => {
+    test.setTimeout(240_000);
+    await page.goto(report);
+    await reportOn(page);
+    await careerOn(page);
+    await page.locator('#cr-have').click();
+    await page.locator('#cr-key-in').fill(MOCK_KEY);
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.cr-full:not(.cr-locked)')).toBeVisible();
+    // Another player's report is locked, and its offer names that player.
+    const other = FIXTURES[3000].user;
+    await page.goto(`${DEV}?u=${other}&pass=polar`);
+    await reportOn(page);
+    await careerOn(page);
+    await expect(page.locator('.cr-full.cr-locked')).toBeVisible();
+    await expect(page.locator('.cr-locked .cr-pass-note').first()).toContainText(
+      `One report: ${other} on chess.com`,
+    );
+    // The first player's key is refused here without asking Polar, and names its report.
+    await page.locator('#cr-have').click();
+    await page.locator('#cr-key-in').fill(MOCK_KEY);
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#cr-key-msg')).toHaveText(
+      `This key opened another report: ${user} on chess.com. A key opens only the report it was bought for.`,
+    );
+    expect(polar(seen)).toEqual(['/v1/customer-portal/license-keys/activate']);
+    await page.locator('#cr-key-in').fill(MOCK_KEY_2);
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.cr-full:not(.cr-locked)')).toBeVisible();
+    // Each report opens with its own key.
+    await page.goto(report);
+    await reportOn(page);
+    await careerOn(page);
+    await expect(page.locator('.cr-full:not(.cr-locked)')).toBeVisible();
+    expect(polar(seen)).toEqual([
+      '/v1/customer-portal/license-keys/activate',
+      '/v1/customer-portal/license-keys/activate',
+    ]);
     expect(seen.errors).toEqual([]);
   });
 
@@ -326,17 +395,20 @@ test.describe('the pass, sold through the stand-in for Polar', () => {
     const refunded = 'SYNTHETIC-PASS-REFUNDED';
     await page.goto(DEV);
     await page.evaluate(
-      ([key, activation]) =>
+      ([key, activation, account]) =>
         localStorage.setItem(
           'ci-pass',
-          JSON.stringify({ v: 1, key, activation, checked: Date.now() - 2 * 86_400_000 }),
+          JSON.stringify({
+            v: 2,
+            keys: [{ key, activation, accounts: [account], checked: Date.now() - 2 * 86_400_000 }],
+          }),
         ),
-      [refunded, activationOf(refunded)],
+      [refunded, activationOf(refunded), `chess.com:${user}`],
     );
     await page.goto(report);
     await reportOn(page);
     await expect(page.locator('#cr-key-msg')).toHaveText(
-      'Polar no longer accepts the key this browser kept, so the full career is locked again. It may have been refunded, or this browser freed at Polar.',
+      'Polar no longer accepts the key this browser kept for this report, so its full career is locked again. It may have been refunded, or this browser freed at Polar.',
     );
     await expect(page.locator('.cr-full.cr-locked')).toBeVisible();
     await careerOn(page);
@@ -346,7 +418,7 @@ test.describe('the pass, sold through the stand-in for Polar', () => {
     await page.locator('#cr-key-in').fill('SYNTHETIC-PASS-FULL');
     await page.keyboard.press('Enter');
     await expect(page.locator('#cr-key-msg')).toHaveText(
-      "Polar won't unlock with this key. It may already be in use in 3 browsers, its limit, or have been refunded or disabled. A browser can be freed in Polar's customer portal.",
+      "Polar won't unlock with this key. It may already be in use in another browser, or have been refunded or disabled. A browser can be freed in Polar's customer portal.",
     );
     await expect(page.locator('#cr-key-in')).toBeFocused();
     await expect(page.locator('.cr-full.cr-locked')).toBeVisible();

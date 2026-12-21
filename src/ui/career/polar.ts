@@ -1,11 +1,12 @@
 // What the page asks Polar about a key, once payments are on (src/config/payments.ts).
 //
-// Polar sells the pass and gives each buyer a licence key. The page asks Polar's endpoints for
+// Polar sells reports and gives each buyer a licence key. The page asks Polar's endpoints for
 // licence keys that are made for public clients, which need no secret: only the key the buyer
-// pastes and the organisation's id. A key is activated once in each browser, which counts towards
-// the limit set at Polar, and the activation's id is kept beside the key. A browser that keeps a
-// key asks Polar again at most once a day whether it still holds, with that id, so that a
-// refunded key, or a browser freed at Polar, locks again. docs/DATA.md links Polar's description
+// pastes and the organisation's id. A key is activated in the browser it is pasted in, which counts
+// towards the limit set at Polar, one browser, and the activation's id is kept beside the key and
+// the report it opens (sale.ts). A browser that keeps a key asks Polar again at most once a day
+// whether it still holds, with that id, so that a refunded key, or a browser freed at Polar, locks
+// its report again. docs/DATA.md links Polar's description
 // of both requests, under "Polar". No address of Polar's is written here: the one the page asks is
 // the one src/config/payments.ts names.
 //
@@ -34,7 +35,7 @@ export type Standing = 'good' | 'gone' | 'unsure';
 export const REFUSED: Record<Refusal, (p: Polar) => string> = {
   unknown: () => "Polar doesn't know this key. Check that it was copied whole.",
   refused: (p) =>
-    `Polar won't unlock with this key. It may already be in use in ${p.browsers} browser${p.browsers === 1 ? '' : 's'}, its limit, or have been refunded or disabled. A browser can be freed in Polar's customer portal.`,
+    `Polar won't unlock with this key. It may already be in use in ${p.browsers === 1 ? 'another browser' : `${p.browsers} browsers, its limit`}, or have been refunded or disabled. A browser can be freed in Polar's customer portal.`,
   busy: () => 'Polar asked for a pause. Try again in a minute.',
   unreachable: () => "Couldn't reach Polar. Check the connection and try again.",
   trouble: () => "Polar couldn't check the key just now. Try again in a few minutes.",

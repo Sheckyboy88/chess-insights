@@ -839,7 +839,7 @@ export function startApp(env: AppEnv): void {
         from.send({ type: 'career', id: from.id, req: r });
       });
     (careerCode ??= env.career()).then(
-      (c) => c.show(env, { id: from.id, final: m.final, rating: m.rating, games }),
+      (c) => c.show(env, { id: from.id, final: m.final, rating: m.rating, career: from.career, games }),
       () => {
         careerCode = undefined;
         const box = $('#career')!;

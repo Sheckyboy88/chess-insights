@@ -4,7 +4,7 @@
 
 import { localDay, dateOf, type Career, type Tz } from '../../core/records.ts';
 import type { GameRecord } from '../../core/types.ts';
-import { NAMES, parts, type Parts, type Sell } from './html.ts';
+import { NAMES, parts, type Parts } from './html.ts';
 import { count, gameLines, gameLink } from './words.ts';
 
 export interface CareerData extends Parts {
@@ -82,14 +82,14 @@ export interface DataInput {
   /** Whether to write the paid part: payments are on, or the owner is previewing them. */
   paid: boolean;
   preview: boolean;
-  /** How the pass is sold, when it is: the offer's price and link. */
-  sell?: Sell | null;
+  /** Whether reports are sold: the view then writes the offer, and how a report was unlocked. */
+  sold?: boolean;
   /** The sample report's career, whose games a generator wrote. */
   sample?: boolean;
 }
 
 /** Everything the page needs to show a career. */
-export function careerData({ c, tz, paid, preview, sell, sample }: DataInput): CareerData {
+export function careerData({ c, tz, paid, preview, sold, sample }: DataInput): CareerData {
   const n = c.games.length;
   const months = new Int32Array(n);
   const results = new Float32Array(n);
@@ -107,7 +107,7 @@ export function careerData({ c, tz, paid, preview, sell, sample }: DataInput): C
   });
   noteAt[n] = at;
   return {
-    ...parts({ c, tz, paid, preview, sell, sample }),
+    ...parts({ c, tz, paid, preview, sold, sample }),
     months,
     results,
     notes: notes.join(''),

@@ -30,7 +30,15 @@ import {
   tiles,
   type SectionInput,
 } from '../../../src/ui/career/html.ts';
-import { compose, passMode, restOf, wantsPreview } from '../../../src/ui/career/pass.ts';
+import {
+  compose,
+  KEEP_AT,
+  KEPT_AT,
+  passMode,
+  restOf,
+  SOLD_AT,
+  wantsPreview,
+} from '../../../src/ui/career/pass.ts';
 import {
   draw,
   hit,
@@ -955,7 +963,7 @@ describe('the section', () => {
     expect(h).toContain(
       '<li>12 more records, such as your longest run without a loss and most days in a row</li>',
     );
-    expect(h).toContain('<button class="btn pri" type="button" id="cr-buy">Unlock the full career</button>');
+    expect(h).toContain('<button class="btn pri" type="button" id="cr-buy">Unlock this report</button>');
     expect(h).toContain('<p class="cr-pass-note">Preview: no payment is taken and nothing is stored.</p>');
     expect(h).not.toContain('id="cr-key"');
     expect(h).not.toMatch(/\$|€|£|price/i);
@@ -1024,7 +1032,7 @@ describe('the section', () => {
       'cr-cal',
       'cr-week',
     ]);
-    expect(h).toContain('Preview: unlocked in this tab only, and no payment was taken.');
+    expect(h).toContain('Preview: this report is unlocked in this tab only, and no payment was taken.');
     expect(sectionHtml(input({ mode: 'open', preview: false }))).not.toContain('Preview');
     expect(h).not.toContain('NaN');
   });
@@ -1051,12 +1059,15 @@ describe('the section', () => {
     expect([free.open, free.offer, free.key]).toEqual(['', '', '']);
     const paid = parts({ c: C300, tz: UTC, paid: true, preview: true });
     expect(paid.top).toBe(free.top);
+    // The open part marks the one place where the view puts the button that downloads the report.
+    expect(paid.open.split(KEEP_AT)).toHaveLength(2);
+    const open = paid.open.replace(KEEP_AT, '');
     for (const [mode, step, part] of [
       ['off', 'offer', ''],
       ['locked', 'offer', paid.offer],
       ['locked', 'key', paid.key],
-      ['open', 'offer', paid.open],
-      ['open', 'key', paid.open],
+      ['open', 'offer', open],
+      ['open', 'key', open],
     ] as const) {
       expect(restOf(paid, mode, step)).toBe(part);
       // The section as the page leaves it, once every piece is in, is the parts in order.
@@ -1068,6 +1079,42 @@ describe('the section', () => {
     expect(paid.offer).toContain('id="cr-buy"');
     expect(paid.key).toContain('id="cr-key"');
     expect(paid.open).toContain('id="cr-streaks-box"');
+    // The button that downloads the report heads the full career when it is open, after what says
+    // how it was unlocked, and otherwise follows the rest, above the line at the bottom.
+    const KEEP = '<p class="cr-keep" id="cr-keep">Download</p>';
+    expect(paid.open).toMatch(/<p class="warn cr-preview">[^<]*<\/p><!--keep--><ul class="cr-recs cr-wall">/);
+    expect(compose(paid, 'open', 'key', '', '', KEEP)).toBe(
+      `${paid.top}<div class="cr-rest" id="cr-rest">${paid.open.replace(KEEP_AT, KEEP)}</div>${paid.about}`,
+    );
+    for (const [mode, step] of [
+      ['off', 'offer'],
+      ['locked', 'offer'],
+      ['locked', 'key'],
+    ] as const)
+      expect(compose(paid, mode, step, '', '', KEEP)).toBe(
+        `${paid.top}<div class="cr-rest" id="cr-rest">${restOf(paid, mode, step)}</div>${KEEP}${paid.about}`,
+      );
+  });
+
+  it('marks where the view writes the offer and how the report was unlocked, when reports are sold', () => {
+    const sold = parts({ c: C300, tz: UTC, paid: true, preview: false, sold: true });
+    // The offer names the report and its price, which the section's worker is not told.
+    for (const step of ['offer', 'key'] as const) {
+      expect(sold[step].split(SOLD_AT), step).toHaveLength(2);
+      expect(sold[step], step).not.toMatch(/id="cr-buy"|id="cr-key"|Preview/);
+    }
+    expect(sold.open).toContain(`id="cr-full-h" tabindex="-1">The full career</h3>${KEPT_AT}${KEEP_AT}`);
+    const OFFER = '<a class="btn pri" id="cr-buy">Unlock this report, $X</a>';
+    expect(restOf(sold, 'locked', 'offer', 'unused', OFFER, 'unused')).toBe(
+      sold.offer.replace(SOLD_AT, OFFER),
+    );
+    expect(restOf(sold, 'open', 'offer', '<p class="cr-kept">Kept</p>', 'unused', 'K')).toBe(
+      sold.open.replace(KEPT_AT, '<p class="cr-kept">Kept</p>').replace(KEEP_AT, 'K'),
+    );
+    expect(Object.values(sold).join('')).not.toMatch(/\$|Polar|Terms of sale/);
+    // Not sold, nothing is marked for the view but the download.
+    const preview = parts({ c: C300, tz: UTC, paid: true, preview: true });
+    expect(Object.values(preview).join('')).not.toMatch(/<!--(kept|sold)-->/);
   });
 
   it("says at the bottom whose ratings they are: one site's, the files', or each site's own", () => {
