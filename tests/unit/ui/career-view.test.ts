@@ -95,6 +95,8 @@ interface Report {
   answer?: Partial<CareerCode.CareerGames>;
   /** The answer waits for this. */
   until?: Promise<void>;
+  /** What the page does when the copy to keep asks for the rest of the report (`finish` in ReportNote). */
+  finish?: () => boolean;
 }
 
 interface Page {
@@ -111,6 +113,8 @@ interface Page {
   settle: () => Promise<void>;
   /** Run the next task that is waiting, after the promises before it. False when there is none. */
   step: () => Promise<boolean>;
+  /** Put a task at the end of the line, as the page's own setTimeout does. */
+  task: (fn: () => void) => void;
   /** Run the timers set for a second or more, which wait for the test: Polar's time to answer. */
   late: () => void;
   /** The page's width may have changed. */
@@ -251,6 +255,7 @@ function page(
         final: r.final,
         rating: r.rating,
         career: r.career,
+        finish: r.finish,
         games: async () => {
           await r.until;
           if (r.fails) throw new Error(r.fails);
@@ -271,6 +276,9 @@ function page(
       if (tasks.length) await p.settle();
     },
     step,
+    task: (fn: () => void) => {
+      tasks.push(fn);
+    },
     late: () => {
       for (const fn of held.splice(0)) fn();
     },
@@ -1144,6 +1152,9 @@ describe('the lock', () => {
 });
 
 describe('the copy to keep', () => {
+  /** What the line under the button says when the report a file was asked on is replaced first. */
+  const CHANGED = 'The report changed before the file was made.';
+
   /** A page whose report is of Hikaru, with every file it hands the browser to save written down. */
   async function keeping(search = '?u=hikaru', env: Partial<CareerCode.SectionEnv> = {}) {
     const saved: { name: string; html: string }[] = [];
@@ -1226,14 +1237,14 @@ describe('the copy to keep', () => {
     await new Promise((done) => setTimeout(done, 20));
     expect(saved).toHaveLength(1);
     // Asked for, and then another report comes before the file is made: nothing is saved, and the
-    // line says nothing about the report before.
+    // line says why.
     p.click(p.$('#cr-dl'));
     p.show({ id: 2, games: GAMES.slice(0, 100) });
     await p.settle();
     await new Promise((done) => setTimeout(done, 20));
     await p.settle();
     expect(saved).toHaveLength(1);
-    expect(p.text('#cr-keep-msg')).toBe('');
+    expect(p.text('#cr-keep-msg')).toBe(CHANGED);
     expect(p.$('#cr-dl')!.getAttribute('aria-disabled')).toBeNull();
     // That report can be kept in its turn.
     p.click(p.$('#cr-dl'));
@@ -1320,7 +1331,92 @@ describe('the copy to keep', () => {
     await p.settle();
     expect(saved).toEqual([]);
     expect(p.text('#cr-h')).toMatch(/^50 games, /);
-    expect(p.text('#cr-keep-msg')).toBe('');
+    expect(p.text('#cr-keep-msg')).toBe(CHANGED);
+    expect(p.$('#cr-dl')!.getAttribute('aria-disabled')).toBeNull();
+  });
+
+  it('says so when the filters change while the file is made, and makes the next report’s when asked', async () => {
+    const { p, saved } = await keeping();
+    p.click(p.$('#cr-dl'));
+    expect(p.text('#cr-keep-msg')).toBe('Making the file…');
+    // The same lookup, drawn again for a filter before the file is made.
+    p.show({ f: { rated: true }, games: GAMES.slice(0, 100) });
+    await p.settle();
+    await new Promise((done) => setTimeout(done, 20));
+    await p.settle();
+    expect(saved).toEqual([]);
+    expect(p.text('#cr-h')).toMatch(/^100 games, /);
+    expect(p.text('#cr-keep-msg')).toBe(CHANGED);
+    expect(p.$('#cr-dl')!.getAttribute('aria-disabled')).toBeNull();
+    p.click(p.$('#cr-dl'));
+    await vi.waitFor(() => expect(saved).toHaveLength(1));
+    expect(new JSDOM(saved[0].html).window.document.querySelector('#cr-h')!.textContent).toMatch(
+      /^100 games, /,
+    );
+  });
+
+  it('says so on the next report when one replaces it before that report’s career is drawn', async () => {
+    const { p, saved } = await keeping();
+    p.click(p.$('#cr-dl'));
+    p.show({ id: 2, games: GAMES.slice(0, 100) });
+    // The pictures are done before the next report's career is drawn: no file, and the line on
+    // that report says why.
+    await new Promise((done) => setTimeout(done, 20));
+    expect(p.text('#cr-keep-msg')).toBe('Making the file…');
+    await p.settle();
+    expect(saved).toEqual([]);
+    expect(p.text('#cr-h')).toMatch(/^100 games, /);
+    expect(p.text('#cr-keep-msg')).toBe(CHANGED);
+    expect(p.$('#cr-dl')!.getAttribute('aria-disabled')).toBeNull();
+  });
+
+  it('has the page put the rest of the report in place first, and waits for what the page draws then', async () => {
+    const { p, saved } = await keeping();
+    // The page is still putting the report's cards in place: asked, it puts the rest in, and draws
+    // the rating chart that waited for them in a task of its own.
+    let asked = 0;
+    p.show({
+      f: { rated: true },
+      finish: () => {
+        asked++;
+        p.$('#body')!.innerHTML = '<div class="card" id="c-rating"><svg id="rchart"></svg></div>';
+        p.task(() => {
+          p.$('#rchart')!.innerHTML = '<text>Peak 1,019</text>';
+        });
+        return true;
+      },
+    });
+    await p.settle();
+    p.click(p.$('#cr-dl'));
+    // No file is made before the page's task has run.
+    await new Promise((done) => setTimeout(done, 20));
+    expect(saved).toEqual([]);
+    expect(asked).toBe(1);
+    await p.settle();
+    await vi.waitFor(() => expect(saved).toHaveLength(1));
+    expect(asked).toBe(1);
+    const d = new JSDOM(saved[0].html).window.document;
+    expect(d.querySelector('#rchart')!.textContent).toBe('Peak 1,019');
+  });
+
+  it('says the report changed in a line that goes in after the file was given up', async () => {
+    // Locked in the preview, the section is over 150 elements, and the line comes after the 150th:
+    // it goes in with the second piece.
+    const { p, saved } = await keeping('?sample&pass=preview');
+    const all = [...p.box.querySelectorAll('*')];
+    expect(all.findIndex((e) => e.id === 'cr-keep-msg')).toBeGreaterThan(150);
+    p.click(p.$('#cr-dl'));
+    expect(p.text('#cr-keep-msg')).toBe('Making the file…');
+    // The filters change while the pictures are made, and the next career is drawn: its markup is
+    // written while the file is still being made, and the first piece goes in.
+    const before = p.text('#cr-h');
+    p.show({ f: { rated: true } });
+    while (p.text('#cr-h') === before) expect(await p.step()).toBe(true);
+    // The pictures are done: no file, and the line says why, once it is in.
+    await new Promise((done) => setTimeout(done, 20));
+    await p.settle();
+    expect(saved).toEqual([]);
+    expect(p.text('#cr-keep-msg')).toBe(CHANGED);
     expect(p.$('#cr-dl')!.getAttribute('aria-disabled')).toBeNull();
   });
 
@@ -1473,7 +1569,7 @@ describe('the pass, sold through Polar', () => {
     expect(sh.store.map.size).toBe(0);
   });
 
-  it('leaves the link to open the checkout, and has the box for the key ready for the buyer’s return', async () => {
+  it('leaves the link to open the checkout, and has the box for the key ready for the buyer’s return, with a way back to the offer', async () => {
     const sh = shop();
     const p = await drawnPage('', {}, sh.env());
     const buy = p.$('#cr-buy')!;
@@ -1488,14 +1584,14 @@ describe('the pass, sold through Polar', () => {
     expect(p.$('.cr-pass-acts')).toBeNull();
     expect(p.doc.activeElement?.id).toBe('cr-key-in');
     expect(p.text('#cr-key > p')).toBe(
-      "Polar shows your key in its customer portal once you've paid. Buy this report, $X",
+      "Polar shows your key in its customer portal once you've paid. Back to the offer",
     );
-    const again = p.$<HTMLAnchorElement>('#cr-key a')!;
-    expect([again.getAttribute('href'), again.target, again.rel]).toEqual([
-      'https://polar.test/checkout/abc',
-      '_blank',
-      'noopener',
-    ]);
+    // The box has no link to the checkout of its own: every way there passes the plain line.
+    const checkout = (): Element[] =>
+      [...p.doc.querySelectorAll('#career a')].filter(
+        (a) => a.getAttribute('href') === 'https://polar.test/checkout/abc',
+      );
+    expect(checkout()).toEqual([]);
     expect(p.text('#cr-key .cr-pass-note')).toBe(
       "The key opens synthetic-player-300-games on chess.com in this browser. It's sent to Polar to be checked, and kept here.",
     );
@@ -1503,10 +1599,20 @@ describe('the pass, sold through Polar', () => {
     expect(p.$('#cr-key + .cr-terms')).not.toBeNull();
     // The input holds no key of its own.
     expect(p.$<HTMLInputElement>('#cr-key-in')!.value).toBe('');
-    // The link in the box opens the checkout again and leaves the box as it is.
-    p.click(again);
+    // "Back to the offer" brings the offer back, with the keyboard on the link to the checkout,
+    // which its plain line comes before.
+    p.click(p.$('#cr-offer'));
     await p.settle();
-    expect(p.$('#cr-key-in')).not.toBeNull();
+    expect(p.$('#cr-key')).toBeNull();
+    expect(checkout()).toHaveLength(1);
+    expect(p.doc.activeElement?.id).toBe('cr-buy');
+    expect(
+      p.$('#cr-plain')!.compareDocumentPosition(p.$('#cr-buy')!) & p.window.Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    // And the box for a key opens again from there.
+    p.click(p.$('#cr-have'));
+    await p.settle();
+    expect(p.doc.activeElement?.id).toBe('cr-key-in');
   });
 
   it('unlocks with a key that Polar activates, and keeps the key in this browser', async () => {
@@ -1643,6 +1749,14 @@ describe('the pass, sold through Polar', () => {
     expect(p.$('.cr-locked')).not.toBeNull();
     expect(p.text('#cr-key-msg')).toBe(GONE);
     expect(kept(sh)).toEqual([keptFor(MOCK_KEY_2, NOW + RECHECK_MS, BEN)]);
+    // The box for a key came first, with no link to the checkout: buying again goes by the offer,
+    // and its plain line.
+    expect(p.$('#cr-buy')).toBeNull();
+    expect(p.$('#cr-key a')).toBeNull();
+    p.click(p.$('#cr-offer'));
+    await p.settle();
+    expect(p.doc.activeElement?.id).toBe('cr-buy');
+    expect(p.$('#cr-plain')).not.toBeNull();
     // The other report is still open, and says nothing of it.
     p.show({ id: 2, career: BEN });
     await answered(p);

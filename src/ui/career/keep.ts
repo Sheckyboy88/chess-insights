@@ -71,8 +71,9 @@ export function palette(doc: Document, dark: boolean): (name: string, fallback: 
 /**
  * The page's stylesheets as one, less the fonts, which stay with the site: the file falls back to
  * the system's. A stylesheet written in the page, as the career section's is, goes in as written,
- * with the fallbacks an older browser reads, which the browser that saves the file drops from its
- * own reading of it. One the page links to can be had only as the browser read it.
+ * less its comments, with the fallbacks an older browser reads, which the browser that saves the
+ * file drops from its own reading of it. The comments go first, so that one naming a font or an
+ * import takes nothing after it with it. One the page links to can be had only as the browser read it.
  */
 function styles(doc: Document): string {
   const out: string[] = [];
@@ -80,7 +81,10 @@ function styles(doc: Document): string {
     const node = sheet.ownerNode;
     if (node?.nodeName === 'STYLE') {
       out.push(
-        (node.textContent ?? '').replace(/@font-face\s*\{[^}]*\}/gi, '').replace(/@import[^;]*;/gi, ''),
+        (node.textContent ?? '')
+          .replace(/\/\*[\s\S]*?\*\//g, '')
+          .replace(/@font-face\s*\{[^}]*\}/gi, '')
+          .replace(/@import[^;]*;/gi, ''),
       );
       continue;
     }

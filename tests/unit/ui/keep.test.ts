@@ -41,7 +41,10 @@ const PICTURES: Pictures = {
 /** When the copy is saved, by the visitor's clock. */
 const SAVED = new Date(2026, 11, 21, 21, 41);
 
-/** The stylesheet the tests' page has: the page's colours, the career section's, the fonts, and a rule with the end of a style element in it. */
+/**
+ * The stylesheet the tests' page has: the page's colours, the career section's, the fonts, a rule
+ * with the end of a style element in it, a fallback, and comments that name an import and a font.
+ */
 const CSS = [
   ':root { --bg: #fff; --ink: #0f1220; --line: #e1e4ee; }',
   '.career { --cw: #036639; --cl: #ec5e1a; }',
@@ -49,6 +52,8 @@ const CSS = [
   "@font-face { font-family: Inter; src: url('./fonts/inter-latin.woff2') format('woff2'); }",
   '.x::after { content: "</style><script>alert(1)</script>"; }',
   '.cr-recs { grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); }',
+  '/* The fonts were an @import once */ .after-import { color: red; }',
+  '/* No @font-face { here */ .after-font { color: blue; }',
 ].join('\n');
 
 /** The career section much as the page leaves it for a buyer: the picture, a record, the full career, the download. */
@@ -149,6 +154,10 @@ describe('the copy of a report', () => {
       'grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr));',
     );
     expect(style).toContain('html{-webkit-text-size-adjust:100%}');
+    // Less its comments, and a comment that names an import or a font takes no rule with it.
+    expect(style).not.toContain('/*');
+    expect(style).toContain('.after-import { color: red; }');
+    expect(style).toContain('.after-font { color: blue; }');
     // Only the end of a style element ends one: what follows it there is text.
     expect(html).toContain('<\\/style><script>alert(1)</script>');
     expect(d.querySelectorAll('style')).toHaveLength(1);

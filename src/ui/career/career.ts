@@ -52,6 +52,13 @@ export interface ReportNote {
   career: readonly Account[];
   /** Ask the worker that drew the report for every game of the career. Rejected when that worker fails. */
   games: () => Promise<CareerGames>;
+  /**
+   * Put the rest of the report in place now, where the page is still putting it in a piece at a
+   * time, as it does after a filter: the copy to keep is made of the report whole. True when there
+   * was any, and the page then draws what waited for it (the rating chart) in a task of its own.
+   * Left out, the report is taken to be whole.
+   */
+  finish?: () => boolean;
 }
 
 /** What the section needs of the page. */
@@ -208,6 +215,9 @@ export function lackHtml(l: Lack): string {
 /** Said when the worker that loads games no longer holds the report: it was started again after failing. */
 export const LOST = 'Reload the page to try again.';
 
+/** Said under the button when the report a file was asked on is replaced before the file is made. */
+export const CHANGED = 'The report changed before the file was made.';
+
 /** What the section says when its career could not be worked out, with the browser's own words. */
 const failedHtml = (message: string): string =>
   `<header class="cr-head"><h2 id="cr-h">The whole career</h2></header><div class="err"><p><b>Couldn't draw the career.</b> ${esc(message)}</p></div>`;
@@ -283,6 +293,8 @@ class Section {
   private fileFor = -1;
   /** The lookup whose career the section holds. */
   private drawnGen = -1;
+  /** Puts the rest of the newest report in place (`finish` in ReportNote). */
+  private finish: (() => boolean) | undefined;
 
   constructor(box: HTMLElement, env: SectionEnv, worker: Connect<ToCareer, FromCareer>) {
     this.box = box;
@@ -357,6 +369,7 @@ class Section {
   show(r: ReportNote): void {
     const gen = ++this.gen;
     this.want = null;
+    this.finish = r.finish;
     this.box.hidden = false;
     if (!r.final) {
       this.clear(WAITING);
@@ -433,8 +446,6 @@ class Section {
   private render(d: CareerData, w: { id: number; gen: number; report: string[]; sample: boolean }): void {
     this.fresh = w.id !== this.id;
     this.drawnGen = w.gen;
-    // A file asked for on a report that has since been replaced is not made of this one.
-    if (this.fileFor !== -1 && this.fileFor !== w.gen) this.keepSay('', false);
     this.report = w.report;
     this.sample = w.sample;
     if (this.fresh) {
@@ -450,6 +461,9 @@ class Section {
       // What the download said was about the report before.
       if (!this.keeping) this.keepWords = '';
     }
+    // A file asked for on a report that has since been replaced is not made of this one, and the
+    // line says so.
+    if (this.fileFor !== -1 && this.fileFor !== w.gen) this.keepSay(CHANGED, false);
     this.d = d;
     this.id = w.id;
     this.forget();
@@ -573,6 +587,9 @@ class Section {
     }
     const streaks = this.$('#cr-streaks-box');
     if (streaks && !streaks.firstChild) this.mountStreaks();
+    // The line of the download came with the markup as it was written: what it says may have
+    // changed while the pieces went in.
+    this.showKeep();
     for (const b of this.box.querySelectorAll<HTMLButtonElement>('button.cr-show'))
       b.setAttribute('aria-pressed', String(b.dataset.show === this.pressed));
     const to = this.focusNext && this.$(this.focusNext);
@@ -848,6 +865,12 @@ class Section {
       const gone = !!b.closest('#cr-hl');
       this.toggle(b.dataset.show === this.pressed ? '' : b.dataset.show);
       if (gone) this.$('#cr-c')?.focus();
+    } else if (import.meta.env.VITE_SELLS && b.id === 'cr-offer') {
+      // From the box for a key back to the offer, the one way to the checkout: its plain line
+      // comes before the link.
+      this.stepNow = 'offer';
+      this.focusNext = '#cr-buy';
+      this.draw();
     } else if (b.id === 'cr-buy' || b.id === 'cr-have') this.toKey();
   }
 
@@ -953,6 +976,10 @@ class Section {
     this.fileFor = -1;
     this.keepSay('Making the file…', true);
     try {
+      // The report above the section may still be going in a piece at a time, as it does after a
+      // filter: the rest goes in now, in one long task on a press of the button, and the file
+      // waits a task for what the page draws once it is whole, the rating chart.
+      if (this.finish?.()) await new Promise((go) => this.env.setTimeout(() => go(0), 0));
       let pictures: Pictures | null = null;
       let missing = '';
       try {
@@ -960,8 +987,13 @@ class Section {
       } catch (e) {
         missing = (e as Error)?.message || String(e);
       }
-      // Another report has come meanwhile: its own file is made when it is asked for.
-      if (gen !== this.gen) return this.keepSay('', false);
+      // Another report has come meanwhile: no file is made of it, and the line says so once that
+      // report's career is drawn (render), or now when it is. Its own file is made when asked for.
+      if (gen !== this.gen) {
+        if (this.drawnGen === this.gen) return this.keepSay(CHANGED, false);
+        this.fileFor = gen;
+        return;
+      }
       // The section was drawn again meanwhile, and is still going in: the file is made once it is.
       if (!this.whole()) {
         this.fileFor = gen;
@@ -986,10 +1018,15 @@ class Section {
     if (!busy) this.fileFor = -1;
     this.keepWords = words;
     this.keeping = busy;
+    this.showKeep();
+  }
+
+  /** Make the line and the button on the page say what the download is doing. */
+  private showKeep(): void {
     const msg = this.$('#cr-keep-msg');
-    if (msg) msg.textContent = words;
+    if (msg && msg.textContent !== this.keepWords) msg.textContent = this.keepWords;
     const b = this.$('#cr-dl');
-    if (b) hold(b, busy);
+    if (b) hold(b, this.keeping);
   }
 
   /**

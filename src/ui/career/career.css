@@ -620,9 +620,9 @@
   align-items: center;
   text-decoration: none;
 }
-.cr-pass a.cr-link {
-  display: inline-flex;
-  align-items: center;
+/* The way back to the offer goes on a line of its own, under the words before it. */
+#cr-offer {
+  display: block;
 }
 /* Held while a key is checked: aria-disabled, so that the keyboard can stay on it. */
 .cr-pass button[aria-disabled='true'] {

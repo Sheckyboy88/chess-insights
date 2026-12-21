@@ -45,14 +45,13 @@ export function termsHtml(p: Polar, name: string): string {
 /**
  * The offer, or the box for a key, for the report named: what a payment buys and what it does not,
  * said before Polar's checkout, which is a link that opens in a new tab and is described by the
- * plain line; the price; and the terms.
+ * plain line; the price; and the terms. The box for a key has no link to the checkout of its own,
+ * only a way back to the offer, so that every way to the checkout passes the plain line.
  */
 export function soldHtml(step: 'offer' | 'key', p: Polar, name: string): string {
-  const buy = (attrs: string, words: string): string =>
-    `<a ${attrs} href="${esc(p.checkout)}" target="_blank" rel="noopener">${esc(words)}</a>`;
   const where = p.browsers === 1 ? 'this browser' : `up to ${p.browsers} browsers`;
   const terms = termsHtml(p, name);
   if (step === 'offer')
-    return `<p class="cr-pass-note">One report: ${esc(name)}, in ${where}. Pay once through Polar, paste the key it gives you here, and download a copy to keep. Add any other accounts of yours first: a key doesn't open a report with an account added.</p><p class="cr-pass-note cr-plain" id="cr-plain">This site reads the games chess.com and Lichess share in public. Either can change or stop that at any time, and this site could then stop working. You're buying this report as it stands today, not updates. Refunds within ${p.refundDays} day${p.refundDays === 1 ? '' : 's'} of paying.</p><div class="cr-pass-acts">${buy('class="btn pri" id="cr-buy" aria-describedby="cr-plain"', `Unlock this report, ${p.price}`)}${HAVE}</div>${terms}`;
-  return `<form class="cr-key" id="cr-key" novalidate><p>Polar shows your key in its customer portal once you've paid. ${buy('class="cr-link"', `Buy this report, ${p.price}`)}</p>${keyBox('')}<p class="cr-pass-note">The key opens ${esc(name)} in ${where}. It's sent to Polar to be checked, and kept here.</p></form>${terms}`;
+    return `<p class="cr-pass-note">One report: ${esc(name)}, in ${where}. Pay once through Polar, paste the key it gives you here, and download a copy to keep. Add any other accounts of yours first: a key doesn't open a report with an account added.</p><p class="cr-pass-note cr-plain" id="cr-plain">This site reads the games chess.com and Lichess share in public. Either can change or stop that at any time, and this site could then stop working. You're buying this report as it stands today, not updates. Refunds within ${p.refundDays} day${p.refundDays === 1 ? '' : 's'} of paying.</p><div class="cr-pass-acts"><a class="btn pri" id="cr-buy" aria-describedby="cr-plain" href="${esc(p.checkout)}" target="_blank" rel="noopener">${esc(`Unlock this report, ${p.price}`)}</a>${HAVE}</div>${terms}`;
+  return `<form class="cr-key" id="cr-key" novalidate><p>Polar shows your key in its customer portal once you've paid. <button class="cr-link" type="button" id="cr-offer">Back to the offer</button></p>${keyBox('')}<p class="cr-pass-note">The key opens ${esc(name)} in ${where}. It's sent to Polar to be checked, and kept here.</p></form>${terms}`;
 }
