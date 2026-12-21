@@ -1892,6 +1892,36 @@ describe('the pass, sold through Polar', () => {
     expect(sh.asked).toHaveLength(1);
   });
 
+  it('holds the way back to the offer while Polar is asked, and says its answer in the box', async () => {
+    const sh = shop();
+    const p = await drawnPage('', {}, sh.env());
+    p.click(p.$('#cr-have'));
+    await p.settle();
+    sh.hold();
+    paste(p, 'SYNTHETIC-PASS-FULL');
+    await answered(p);
+    // Held, as Unlock is: pressed, it leaves the buyer in the box, where the answer will be said.
+    expect(p.$('#cr-offer')!.getAttribute('aria-disabled')).toBe('true');
+    p.click(p.$('#cr-offer'));
+    await p.settle();
+    expect(p.$('#cr-key')).not.toBeNull();
+    expect(p.$('#cr-buy')).toBeNull();
+    // Drawn again meanwhile, for the filters, it is still held.
+    p.show({ f: { rated: true } });
+    await answered(p);
+    expect(p.$('#cr-offer')!.getAttribute('aria-disabled')).toBe('true');
+    sh.release();
+    await answered(p);
+    expect(p.text('#cr-key-msg')).toBe(REFUSED.refused(POLAR));
+    expect(p.$('#cr-offer')!.getAttribute('aria-disabled')).toBeNull();
+    expect(p.$('#cr-key button[type="submit"]')!.getAttribute('aria-disabled')).toBeNull();
+    // Let go with the answer, it goes back to the offer.
+    p.click(p.$('#cr-offer'));
+    await p.settle();
+    expect(p.$('#cr-key')).toBeNull();
+    expect(p.doc.activeElement?.id).toBe('cr-buy');
+  });
+
   it('opens at once on a later visit with the key this browser kept, and asks Polar again only once a day', async () => {
     const sh = shop();
     keep(sh, keptFor(MOCK_KEY, NOW));

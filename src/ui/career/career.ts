@@ -525,8 +525,9 @@ class Section {
     const msg = this.$('#cr-key-msg');
     this.unseen = !msg && !!words && !this.d;
     if (msg) msg.textContent = words;
-    const b = this.$('#cr-key button[type="submit"]');
-    if (b) hold(b, busy);
+    // Unlock waits for the answer, and so does the way back to the offer: the answer is said in
+    // the box, where the buyer waits for it.
+    for (const b of this.box.querySelectorAll('#cr-key button')) hold(b, busy);
   }
 
   private $<T extends Element = HTMLElement>(sel: string): T | null {
@@ -614,8 +615,7 @@ class Section {
           }, 100);
         }
       }
-      const b = this.busy && this.$('#cr-key button[type="submit"]');
-      if (b) hold(b, true);
+      if (this.busy) for (const b of this.box.querySelectorAll('#cr-key button')) hold(b, true);
     }
   }
 
@@ -867,7 +867,8 @@ class Section {
       if (gone) this.$('#cr-c')?.focus();
     } else if (import.meta.env.VITE_SELLS && b.id === 'cr-offer') {
       // From the box for a key back to the offer, the one way to the checkout: its plain line
-      // comes before the link.
+      // comes before the link. Held while Polar is asked about a key, as Unlock is.
+      if (this.busy) return;
       this.stepNow = 'offer';
       this.focusNext = '#cr-buy';
       this.draw();
@@ -880,7 +881,8 @@ class Section {
     this.stepNow = 'key';
     this.focusNext = '#cr-key-in';
     // The box opens empty, unless Polar is still being asked about a key: what came back while
-    // the offer showed was about a key pasted on another report.
+    // the offer showed was about a key pasted on another report, since the way back to the offer
+    // is held while Polar is asked.
     if (import.meta.env.VITE_SELLS && !this.busy) this.words = '';
     this.draw();
   }
