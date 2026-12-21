@@ -4,6 +4,7 @@ import { ENGINE_FILE, createEngine, type EngineWorker } from './engine/engine.ts
 import { LICHESS } from './data/accounts.ts';
 import { startApp } from './ui/app.ts';
 import { drawHeroArt } from './ui/hero-art.ts';
+import { onResize } from './ui/resize.ts';
 import { connect, type WorkerLike } from './worker/connect.ts';
 
 // The development server serves a worker as the modules it is written in, and only a module
@@ -31,7 +32,7 @@ startApp({
   lichess: import.meta.env.VITE_LICHESS_BASE || LICHESS,
   now: () => Date.now(),
   setTimeout: (fn, ms) => setTimeout(fn, ms),
-  onResize: (fn) => new ResizeObserver(fn).observe(document.body),
+  onResize: (fn) => onResize(window, fn),
   log: (line) => console.info(line),
   // Started with the page, not on the first lookup: a tab left open across a release
   // would otherwise ask for a worker file that is no longer there.
