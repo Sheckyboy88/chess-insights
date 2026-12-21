@@ -7,8 +7,9 @@ import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { describe, expect, it } from 'vitest';
 import { SITE_NAME } from '../../src/config/site.ts';
+import { iconHref } from '../../src/ui/logo.ts';
 import { fillPage } from '../../tools/page.ts';
-import { LEGACY_SHA256, legacyHtml, legacyStyle, sha256 } from '../support/legacy.ts';
+import { LEGACY_SHA256, legacyHtml, sha256 } from '../support/legacy.ts';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const read = (path: string): string => readFileSync(ROOT + path, 'utf8');
@@ -32,11 +33,6 @@ const contrast = (one: string, two: string): number => {
   const [hi, lo] = [light(one), light(two)].sort((a, b) => b - a);
   return (hi + 0.05) / (lo + 0.05);
 };
-const SAMPLE_MARK =
-  "/* Added in step 2 for the sample report. Everything above this line is the old page's stylesheet, word for word. */\n";
-const STEP_3_MARK =
-  '/* Added in step 3: the site in the form, PGN files, the line above a report while games load, and a report of several accounts. */\n';
-
 describe('the frozen page', () => {
   it('is the page of commit 086c8f4, byte for byte', () => {
     expect(sha256(readFileSync(ROOT + 'tests/legacy/index.html'))).toBe(LEGACY_SHA256);
@@ -107,78 +103,145 @@ describe('the way back to the page from before step 2', () => {
 });
 
 describe('the stylesheet', () => {
+  // The site's own since its new look of 21 December 2026, which the owner asked for: a colour
+  // theme of night blue and gold, a logo, and motion where tasteful. Until then the stylesheet was
+  // the old page's, word for word, with the rules of steps 2 and 3 after it, and these tests held
+  // it so. Each colour is now held to what it sits on, light and dark, as WCAG 2.2 AA asks.
   const styles = read('src/styles.css');
-  const old = '@import "./fonts.css";' + legacyStyle();
-
-  it("is the old page's, word for word, after one line that brings in the fonts", () => {
-    expect(styles.startsWith(old)).toBe(true);
-  });
-
-  /** The rules after a mark, up to the next mark or the end, and that nothing else is there. */
-  const rulesAfter = (added: string, mark: string, next?: string): string[][] => {
-    const block = added.slice(mark.length, next ? added.indexOf(next) : undefined);
-    const rules = [...block.matchAll(/([^{}]+)\{([^{}]*)\}/g)];
-    expect(rules.length).toBeGreaterThan(0);
-    expect(rules.map((r) => r[0].trim()).join('\n') + '\n').toBe(block);
-    return rules.map((r) => r[1].split(',').map((one) => one.trim()));
+  /** The custom properties set in a block, by name. */
+  const colours = (block: string): Record<string, string> =>
+    Object.fromEntries(
+      [...block.matchAll(/--([\w-]+):(#[0-9a-f]{3}(?:[0-9a-f]{3})?)\b/gi)].map((m) => [m[1], m[2]]),
+    );
+  const light = colours(/\n:root\{([^{}]*)\}/.exec(styles)![1]);
+  const dark = {
+    ...light,
+    ...colours(/\(prefers-color-scheme:dark\)\{:root\{([^{}]*)\}/.exec(styles)![1]),
   };
+  const hero = colours(/\n\.hero\{([^{}]*)\}/.exec(styles)![1]);
+  const schemes = { light, dark };
 
-  it('adds rules after it for the sample report, and then for what step 3 added to the page, and nothing else', () => {
-    const added = styles.slice(old.length);
-    expect(added.startsWith(SAMPLE_MARK)).toBe(true);
-    expect(added).toContain(STEP_3_MARK);
-    for (const selectors of rulesAfter(added, SAMPLE_MARK, STEP_3_MARK))
-      for (const one of selectors)
-        expect(one).toMatch(/^(\.hero\.compact )?(\.note\.sample|\.sample-note)\b/);
-    // Step 3: the site in the form, the line for a PGN file, the line above a report while games
-    // load, the form that adds an account, and the list of a report's accounts.
-    const step3 = added.slice(added.indexOf(STEP_3_MARK));
-    for (const selectors of rulesAfter(step3, STEP_3_MARK))
-      for (const one of selectors)
-        expect(one).toMatch(
-          /^(\.go select|(\.hero\.compact )?\.note\.file\b|\.strip\b|\.add\b|#add-out\b|\.who \.(accts|drop)\b)/,
-        );
+  it('brings in the fonts first', () => {
+    expect(styles.startsWith('@import "./fonts.css";\n')).toBe(true);
   });
 
-  it('hides the line that offers the sample wherever the old page hid its other notes', () => {
-    // Once a lookup starts the hero shrinks, and the old page hid its small print there. The
-    // new line goes with it, so that a report, and a load on its way, look as they did.
-    expect(old).toContain('.hero.compact .note.legal{display:none}');
-    expect(styles.slice(old.length)).toContain('.hero.compact .note.sample{display:none}');
+  it('writes every colour that differs between light and dark as a custom property, set in the two blocks at the top', () => {
+    // Outside those blocks a colour is written only for the hero, which is night blue in both
+    // schemes, and for the shadow under a card, which is a custom property too.
+    const bare = styles.replace(/\/\*[\s\S]*?\*\//g, '');
+    const rules = [...bare.matchAll(/(?:^|[{}])\s*([^{}@]+)\{([^{}]*)\}/g)].filter(
+      (m) => !/^:root$/.test(m[1].trim()),
+    );
+    const coloured = rules.filter((m) => /#[0-9a-f]{3,8}\b|rgba?\(/i.test(m[2]));
+    expect(coloured.length).toBeGreaterThan(0);
+    for (const m of coloured)
+      for (const selector of m[1].split(','))
+        expect(selector.trim(), m[0]).toMatch(/^(\.hero|\.brand|\.go|\.note)\b/);
+    // And every class those selectors name is in the hero and nowhere else on the page.
+    const page = new JSDOM(fillPage(read('index.html'), '')).window.document;
+    for (const cls of ['brand', 'go', 'note'])
+      for (const el of page.getElementsByClassName(cls)) expect(el.closest('#hero'), cls).not.toBeNull();
   });
 
-  it('has no colour that depends on the page being light or dark outside the custom properties, beyond what the old page had', () => {
-    const added = styles.slice(old.length + SAMPLE_MARK.length);
-    // White on the hero, which is the brand colour in both schemes, as the old page's own notes
-    // are. And the site's select in the form is drawn as the old page drew the username box beside
-    // it, white with dark text in both schemes: the same two colours as that box's rule.
-    expect(old).toContain(
-      '.go input{flex:1 1 230px;font-size:17px;padding:12px 16px;min-height:52px;border-radius:12px;border:2px solid transparent;background:#fff;color:#0f1220}',
+  it('draws text at 4.5:1 or more against what it sits on, light and dark (WCAG 1.4.3)', () => {
+    for (const [scheme, c] of Object.entries(schemes)) {
+      for (const ground of ['page', 'bg', 'zone'])
+        for (const ink of ['ink', 'mute', 'you', 'loss-ink', 'win'])
+          expect(contrast(c[ink], c[ground]), `${scheme}: --${ink} on --${ground}`).toBeGreaterThanOrEqual(
+            4.5,
+          );
+      // The words on a bar of wins, draws or losses, on a primary button, and on a chosen chip or a note.
+      for (const [ink, ground] of [
+        ['on-win', 'win'],
+        ['on-draw', 'draw'],
+        ['on-loss', 'loss'],
+        ['on-you', 'you'],
+        ['bg', 'ink'],
+      ])
+        expect(contrast(c[ink], c[ground]), `${scheme}: --${ink} on --${ground}`).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it('draws wins, draws, losses, the opponent and the focus ring at 3:1 or more against what they sit on (WCAG 1.4.11)', () => {
+    for (const [scheme, c] of Object.entries(schemes))
+      for (const ground of ['page', 'bg', 'zone'])
+        for (const mark of ['win', 'draw', 'loss', 'opp', 'you', 'focus'])
+          expect(contrast(c[mark], c[ground]), `${scheme}: --${mark} on --${ground}`).toBeGreaterThanOrEqual(
+            3,
+          );
+  });
+
+  it('draws the hero, night blue in both schemes, with text at 4.5:1 or more and its focus ring at 3:1 or more', () => {
+    const night = light.brand;
+    expect(dark.brand).toBe(night);
+    for (const ink of ['#fff', hero.soft, light.gold])
+      expect(contrast(ink, night), `${ink} on the hero`).toBeGreaterThanOrEqual(4.5);
+    expect(styles).toContain('.hero{--focus:var(--gold);');
+    expect(contrast(light.gold, night)).toBeGreaterThanOrEqual(3);
+    // The form: dark words on white boxes, and the button's dark words on gold.
+    expect(styles).toContain(
+      '.go input,.go select{font-size:17px;min-height:52px;border-radius:12px;border:2px solid transparent;background:#fff;color:#141a3a}',
     );
-    // Colours are read in the declarations only: "#add-out" is an element, not a colour.
-    const declarations = [...added.matchAll(/\{([^{}]*)\}/g)].map((m) => m[1]).join(';');
-    expect(declarations.match(/#[0-9a-f]{3,8}\b/gi) ?? []).toEqual(['#fff', '#fff', '#0f1220', '#fff']);
-    expect(added).toContain(
-      '.go select{flex:0 0 auto;font-size:17px;padding:0 12px;min-height:52px;border-radius:12px;border:2px solid transparent;background:#fff;color:#0f1220}',
+    expect(styles).toContain('.go input::placeholder{color:#5b6180}');
+    expect(contrast('#5b6180', '#fff')).toBeGreaterThanOrEqual(4.5);
+    expect(styles).toMatch(/\n\.go button\{[^}]*background:var\(--gold\);color:#141a3a;/);
+    expect(contrast('#141a3a', light.gold)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("gives the career section the report's colours for a win, a draw and a loss, and its offer the hero's night blue and gold", () => {
+    const career = read('src/ui/career/career.css');
+    /** The declarations of the first rule for `selector` that begins a line, after `from`. */
+    const rule = (selector: string, from = 0): string => {
+      const at = career.indexOf(`\n${selector} {\n`, from);
+      expect(at, selector).toBeGreaterThan(-1);
+      return career.slice(at, career.indexOf('}', at));
+    };
+    const results = (block: string): string[] =>
+      ['cw', 'cd', 'cl'].map((name) => new RegExp(`--${name}: (#[0-9a-f]{6});`).exec(block)![1]);
+    // The same colours, so that what the report and the section say of a game look alike, and so
+    // that the contrast held above for the report's holds for the section's.
+    expect(results(rule('.career'))).toEqual([light.win, light.draw, light.loss]);
+    const darkAt = career.indexOf('@media (prefers-color-scheme: dark)');
+    expect(results(rule('  .career', darkAt))).toEqual([dark.win, dark.draw, dark.loss]);
+    // The offer: white words on night blue, a gold button with night-blue words, and a gold ring
+    // for the keyboard's focus, as in the hero.
+    expect(rule('.cr-pass')).toMatch(
+      /--focus: var\(--gold\);[^}]*background: var\(--brand\);\s*color: #fff;/,
     );
+    expect(rule('.cr-pass .btn.pri')).toMatch(
+      /background: var\(--gold\);\s*border-color: var\(--gold\);\s*color: var\(--brand\);/,
+    );
+    expect(dark.brand).toBe(light.brand);
+    expect(contrast('#fff', light.brand)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(light.brand, light.gold)).toBeGreaterThanOrEqual(4.5);
   });
 
   it('draws the edge of each box of the form that adds an account at 3:1 or more against the page, light and dark (WCAG 1.4.11)', () => {
-    const colours = (block: string): Record<string, string> =>
-      Object.fromEntries(
-        [...block.matchAll(/--([\w-]+):(#[0-9a-f]{3}(?:[0-9a-f]{3})?)\b/gi)].map((m) => [m[1], m[2]]),
-      );
-    const light = colours(/:root\{([^{}]*)\}/.exec(styles)![1]);
-    const dark = {
-      ...light,
-      ...colours(/\(prefers-color-scheme:dark\)\{:root\{([^{}]*)\}/.exec(styles)![1]),
-    };
     const rule = /\n\.add input:not\(\[type=file\]\),\.add select\{([^{}]*)\}/.exec(styles)![1];
     const edge = /(?:^|;)border:1px solid var\(--([\w-]+)\)/.exec(rule)![1];
-    expect([contrast(light[edge], light.bg), contrast(dark[edge], dark.bg)].map((c) => c >= 3)).toEqual([
-      true,
-      true,
-    ]);
+    for (const c of [light, dark])
+      for (const ground of ['page', 'bg']) expect(contrast(c[edge], c[ground])).toBeGreaterThanOrEqual(3);
+  });
+
+  it("hides the hero's notes, its picture and its long words once a lookup folds it away, as the old page did", () => {
+    expect(styles).toMatch(
+      /\n\.hero\.compact::before,\.hero\.compact \.art,\.hero\.compact \.sub,\.hero\.compact \.kick,\.hero\.compact \.note\.legal,\.hero\.compact \.note\.sample,\.hero\.compact \.note\.file,\.hero\.compact #recent:empty\{display:none\}/,
+    );
+    // The headline stays for a screen reader, which reads the page by its headings.
+    expect(styles).toContain('.sr,.hero.compact h1{position:absolute;');
+  });
+
+  it('moves only for a visitor who has not asked for less motion', () => {
+    const animations = [...styles.matchAll(/animation:/g)].map((m) => m.index);
+    expect(animations.length).toBeGreaterThan(0);
+    const allowed = /@media \(prefers-reduced-motion:no-preference\)\{(?:[^{}]*\{[^{}]*\})*\}/g;
+    const spans = [...styles.matchAll(allowed)].map((m) => [m.index, m.index + m[0].length]);
+    for (const at of animations)
+      expect(
+        spans.some(([a, b]) => at > a && at < b),
+        `animation at ${at}`,
+      ).toBe(true);
+    expect(styles).toContain('@media (prefers-reduced-motion:reduce){*{transition:none!important}}');
   });
 });
 
@@ -234,14 +297,29 @@ describe('the head of the page', () => {
     ['chess.com or Lichess', 'chess.com'],
     ['Enter a chess.com username, or read a PGN file, to see', 'Enter a chess.com username to see'],
   ];
+  // Narrowed again by the new look of 21 December 2026, which the owner asked for: the name he
+  // chose (decision A), the line a link to the site is shared with, the colour a phone's browser
+  // draws around the page, and the icon, which is the logo. Each is read back as the old page had it.
+  const SAID_BY_THE_NEW_LOOK: [string, string][] = [
+    [`<title>${SITE_NAME} · `, '<title>Chess Insights · '],
+    [
+      `<meta property="og:title" content="${SITE_NAME}: every game you've played, as one long game">`,
+      '<meta property="og:title" content="Chess Insights: what\'s really costing you games">',
+    ],
+    ['<meta name="theme-color" content="#141a3a">', '<meta name="theme-color" content="#1f3fd6">'],
+    [
+      `<link rel="icon" href="${iconHref().replace(/&/g, '&amp;')}">`,
+      /<link rel="icon"[^>]*>/.exec(legacyHtml())![0],
+    ],
+  ];
   const unsaid = (tag: string): string =>
-    SAID_BY_STEP_3.reduce((t, [now, before]) => t.split(now).join(before), tag);
+    [...SAID_BY_THE_NEW_LOOK, ...SAID_BY_STEP_3].reduce((t, [now, before]) => t.split(now).join(before), tag);
 
   // Narrowed in step 3's second review: the page tells the browser to send no referrer, where the
   // old page left it to the browser. That one tag is left out here, and tested on its own below.
   const NO_REFERRER = '<meta name="referrer" content="no-referrer">';
 
-  it('says what the old page said, but for where the styles and fonts come from, for Lichess and files, and for the referrer', () => {
+  it('says what the old page said, but for where the styles and fonts come from, for Lichess and files, for the referrer, and for the new name, look and icon', () => {
     const old = head(legacyHtml()).filter(
       (tag) =>
         !tag.startsWith('<style>') &&
@@ -253,11 +331,24 @@ describe('the head of the page', () => {
     );
     expect(now.map(unsaid)).toEqual(old);
     expect(old).toHaveLength(8);
-    // What changed: the title and both descriptions name Lichess, and the description files.
+    // What changed: the title and both descriptions name Lichess, the description files, and the
+    // title, the shared line, the bar's colour and the icon are the new look's.
     const changed = now.filter((tag, i) => tag !== old[i]);
-    expect(changed).toHaveLength(3);
-    for (const tag of changed) expect(tag).toContain('chess.com or Lichess');
-    expect(changed.join('')).toContain('or read a PGN file');
+    expect(
+      changed.map((tag) => /^<(\w+) (\w+)="([^"]*)"/.exec(tag)?.slice(1, 4).join(' ') ?? tag.slice(0, 7)),
+    ).toEqual([
+      '<title>',
+      'meta name description',
+      'meta property og:title',
+      'meta property og:description',
+      'meta name theme-color',
+      'link rel icon',
+    ]);
+    expect(changed[0]).toBe(`<title>${SITE_NAME} · analyze any chess.com or Lichess player</title>`);
+    expect(changed[1]).toContain('Enter a chess.com or Lichess username, or read a PGN file, to see');
+    expect(changed[2]).toContain(`content="${SITE_NAME}: `);
+    expect(changed[3]).toContain('chess.com or Lichess');
+    expect(changed[5]).toContain('href="data:image/svg+xml,');
   });
 
   it('tells the browser to send no referrer, which the old page did not, before anything is asked for', () => {
@@ -290,14 +381,17 @@ describe('the name', () => {
     expect(page()).not.toMatch(/%[A-Z_]+%/);
   });
 
-  it('is the name the old page had, in the same four places', () => {
-    const count = (html: string): number => html.split(SITE_NAME).length - 1;
+  it('is the name the owner chose, in the four places the old page had its working title', () => {
+    // Decision A, answered on 17 December 2026, and carried out with the new look.
+    expect(SITE_NAME).toBe('One Long Game');
+    const count = (html: string, name: string): number => html.split(name).length - 1;
     const old = legacyHtml();
     const oldMarkup =
       old.slice(0, old.indexOf('<style>')) +
       old.slice(old.indexOf('</style>'), old.indexOf('<script id="core">'));
-    expect(count(oldMarkup)).toBe(4);
-    expect(count(page())).toBe(4);
+    expect(count(oldMarkup, 'Chess Insights')).toBe(4);
+    expect(count(page(), SITE_NAME)).toBe(4);
+    expect(count(page(), 'Chess Insights')).toBe(0);
   });
 });
 

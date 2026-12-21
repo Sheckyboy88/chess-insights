@@ -2,7 +2,7 @@
 
 The status board for the run-book in [PLAYBOOK.md](PLAYBOOK.md). Read it at the start of every session, after [CLAUDE.md](../CLAUDE.md) and the playbook.
 
-Last updated on 19 December 2026 by the career section's follow-up, which sells the pass through Polar and is switched off.
+Last updated on 21 December 2026 by the new look: the name One Long Game, the logo, the theme and the home page.
 
 ## How to keep this file true
 
@@ -58,6 +58,7 @@ In the order the playbook runs them.
 |---|---|---|---|
 | The career section: the career picture, fifteen records (three of them free), every streak, a calendar of days played, year by year, when you play, and a preview of the part a visitor would pay for. The owner asked on 16 December 2026 for free stats with the rest paid for, more records, and spectacular visuals. | merged | [#5](https://github.com/Sheckyboy88/chess-insights/pull/5) | Decision E: payments are off, and the paid part can only be previewed. |
 | Selling the pass through Polar, which the owner chose on 19 December 2026: the offer opens Polar's checkout, and the key it gives unlocks the paid part of every report in that browser. Built and switched off: a build holds none of it until payments are on. | merged | [#6](https://github.com/Sheckyboy88/chess-insights/pull/6) | It goes on only after the steps in "Before payments go on", below: the site off GitHub Pages (decision C), and Polar set up by the owner. |
+| The new look: the name One Long Game, the coil logo, a night-blue and gold theme in light and dark, a new home page with a picture of a made-up career, and motion where the visitor's system allows it. The owner asked on 21 December 2026 for a colour theme, a logo that signifies one long game, and a spectacular site with tasteful animation. New charts for the career section follow in a pull request of their own. | in progress | | Three more logos are with the owner, who chose the coil for now. Whether this look stands in for decision B (art direction), or step 9a still renders three directions, is the owner's call. |
 
 ### Step 14, at three checkpoints
 
@@ -75,7 +76,7 @@ The places where the playbook stops work until the owner answers. The full wordi
 
 | | Decision | What waits for it | State |
 |---|---|---|---|
-| A | Name | The step that renames the site carries the answer out. Until then the working title "Chess Insights" stays, held in one place in the code. | Answered on 17 December 2026 |
+| A | Name | Carried out with the new look: the site is One Long Game, held in one place in the code. | Answered on 17 December 2026, carried out on 21 December 2026 |
 | B | Art direction | Step 9b. It does not start until the owner picks one. | Not reached |
 | C | Hosting | The move in step 11. Prepare everything else meanwhile. | Not reached |
 | D | Stored summaries | Step 10, part 3 (instant share pages). Build the other parts of step 10 meanwhile. | Not reached |

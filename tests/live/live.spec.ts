@@ -119,7 +119,7 @@ test('the home page opens, says it is independent, and asks no other host for an
   const refused = await fence(page);
   const errors = troubles(page);
   await page.goto(fresh());
-  await expect(page.locator('h1')).toHaveText("Find out what's really costing you games");
+  await expect(page.locator('h1')).toHaveText("Every game you've played, as one long game.");
   await expect(page.locator('#go button')).toHaveText('Analyze games');
   await expect(page.locator('.note.legal')).toContainText('Not affiliated with Chess.com or Lichess.');
   await expect(page.locator('.note.sample a')).toHaveAttribute('href', '?sample');

@@ -142,4 +142,4 @@ These are the trade-offs a session is most likely to meet. The resolutions are t
 - The plan and its order are in [PLAYBOOK.md](PLAYBOOK.md).
 - The state of the plan, the decision points and the open defects are in [ROADMAP.md](ROADMAP.md).
 - The evidence rules will be in `docs/EVIDENCE.md`, written in step 4.
-- The name is the owner's decision and is not settled. "Chess Insights" is a working title.
+- The name is the owner's decision: One Long Game, chosen on 17 December 2026 and on the site since 21 December 2026. "Chess Insights" was the working title.

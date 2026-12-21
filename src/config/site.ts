@@ -1,5 +1,5 @@
-// The name, in one place. "Chess Insights" is a working title: the owner will choose the name
-// (decision A in the playbook). The page takes it from here when it is built, and a test fails
-// if the name is written anywhere else under src/.
+// The name, in one place. The owner chose it on 17 December 2026 (decision A in the playbook):
+// One Long Game. The page takes it from here when it is built, and a test fails if the name is
+// written anywhere else under src/.
 
-export const SITE_NAME = 'Chess Insights';
+export const SITE_NAME = 'One Long Game';

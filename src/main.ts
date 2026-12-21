@@ -3,6 +3,7 @@
 import { ENGINE_FILE, createEngine, type EngineWorker } from './engine/engine.ts';
 import { LICHESS } from './data/accounts.ts';
 import { startApp } from './ui/app.ts';
+import { drawHeroArt } from './ui/hero-art.ts';
 import { connect, type WorkerLike } from './worker/connect.ts';
 
 // The development server serves a worker as the modules it is written in, and only a module
@@ -46,3 +47,7 @@ startApp({
     clearTimeout: (id) => clearTimeout(id as number),
   }),
 });
+
+// The picture in the hero, on the home page only: a lookup folds the hero away before this runs.
+const art = document.getElementById('coil') as HTMLCanvasElement | null;
+if (art && !document.getElementById('hero')?.classList.contains('compact')) drawHeroArt(art, window);

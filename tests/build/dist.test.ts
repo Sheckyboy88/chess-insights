@@ -442,23 +442,26 @@ describe('the weight of a first visit', () => {
   // worker, so that the page is never held up while a report is worked out, and gave the
   // worker the rules of chess (a game's moves and final position are read from its PGN), the
   // store, Lichess and PGN files. So the weight is held in two parts: what draws the page, and
-  // the worker the page starts at once and needs for the first report.
+  // the worker the page starts at once and needs for the first report. The new look of
+  // 21 December 2026 (the logo and the icon, the theme in light and dark, the motion, and the
+  // picture in the hero, about 1 KB of the script on its own) took what draws the page from
+  // 25,796 bytes to 27,698, and a first visit from 64,747 to 66,649.
   const parts = (): Record<string, number> => ({
     page: gzip('index.html'),
     styles: gzip(STYLES),
     script: gzip(MAIN),
   });
 
-  it('what draws the page, its styles and its script, is lighter than the old page was: under 26 KB compressed', () => {
+  it('what draws the page, its styles and its script, is under 29 KB compressed, where the old page was 26 KB', () => {
     const total = Object.values(parts()).reduce((a, b) => a + b, 0);
-    expect(total, JSON.stringify(parts())).toBeLessThan(26_000);
+    expect(total, JSON.stringify(parts())).toBeLessThan(29_000);
     expect(total).toBeGreaterThan(15_000);
   });
 
-  it('with the worker that loads games and writes the report, it is under 65 KB compressed', () => {
+  it('with the worker that loads games and writes the report, it is under 68 KB compressed', () => {
     const all = { ...parts(), worker: gzip(LOADER) };
     const total = Object.values(all).reduce((a, b) => a + b, 0);
-    expect(total, JSON.stringify(all)).toBeLessThan(65_000);
+    expect(total, JSON.stringify(all)).toBeLessThan(68_000);
     expect(total).toBeGreaterThan(40_000);
     // The page starts that worker as it opens, so that it is there when a name is submitted.
     expect(read(MAIN)).toContain('loader.worker');

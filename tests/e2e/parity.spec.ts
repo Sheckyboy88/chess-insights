@@ -1,10 +1,12 @@
 // The page as it was and the page as it is, side by side in a real browser: the old page
-// from tests/legacy, the new one from the build. After every step both must hold the same
-// and look the same, to the pixel, but for what a step changed on purpose. Step 2 added the
-// sample report. Step 3 rebuilt how games get in, and with it the parts and words that
-// support/compare.ts lists, which every comparison here leaves out. Where a scenario ends
-// differently on the two pages on purpose, the test leaves that part out too, with the reason,
-// compares the rest, and checks what each page ends with.
+// from tests/legacy, the new one from the build. After every step both must hold the same, but
+// for what a step changed on purpose. Step 2 added the sample report. Step 3 rebuilt how games
+// get in, and with it the parts and words that support/compare.ts lists, which every comparison
+// here leaves out. The new look of 21 December 2026 drew the hero anew, and the whole page in
+// new colours: the hero is compared by what it does, and the two pages were compared to the
+// pixel until then (support/compare.ts says why no longer). Where a scenario ends differently on
+// the two pages on purpose, the test leaves that part out too, with the reason, compares the
+// rest, and checks what each page ends with.
 //
 // The tests in tests/characterisation compare the two at every instant and in every corner.
 // These compare fewer moments, but with a real browser's layout, fonts and network.
@@ -547,9 +549,6 @@ test.describe('answers nobody sends', () => {
       `${COULD_NOT}Cannot read properties of null (reading 'filter')Try again`,
     );
     await reportShown(p.neu);
-    // The button was pressed on the old page's home page, whose hero folded away under the mouse,
-    // and on the new page's report, where the button stayed under it and is drawn as such.
-    await p.both((page) => page.mouse.move(0, 0));
     await p.same('the old page failed, and the new page with its report', FIXED);
   });
 });

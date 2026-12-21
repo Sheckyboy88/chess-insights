@@ -556,7 +556,10 @@
 .cr-lock-in {
   margin-top: 14px;
 }
+/* The offer is night blue in both themes, as the hero is, and takes the hero's gold for its button
+   and for the ring of the keyboard's focus: the light theme's indigo ring is under 3:1 on it. */
 .cr-pass {
+  --focus: var(--gold);
   background: var(--brand);
   color: #fff;
   border-radius: 16px;
@@ -603,8 +606,8 @@
   align-items: center;
 }
 .cr-pass .btn.pri {
-  background: #fff;
-  border-color: #fff;
+  background: var(--gold);
+  border-color: var(--gold);
   color: var(--brand);
   min-height: 48px;
   padding: 0 22px;
@@ -664,7 +667,7 @@
   border: 2px solid transparent;
   font-size: 16px;
   background: #fff;
-  color: #0f1220;
+  color: #141a3a;
 }
 .cr-key-msg {
   min-height: 1.5em;
