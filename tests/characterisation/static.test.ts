@@ -218,6 +218,17 @@ describe('the stylesheet', () => {
     expect(contrast(light.brand, light.gold)).toBeGreaterThanOrEqual(4.5);
   });
 
+  it("draws the career picture, where the stylesheet gives it no colour, in the light scheme's own", () => {
+    const section = colours(
+      /\n\.career \{([^{}]*)\}/.exec(read('src/ui/career/career.css'))![1].replace(/: /g, ':'),
+    );
+    // The picture on the page, and the two the copy to keep draws: each colour it reads, with the
+    // one it takes when there is none.
+    const fallbacks = [...read('src/ui/career/career.ts').matchAll(/v\('--([\w-]+)', '(#[0-9a-f]{3,6})'\)/g)];
+    expect(fallbacks.length).toBeGreaterThanOrEqual(14);
+    for (const [, name, hex] of fallbacks) expect(hex, name).toBe({ ...light, ...section }[name]);
+  });
+
   it('rings the focus on every dark surface in a colour that shows on it (WCAG 1.4.11)', () => {
     // A surface of ink or of the night blue is dark in the light theme, where the page's ring is
     // indigo, and ink is light in the dark theme, where it is gold. So every rule that paints such
