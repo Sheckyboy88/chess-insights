@@ -1,6 +1,6 @@
 # Chess Insights
 
-Analysis of a chess.com player's whole game history, in the browser. Live at https://sheckyboy88.github.io/chess-insights/.
+Analysis of a chess.com player's whole game history, in the browser. Live at https://chess-insights.sheckyboy88.workers.dev/, and at https://sheckyboy88.github.io/chess-insights/ until GitHub Pages is switched off.
 
 "Chess Insights" is a working title. The site is being rebuilt as a career retrospective for online chess players. The plan is in [docs/PLAYBOOK.md](docs/PLAYBOOK.md), its state in [docs/ROADMAP.md](docs/ROADMAP.md), and the rules every change follows in [CLAUDE.md](CLAUDE.md).
 
@@ -39,11 +39,16 @@ npm run dev
 npm run check
 ```
 
-runs everything CI runs: lint, type checks, unit and characterisation tests, the build, tests of the build, and end-to-end tests in a real browser. The tests are described in [tests/README.md](tests/README.md). The layout of the code is in [CLAUDE.md](CLAUDE.md) under "Architecture today".
+runs everything CI runs on a pull request: lint, type checks, unit and characterisation tests, the build, tests of the build, the build served as Cloudflare serves it (`npm run test:cloudflare`), and end-to-end tests in a real browser. The tests are described in [tests/README.md](tests/README.md). The layout of the code is in [CLAUDE.md](CLAUDE.md) under "Architecture today".
 
 ## Deploy
 
-A merge to `main` is a deploy. The workflow in `.github/workflows/ci.yml` tests the commit, publishes `dist/` to GitHub Pages, then loads the live site and checks it. In the repository's settings, Pages must publish from GitHub Actions (Settings → Pages → Build and deployment → Source → GitHub Actions).
+A merge to `main` is a deploy, to two hosts while the site moves from GitHub Pages to Cloudflare.
+
+- Cloudflare builds `main` and publishes it by itself, as static files, with the settings in `wrangler.jsonc`. Its builds are set up in Cloudflare's dashboard (Workers & Pages → chess-insights), and every other branch gets a preview there.
+- The workflow in `.github/workflows/ci.yml` tests the commit, publishes `dist/` to GitHub Pages, then loads the site on both hosts and checks each against the build it tested. In the repository's settings, Pages must publish from GitHub Actions (Settings → Pages → Build and deployment → Source → GitHub Actions).
+
+"Deploy" in [CLAUDE.md](CLAUDE.md) has the details, and how to go back.
 
 ## Credits and licences
 

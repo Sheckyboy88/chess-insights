@@ -1,0 +1,32 @@
+// How Cloudflare serves the site. Cloudflare's own builds ("Workers Builds", set up in
+// Cloudflare's dashboard) run `npm run build` and then `npx wrangler deploy`, which reads this
+// file: the build in dist/ is uploaded and served as it is, as static files. No code of the
+// site's own runs on Cloudflare.
+//
+// What each setting is for, and how the build is checked once Cloudflare has published it, is
+// in CLAUDE.md under "Deploy".
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  // The Worker's name in Cloudflare's dashboard. Workers Builds refuses a build whose name differs.
+  "name": "chess-insights",
+  // Nothing of ours runs on Cloudflare, so the date changes nothing the site does. It is the
+  // newest date the pinned wrangler's own runtime knows, so `wrangler dev` runs the same rules.
+  "compatibility_date": "2026-12-16",
+  "assets": {
+    "directory": "./dist",
+    // The site is one page, at the root of its address, and its scripts are named relative to
+    // it. So an address that names no file is "not found", as on GitHub Pages, and never the
+    // page: served at another path, the page would look for its scripts in the wrong place.
+    "not_found_handling": "none",
+    // Cloudflare's default, written down: /index.html is sent to /, with what follows the "?".
+    "html_handling": "auto-trailing-slash",
+  },
+  // The site's address at Cloudflare, https://chess-insights.sheckyboy88.workers.dev/, until it
+  // has a domain of its own.
+  "workers_dev": true,
+  // Every version gets an address of its own, <version>-chess-insights.sheckyboy88.workers.dev,
+  // so that a build of another branch can be tried before a merge.
+  "preview_urls": true,
+  // wrangler sends Cloudflare no figures about its own use from this project, whoever runs it.
+  "send_metrics": false,
+}

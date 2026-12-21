@@ -86,13 +86,17 @@ function inlineStylesheetWithoutComments(): Plugin {
   };
 }
 
-/** Writes version.json beside the page: which commit this build is. The live check after a deploy waits for it. */
+/**
+ * Writes version.json beside the page: which commit this build is. The live checks after a deploy
+ * wait for it. GitHub Actions and Cloudflare's builds each say which commit they build, and git
+ * says it anywhere else.
+ */
 function versionStamp(): Plugin {
   return {
     name: 'chess-insights:version',
     apply: 'build',
     generateBundle() {
-      let commit = process.env.GITHUB_SHA ?? '';
+      let commit = process.env.GITHUB_SHA || process.env.WORKERS_CI_COMMIT_SHA || '';
       if (!commit) {
         try {
           commit = execSync('git rev-parse HEAD', { encoding: 'utf8' }).trim();
@@ -284,7 +288,8 @@ const TARGET = ['es2018', 'chrome66', 'edge79', 'firefox69', 'safari13.1'];
 const MINIFY = { compress: true, mangle: false };
 
 export default defineConfig(({ command }) => ({
-  // The site lives under /chess-insights/ on GitHub Pages, and may move: relative addresses work anywhere.
+  // GitHub Pages serves the site under /chess-insights/ and Cloudflare at the root of its address.
+  // Relative addresses make one build work in both places, and anywhere else.
   base: './',
   publicDir: 'public',
   plugins: [

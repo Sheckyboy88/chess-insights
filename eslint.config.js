@@ -9,6 +9,7 @@ export default defineConfig(
     'node_modules/',
     'test-results/',
     'test-results-live/',
+    'test-results-cloudflare/',
     'playwright-report/',
     // The frozen page and the engine build: not ours to lint.
     'tests/legacy/',
@@ -17,6 +18,8 @@ export default defineConfig(
     'src/fixtures/pool.data.ts',
     // Scratch work, never committed.
     '.scratch/',
+    // What `wrangler dev` keeps while it serves the build.
+    '.wrangler/',
   ]),
   js.configs.recommended,
   tseslint.configs.recommendedTypeChecked,

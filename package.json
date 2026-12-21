@@ -17,12 +17,13 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:build": "vitest run --config vitest.build.config.ts",
+    "test:cloudflare": "playwright test --config playwright.cloudflare.config.ts",
     "e2e": "npm run build && playwright test",
     "screenshots": "npm run build && playwright test --project=screenshots --no-deps --workers=1",
     "fixtures:pool": "node tools/build-pool.ts",
     "goldens": "vitest run tests/characterisation -u",
     "audit:mutations": "node tools/mutation-audit.ts",
-    "check": "npm run lint && npm run typecheck && npm run test && npm run build && npm run test:build && playwright test"
+    "check": "npm run lint && npm run typecheck && npm run test && npm run build && npm run test:build && npm run test:cloudflare && playwright test"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
@@ -38,6 +39,7 @@
     "typescript": "6.0.3",
     "typescript-eslint": "8.75.0",
     "vite": "8.4.2",
-    "vitest": "5.1.2"
+    "vitest": "5.1.2",
+    "wrangler": "4.176.0"
   }
 }
