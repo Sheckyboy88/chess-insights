@@ -102,9 +102,6 @@ export const compose = (
 /** Where a browser keeps its keys, in localStorage. */
 export const PASS_KEY = 'ci-pass';
 
-/** The most keys a browser keeps: one for each report bought in it. */
-export const MAX_KEPT = 100;
-
 /** The part of localStorage the section uses. */
 export interface Store {
   getItem: (key: string) => string | null;
@@ -128,12 +125,14 @@ export interface Kept {
 export const reportOf = (accounts: readonly string[]): string[] => [...new Set(accounts)].sort();
 
 /**
- * Whether a key bought on one report opens another: it does when the other has every account of
- * the first, so that a player who adds an account of their own keeps their report open. A report
- * without one of them is another report, bought on its own. A key kept for no account opens none.
+ * Whether a key bought on one report opens the report shown: only when the two have the same
+ * accounts. A report with an account added or taken out is another report, bought on its own: the
+ * career follows the filters, which can leave out every game of the accounts bought, so a report
+ * with another player's account added could show that player alone. Both are as `reportOf` gives
+ * them. A key kept for no account opens none.
  */
-export const covers = (bought: readonly string[], shown: readonly string[]): boolean =>
-  bought.length > 0 && bought.every((a) => shown.includes(a));
+export const sameReport = (bought: readonly string[], shown: readonly string[]): boolean =>
+  bought.length > 0 && bought.length === shown.length && bought.every((a) => shown.includes(a));
 
 const isKept = (v: unknown): v is Kept => {
   const k = v as Partial<Kept> | null;
@@ -155,9 +154,10 @@ const isKept = (v: unknown): v is Kept => {
 };
 
 /**
- * The keys this browser keeps, oldest first: none when nothing is kept, when what is kept is in
- * another shape, or when the browser keeps nothing. A key in another shape is passed over and the
- * rest are read.
+ * The keys this browser keeps, oldest first, one for each report bought in it, however many: a key
+ * is a report paid for, and is never let go to make room. None when nothing is kept, when what is
+ * kept is in another shape, or when the browser keeps nothing. A key in another shape is passed
+ * over and the rest are read.
  */
 export function readKept(s: Store | null): Kept[] {
   try {
@@ -165,15 +165,12 @@ export function readKept(s: Store | null): Kept[] {
     if (!raw) return [];
     const v = JSON.parse(raw) as { v?: unknown; keys?: unknown } | null;
     if (v?.v !== 2 || !Array.isArray(v.keys)) return [];
-    return v.keys
-      .filter(isKept)
-      .slice(-MAX_KEPT)
-      .map((k) => ({
-        key: k.key,
-        activation: k.activation,
-        accounts: reportOf(k.accounts),
-        checked: k.checked,
-      }));
+    return v.keys.filter(isKept).map((k) => ({
+      key: k.key,
+      activation: k.activation,
+      accounts: reportOf(k.accounts),
+      checked: k.checked,
+    }));
   } catch {
     return [];
   }
@@ -181,12 +178,13 @@ export function readKept(s: Store | null): Kept[] {
 
 /**
  * Keep these keys, in place of the ones kept, or forget them all when there are none. False when
- * the browser refuses, as a private window or a full disk can.
+ * the browser refuses, as a private window or a full disk can: the key that would have been added
+ * then opens its report until the page goes (`tabOnly` in sale.ts).
  */
 export function keepAll(s: Store | null, keys: readonly Kept[]): boolean {
   try {
     if (!s) return false;
-    if (keys.length) s.setItem(PASS_KEY, JSON.stringify({ v: 2, keys: keys.slice(-MAX_KEPT) }));
+    if (keys.length) s.setItem(PASS_KEY, JSON.stringify({ v: 2, keys }));
     else s.removeItem(PASS_KEY);
     return true;
   } catch {

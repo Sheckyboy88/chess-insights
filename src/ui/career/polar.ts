@@ -35,7 +35,7 @@ export type Standing = 'good' | 'gone' | 'unsure';
 export const REFUSED: Record<Refusal, (p: Polar) => string> = {
   unknown: () => "Polar doesn't know this key. Check that it was copied whole.",
   refused: (p) =>
-    `Polar won't unlock with this key. It may already be in use in ${p.browsers === 1 ? 'another browser' : `${p.browsers} browsers, its limit`}, or have been refunded or disabled. A browser can be freed in Polar's customer portal.`,
+    `Polar won't unlock with this key. It may already be in use${p.browsers === 1 ? ', in this browser or another,' : ` in ${p.browsers} browsers, its limit,`} or have been refunded or disabled. A browser can be freed in Polar's customer portal.`,
   busy: () => 'Polar asked for a pause. Try again in a minute.',
   unreachable: () => "Couldn't reach Polar. Check the connection and try again.",
   trouble: () => "Polar couldn't check the key just now. Try again in a few minutes.",

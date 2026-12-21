@@ -31,7 +31,7 @@ import type { CareerData } from './data.ts';
 import { devPayments } from '../../fixtures/mock-polar.ts';
 import { keepHtml, palette, pngOf, reportFile, saveFile, type Pictures } from './keep.ts';
 import { reportName, soldHtml } from './offer.ts';
-import { compose, covers, passMode, PASS_KEY, reportOf, type PassMode, type Store } from './pass.ts';
+import { compose, passMode, PASS_KEY, reportOf, sameReport, type PassMode, type Store } from './pass.ts';
 import { draw, hit, layout, step, type Ctx, type Layout } from './picture.ts';
 import { inTime, POLAR_WAIT_MS, type Fetch } from './polar.ts';
 import { noteOf, type FromCareer, type ToCareer } from './protocol.ts';
@@ -276,6 +276,13 @@ class Section {
   /** What the line of the download says, through every drawing of it, and whether a file is being made. */
   private keepWords = '';
   private keeping = false;
+  /**
+   * The lookup a file was asked for before its career was drawn whole: the page then shows two
+   * reports at once, or part of one, so the file is made once it is (`next`). -1 for none.
+   */
+  private fileFor = -1;
+  /** The lookup whose career the section holds. */
+  private drawnGen = -1;
 
   constructor(box: HTMLElement, env: SectionEnv, worker: Connect<ToCareer, FromCareer>) {
     this.box = box;
@@ -328,7 +335,7 @@ class Section {
               this.lostFor = accounts;
               return;
             }
-            if (!covers(accounts, this.report) || this.sale!.unlocked(this.report)) return;
+            if (!sameReport(accounts, this.report) || this.sale!.unlocked(this.report)) return;
             // Said first, so that the box for a key comes with it.
             this.say(GONE, false);
             this.stepNow = 'key';
@@ -423,15 +430,18 @@ class Section {
     this.tipAt = -1;
   }
 
-  private render(d: CareerData, w: { id: number; report: string[]; sample: boolean }): void {
+  private render(d: CareerData, w: { id: number; gen: number; report: string[]; sample: boolean }): void {
     this.fresh = w.id !== this.id;
+    this.drawnGen = w.gen;
+    // A file asked for on a report that has since been replaced is not made of this one.
+    if (this.fileFor !== -1 && this.fileFor !== w.gen) this.keepSay('', false);
     this.report = w.report;
     this.sample = w.sample;
     if (this.fresh) {
       // A new lookup starts at the offer, unless Polar answered while the career was away: the
       // box for a key then comes back and says what. A key Polar no longer accepts is said on the
       // next report it opened, and on no other.
-      const lost = import.meta.env.VITE_SELLS && !!this.lostFor && covers(this.lostFor, w.report);
+      const lost = import.meta.env.VITE_SELLS && !!this.lostFor && sameReport(this.lostFor, w.report);
       this.lostFor = null;
       if (lost && !this.sale?.unlocked(w.report)) {
         this.words = GONE;
@@ -484,7 +494,7 @@ class Section {
       ...passMode(
         paymentsFor(this.env),
         this.env.location.search,
-        previewed.some((r) => covers(r, this.report)),
+        previewed.some((r) => sameReport(r, this.report)),
       ),
       sold: null,
     };
@@ -546,7 +556,11 @@ class Section {
    */
   private next(mine: number): void {
     if (this.unlaid.length) this.env.setTimeout(() => this.lay(mine), 0);
-    else this.focusNext = '';
+    else {
+      this.focusNext = '';
+      // The career a file waited for is drawn whole.
+      if (this.fileFor !== -1 && this.whole()) void this.make();
+    }
   }
 
   /** A piece has gone in: draw what came with it, mark the record shown, and put the keyboard where it was asked for. */
@@ -812,7 +826,7 @@ class Section {
     }
     if (!b || !this.d) return;
     if (b.id === 'cr-dl') {
-      void this.download();
+      this.download();
       return;
     }
     if (b.dataset.tip) {
@@ -914,19 +928,54 @@ class Section {
 
   // ---------- the copy to keep ----------
 
-  /** Make the file of the report on the page and hand it to the browser, saying how it went. */
-  private async download(): Promise<void> {
+  /** "Download this report" was pressed: one file at a time. */
+  private download(): void {
     if (this.keeping || !this.d) return;
+    void this.make();
+  }
+
+  /** Whether the section holds the newest report's career, every piece of it in place. */
+  private whole(): boolean {
+    return !!this.d && this.drawnGen === this.gen && !this.unlaid.length;
+  }
+
+  /**
+   * Make the file of the report on the page and hand it to the browser, saying how it went. Until
+   * the newest report's career is drawn whole, it waits (`fileFor`). A picture the browser could not
+   * make is left out, and the line says so: the rest of the report is still worth keeping.
+   */
+  private async make(): Promise<void> {
     const gen = this.gen;
+    if (!this.whole()) {
+      this.fileFor = gen;
+      return this.keepSay('Making the file once this report is drawn…', true);
+    }
+    this.fileFor = -1;
     this.keepSay('Making the file…', true);
     try {
-      const pictures = await this.pictures();
+      let pictures: Pictures | null = null;
+      let missing = '';
+      try {
+        pictures = await this.pictures();
+      } catch (e) {
+        missing = (e as Error)?.message || String(e);
+      }
       // Another report has come meanwhile: its own file is made when it is asked for.
       if (gen !== this.gen) return this.keepSay('', false);
+      // The section was drawn again meanwhile, and is still going in: the file is made once it is.
+      if (!this.whole()) {
+        this.fileFor = gen;
+        return;
+      }
       const file = reportFile(this.env.doc, new Date((this.env.now ?? Date.now)()), pictures);
       if (this.env.save) this.env.save(file.name, file.html);
       else saveFile(this.win, file.name, file.html);
-      this.keepSay(`Handed to your browser to save: ${file.name}.`, false);
+      this.keepSay(
+        missing
+          ? `Handed to your browser to save: ${file.name}, without the picture of every game. ${missing}`
+          : `Handed to your browser to save: ${file.name}.`,
+        false,
+      );
     } catch (e) {
       this.keepSay(`Couldn't make the file. ${(e as Error)?.message || String(e)}`, false);
     }
@@ -934,6 +983,7 @@ class Section {
 
   /** Say how the download goes, in its line, and hold its button while the file is made. */
   private keepSay(words: string, busy: boolean): void {
+    if (!busy) this.fileFor = -1;
     this.keepWords = words;
     this.keeping = busy;
     const msg = this.$('#cr-keep-msg');

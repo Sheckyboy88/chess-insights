@@ -287,7 +287,7 @@ test.describe('a report, sold through the stand-in for Polar', () => {
     await expect(offer).toHaveAttribute('href', '/mock-polar/checkout');
     await expect(offer).toHaveAttribute('target', '_blank');
     await expect(page.locator('.cr-locked .cr-pass-note')).toHaveText([
-      `One report: ${user} on chess.com, in this browser. Pay once through Polar, paste the key it gives you here, and download a copy to keep.`,
+      `One report: ${user} on chess.com, in this browser. Pay once through Polar, paste the key it gives you here, and download a copy to keep. Add any other accounts of yours first: a key doesn't open a report with an account added.`,
       "This site reads the games chess.com and Lichess share in public. Either can change or stop that at any time, and this site could then stop working. You're buying this report as it stands today, not updates. Refunds within 14 days of paying.",
     ]);
     await expect(page.locator('.cr-plain')).toBeVisible();
@@ -418,7 +418,7 @@ test.describe('a report, sold through the stand-in for Polar', () => {
     await page.locator('#cr-key-in').fill('SYNTHETIC-PASS-FULL');
     await page.keyboard.press('Enter');
     await expect(page.locator('#cr-key-msg')).toHaveText(
-      "Polar won't unlock with this key. It may already be in use in another browser, or have been refunded or disabled. A browser can be freed in Polar's customer portal.",
+      "Polar won't unlock with this key. It may already be in use, in this browser or another, or have been refunded or disabled. A browser can be freed in Polar's customer portal.",
     );
     await expect(page.locator('#cr-key-in')).toBeFocused();
     await expect(page.locator('.cr-full.cr-locked')).toBeVisible();

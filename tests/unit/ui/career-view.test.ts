@@ -1094,15 +1094,15 @@ describe('the lock', () => {
     p.width = 390;
     p.resize();
     expect(p.$('#cr-streaks-box svg')!.getAttribute('width')).toBe('390');
-    // It stays open for the next report of the player in the tab, and with an account added, as
-    // a key would. Another player's report is locked...
+    // It stays open for the next report of the player in the tab, as a key would. A report with
+    // an account added, or another player's, is locked...
     p.show({ id: 2, games: GAMES.slice(0, 100) });
     await p.settle();
     expect(p.$('.cr-locked')).toBeNull();
     expect(p.$('.cr-full')).not.toBeNull();
     p.show({ id: 3, career: [...ME, ...BEN] });
     await p.settle();
-    expect(p.$('.cr-locked')).toBeNull();
+    expect(p.$('.cr-locked')).not.toBeNull();
     p.show({ id: 4, career: BEN });
     await p.settle();
     expect(p.$('.cr-locked')).not.toBeNull();
@@ -1240,15 +1240,88 @@ describe('the copy to keep', () => {
     await vi.waitFor(() => expect(saved).toHaveLength(2));
   });
 
-  it('says why when the file cannot be made, and lets the button go', async () => {
+  it('makes the file without the picture when the browser cannot draw it, and says so', async () => {
     const { p, saved } = await keeping();
     // The browser will not draw on another canvas, as when it is out of memory.
     p.window.HTMLCanvasElement.prototype.getContext = (() => null) as never;
     p.click(p.$('#cr-dl'));
+    await vi.waitFor(() => expect(saved).toHaveLength(1));
+    expect(p.text('#cr-keep-msg')).toBe(
+      `Handed to your browser to save: ${saved[0].name}, without the picture of every game. The browser could not draw the picture.`,
+    );
+    expect(p.$('#cr-dl')!.getAttribute('aria-disabled')).toBeNull();
+    const d = new JSDOM(saved[0].html).window.document;
+    expect(d.querySelector('.cr-pic-box, img')).toBeNull();
+    expect(d.querySelector('#cr-h')!.textContent).toMatch(/^300 games, /);
+  });
+
+  it('says why when the file cannot be made at all, and lets the button go', async () => {
+    const { p, saved } = await keeping();
+    // The page has lost what it reads the report from.
+    p.doc.getElementById('report')!.id = 'gone';
+    p.click(p.$('#cr-dl'));
     await vi.waitFor(() => expect(p.text('#cr-keep-msg')).not.toBe('Making the file…'));
-    expect(p.text('#cr-keep-msg')).toBe("Couldn't make the file. The browser could not draw the picture.");
+    expect(p.text('#cr-keep-msg')).toBe("Couldn't make the file. There is no report on the page.");
     expect(p.$('#cr-dl')!.getAttribute('aria-disabled')).toBeNull();
     expect(saved).toEqual([]);
+  });
+
+  it('waits, when pressed before the next report’s career is drawn, and makes the file of that one', async () => {
+    const { p, saved } = await keeping();
+    // The filters change: the page asks for the next report's career, and shows the one before
+    // until it comes, beside the next report's cards.
+    p.show({ f: { rated: true }, games: GAMES.slice(0, 100) });
+    p.click(p.$('#cr-dl'));
+    expect(p.text('#cr-keep-msg')).toBe('Making the file once this report is drawn…');
+    expect(p.$('#cr-dl')!.getAttribute('aria-disabled')).toBe('true');
+    // Pressed again meanwhile, it asks for nothing more.
+    p.click(p.$('#cr-dl'));
+    await p.settle();
+    await vi.waitFor(() => expect(saved).toHaveLength(1));
+    const d = new JSDOM(saved[0].html).window.document;
+    expect(d.querySelector('#cr-h')!.textContent).toMatch(/^100 games, /);
+    expect(d.querySelector('.cr-pic-box img')!.getAttribute('height')).toBe(
+      String(pictureOf(GAMES.slice(0, 100), 700).H),
+    );
+    expect(p.text('#cr-keep-msg')).toBe(`Handed to your browser to save: ${saved[0].name}.`);
+    expect(p.$('#cr-dl')!.getAttribute('aria-disabled')).toBeNull();
+    await new Promise((done) => setTimeout(done, 20));
+    expect(saved).toHaveLength(1);
+  });
+
+  it('waits for the section to go in whole when it is drawn again while the file is made', async () => {
+    const { p, saved } = await keeping('?sample&pass=preview');
+    p.click(p.$('#cr-buy'));
+    await p.settle();
+    p.click(p.$('#cr-dl'));
+    // Unlocked in the preview while the pictures are made: the open part goes in a piece at a time.
+    p.$<HTMLInputElement>('#cr-key-in')!.value = 'PREVIEW';
+    p.submitKey();
+    await new Promise((done) => setTimeout(done, 20));
+    expect(saved).toEqual([]);
+    expect(p.text('#cr-keep-msg')).toBe('Making the file…');
+    await p.settle();
+    await vi.waitFor(() => expect(saved).toHaveLength(1));
+    const d = new JSDOM(saved[0].html).window.document;
+    expect(d.querySelectorAll('.cr-wall .cr-rec')).toHaveLength(
+      p.doc.querySelectorAll('.cr-wall .cr-rec').length,
+    );
+    expect(d.querySelectorAll('svg.cr-cal')).toHaveLength(p.doc.querySelectorAll('svg.cr-cal').length);
+  });
+
+  it('makes no file of a report that replaced the one it waited for', async () => {
+    const { p, saved } = await keeping();
+    p.show({ id: 2, games: GAMES.slice(0, 100) });
+    p.click(p.$('#cr-dl'));
+    expect(p.text('#cr-keep-msg')).toBe('Making the file once this report is drawn…');
+    p.show({ id: 3, games: GAMES.slice(0, 50) });
+    await p.settle();
+    await new Promise((done) => setTimeout(done, 20));
+    await p.settle();
+    expect(saved).toEqual([]);
+    expect(p.text('#cr-h')).toMatch(/^50 games, /);
+    expect(p.text('#cr-keep-msg')).toBe('');
+    expect(p.$('#cr-dl')!.getAttribute('aria-disabled')).toBeNull();
   });
 
   it('keeps what its line says when the section is drawn again for the filters', async () => {
@@ -1391,7 +1464,7 @@ describe('the pass, sold through Polar', () => {
     expect(buy.textContent).toBe('Unlock this report, $X');
     const notes = [...p.doc.querySelectorAll('.cr-locked .cr-pass-note')].map((n) => n.textContent);
     expect(notes).toEqual([
-      'One report: synthetic-player-300-games on chess.com, in this browser. Pay once through Polar, paste the key it gives you here, and download a copy to keep.',
+      "One report: synthetic-player-300-games on chess.com, in this browser. Pay once through Polar, paste the key it gives you here, and download a copy to keep. Add any other accounts of yours first: a key doesn't open a report with an account added.",
       "This site reads the games chess.com and Lichess share in public. Either can change or stop that at any time, and this site could then stop working. You're buying this report as it stands today, not updates. Refunds within 14 days of paying.",
     ]);
     expect(p.$('#cr-have')).not.toBeNull();
@@ -1490,14 +1563,15 @@ describe('the pass, sold through Polar', () => {
     expect(sh.asked).toHaveLength(1);
   });
 
-  it('opens the report a key was bought on, and one with an account added, and no other', async () => {
+  it('opens the report a key was bought on and no other, not even one with an account added', async () => {
     const sh = shop();
     keep(sh, keptFor(MOCK_KEY, NOW));
     const p = await drawnPage('', {}, sh.env());
     expect(p.$('.cr-locked')).toBeNull();
     const cases: [readonly Account[], boolean][] = [
-      // The player adds an account of their own: the report stays open.
-      [[...BEN, ...ME], true],
+      // An account added is another report: the filters could leave out every game of the one
+      // bought, and show the added account alone.
+      [[...BEN, ...ME], false],
       // Another player, the same name on another site, and a file are other reports.
       [BEN, false],
       [[{ site: 'lichess', name: 'synthetic-player-300-games' }], false],
@@ -1601,15 +1675,14 @@ describe('the pass, sold through Polar', () => {
   it('stays open, saying nothing, when Polar no longer accepts one of two keys that open the report', async () => {
     const sh = shop();
     const refunded = 'SYNTHETIC-PASS-REFUNDED';
-    const both = [...ME, ...BEN];
-    // A key bought on the player's own report, due to be asked about again, and one bought on the
-    // report with their Lichess account too, which opens this report as well.
-    keep(sh, keptFor(refunded, NOW), keptFor(MOCK_KEY_2, NOW + RECHECK_MS, both));
+    // Two keys bought on the same report, as two tabs that each paid at once would keep them: the
+    // first is due to be asked about again.
+    keep(sh, keptFor(refunded, NOW), keptFor(MOCK_KEY_2, NOW + RECHECK_MS));
     sh.clock.now = NOW + RECHECK_MS + HOUR;
-    const p = await drawnPage('', { career: both }, sh.env());
+    const p = await drawnPage('', {}, sh.env());
     await answered(p);
     expect(sh.asked.map((a) => a.body.key)).toEqual([refunded]);
-    expect(kept(sh)).toEqual([keptFor(MOCK_KEY_2, NOW + RECHECK_MS, both)]);
+    expect(kept(sh)).toEqual([keptFor(MOCK_KEY_2, NOW + RECHECK_MS)]);
     expect(p.$('.cr-locked')).toBeNull();
     expect(p.text('.cr-kept')).toBe('Unlocked with your key, which this browser keeps.');
     // Once another tab forgets the other key too, the report locks at its offer: nothing was said

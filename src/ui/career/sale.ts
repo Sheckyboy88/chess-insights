@@ -1,12 +1,12 @@
 // Selling reports in the page: a key the visitor pastes on a report is asked of Polar and kept in
 // the browser with that report's accounts, and a kept key is asked of Polar again once a day while
-// its report is shown. One payment is one report: a key opens the report it was pasted on, and a
-// report with every account of it, and no other (`covers` in pass.ts). The career section makes a
+// its report is shown. One payment is one report: a key opens the report it was pasted on, the
+// same accounts, and no other (`sameReport` in pass.ts). The career section makes a
 // sale only in a build that sells (`VITE_SELLS`, from src/config/payments.ts), so that a build that
 // does not holds none of this. What is asked of Polar, and how its answers are read, is in polar.ts.
 
 import type { Payments, Polar } from '../../config/payments.ts';
-import { covers, keepAll, readKept, reportOf, type Kept, type Store } from './pass.ts';
+import { keepAll, readKept, reportOf, sameReport, type Kept, type Store } from './pass.ts';
 import { activate, label, REFUSED, validate, type Fetch } from './polar.ts';
 
 /** What a sale needs of the page. */
@@ -28,7 +28,7 @@ export interface SaleEnv {
   name: (accounts: readonly string[]) => string;
   /**
    * Polar no longer accepts the key kept for the report with these accounts, and it is forgotten:
-   * the view locks that report, and any it opened, and says why where it shows.
+   * the view locks that report, and says why where it shows.
    */
   lost: (accounts: readonly string[]) => void;
 }
@@ -86,10 +86,10 @@ export function makeSale(env: SaleEnv): Sale {
   };
   /** The kept key that opens a report, if any. */
   const keyFor = (report: readonly string[]): Kept | undefined =>
-    kept.find((k) => covers(k.accounts, report));
+    kept.find((k) => sameReport(k.accounts, report));
   return {
     polar,
-    unlocked: (report) => !!keyFor(report) || tabOnly.some((t) => covers(t.accounts, report)),
+    unlocked: (report) => !!keyFor(report) || tabOnly.some((t) => sameReport(t.accounts, report)),
     keptLine: (report) => (keyFor(report) ? KEPT_LINE : TAB_LINE),
     submit(key, report) {
       const p = polar();

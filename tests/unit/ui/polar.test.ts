@@ -17,9 +17,8 @@ import {
 } from '../../../src/fixtures/mock-polar.ts';
 import { reportName, soldHtml, termsHtml } from '../../../src/ui/career/offer.ts';
 import {
-  covers,
+  sameReport,
   keepAll,
-  MAX_KEPT,
   PASS_KEY,
   passMode,
   readKept,
@@ -157,7 +156,7 @@ describe('asking Polar to activate a key', () => {
       /^Polar won't unlock with this key\. It may already be in use in 3 browsers, its limit,/,
     );
     expect(REFUSED.refused({ ...POLAR, browsers: 1 })).toBe(
-      "Polar won't unlock with this key. It may already be in use in another browser, or have been refunded or disabled. A browser can be freed in Polar's customer portal.",
+      "Polar won't unlock with this key. It may already be in use, in this browser or another, or have been refunded or disabled. A browser can be freed in Polar's customer portal.",
     );
     for (const w of Object.values(REFUSED)) expect(w(POLAR)).toMatch(/^[A-Z].*\.$/);
   });
@@ -339,16 +338,17 @@ describe('the keys a browser keeps', () => {
     expect(readKept(s)).toEqual([]);
   });
 
-  it('are read with the accounts of each report once and in order, and at most the newest hundred', () => {
+  it('are read with the accounts of each report once and in order, every one of them however many', () => {
     const s = memory();
     s.map.set(
       PASS_KEY,
       JSON.stringify({ v: 2, keys: [k('K', ['lichess:ben', 'chess.com:hikaru', 'lichess:ben'])] }),
     );
     expect(readKept(s)).toEqual([k('K', ['chess.com:hikaru', 'lichess:ben'])]);
-    const many = Array.from({ length: MAX_KEPT + 5 }, (_, i) => k(`K${i}`, [`chess.com:p${i}`]));
+    // A key is a report paid for: none is let go to make room for another.
+    const many = Array.from({ length: 1000 }, (_, i) => k(`K${i}`, [`chess.com:p${i}`]));
     expect(keepAll(s, many)).toBe(true);
-    expect(readKept(s)).toEqual(many.slice(5));
+    expect(readKept(s)).toEqual(many);
   });
 
   it('pass over a key in another shape, and are none when what is kept is in another shape', () => {
@@ -406,14 +406,18 @@ describe('the keys a browser keeps', () => {
     expect(readKept(null)).toEqual([]);
   });
 
-  it('each open the report bought on, and one with every account of it, and no other', () => {
+  it('each open the report bought on, its accounts in any order, and no other', () => {
     const bought = reportOf(['lichess:ben', 'chess.com:hikaru', 'chess.com:hikaru']);
     expect(bought).toEqual(['chess.com:hikaru', 'lichess:ben']);
-    expect(covers(bought, bought)).toBe(true);
-    expect(covers(bought, reportOf([...bought, 'file:0123456789abcdef']))).toBe(true);
-    expect(covers(bought, ['chess.com:hikaru'])).toBe(false);
-    expect(covers(bought, ['lichess:ben', 'lichess:hikaru'])).toBe(false);
-    expect(covers([], bought)).toBe(false);
+    expect(sameReport(bought, bought)).toBe(true);
+    expect(sameReport(bought, reportOf(['lichess:ben', 'chess.com:hikaru']))).toBe(true);
+    // An account added is another report: the filters could leave out every game of the accounts
+    // bought, and show the added one alone. So is an account taken out.
+    expect(sameReport(bought, reportOf([...bought, 'file:0123456789abcdef']))).toBe(false);
+    expect(sameReport(bought, ['chess.com:hikaru'])).toBe(false);
+    expect(sameReport(bought, ['lichess:ben', 'lichess:hikaru'])).toBe(false);
+    expect(sameReport([], bought)).toBe(false);
+    expect(sameReport([], [])).toBe(false);
   });
 });
 
@@ -445,9 +449,17 @@ describe('the offer and the terms of sale', () => {
       'noopener',
     ]);
     expect([...d.querySelectorAll('.cr-pass-note')].map((n) => n.textContent)).toEqual([
-      'One report: hikaru on chess.com, in this browser. Pay once through Polar, paste the key it gives you here, and download a copy to keep.',
+      "One report: hikaru on chess.com, in this browser. Pay once through Polar, paste the key it gives you here, and download a copy to keep. Add any other accounts of yours first: a key doesn't open a report with an account added.",
       "This site reads the games chess.com and Lichess share in public. Either can change or stop that at any time, and this site could then stop working. You're buying this report as it stands today, not updates. Refunds within 14 days of paying.",
     ]);
+    // Both come before the checkout's link, in reading order and so in the keyboard's, and the
+    // plain line describes the link to a screen reader.
+    for (const note of d.querySelectorAll('.cr-pass-note'))
+      expect(
+        note.compareDocumentPosition(buy) & d.defaultView!.Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    expect(buy.getAttribute('aria-describedby')).toBe('cr-plain');
+    expect(d.getElementById('cr-plain')!.classList.contains('cr-plain')).toBe(true);
     // The refund window is the one set for the sale.
     const plain = (refundDays: number): string | null =>
       dom(soldHtml('offer', { ...ONE, refundDays }, 'x')).querySelector('.cr-plain')!.textContent;
@@ -467,7 +479,7 @@ describe('the offer and the terms of sale', () => {
     const d = dom(termsHtml(ONE, 'hikaru on chess.com and ben on Lichess'));
     const items = [...d.querySelectorAll('li')].map((li) => li.textContent);
     expect(items).toEqual([
-      'What you buy. The full career of one report, hikaru on chess.com and ben on Lichess, as this site works it out on the day you pay: every record, the streak chart, the calendar, year by year and when you play. It opens in the browser where you paste the key, and you can download it as one file.',
+      'What you buy. The full career of one report, hikaru on chess.com and ben on Lichess, as this site works it out on the day you pay: every record, the streak chart, the calendar, year by year and when you play. It opens in the browser where you paste the key, and you can download it as one file. A report with an account added or taken out is another report.',
       "What you don't. A subscription, or a promise that the site will keep loading new games. It reads the games chess.com and Lichess share in public, which either can change or stop at any time, and it isn't affiliated with either.",
       'If the site stops working. The file you downloaded holds the report as it was when you saved it, and opens in any browser without this site, chess.com or Lichess.',
       "Your key. Polar sells the report and gives you the key, which opens it in one browser. A browser can forget the key: a private window once it's closed, Safari after seven days without a visit, or clearing this site's data. Free that browser in Polar's customer portal, then paste the key again.",

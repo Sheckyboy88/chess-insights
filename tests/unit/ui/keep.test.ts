@@ -19,6 +19,7 @@ import {
   type Pictures,
 } from '../../../src/ui/career/keep.ts';
 import { filtersView } from '../../../src/ui/filters-html.ts';
+import { sampleBannerHtml } from '../../../src/ui/sample-html.ts';
 import { whoHtml } from '../../../src/ui/who-html.ts';
 import { fillPage } from '../../../tools/page.ts';
 import { download, loadNew, standardPlayer } from '../../support/archives.ts';
@@ -47,13 +48,14 @@ const CSS = [
   '@media (prefers-color-scheme: dark) { :root { --bg: #0e1016; --ink: #e9ebf2; } .career { --cw: #3fb37f; } }',
   "@font-face { font-family: Inter; src: url('./fonts/inter-latin.woff2') format('woff2'); }",
   '.x::after { content: "</style><script>alert(1)</script>"; }',
+  '.cr-recs { grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); }',
 ].join('\n');
 
 /** The career section much as the page leaves it for a buyer: the picture, a record, the full career, the download. */
 const CAREER = `<header class="cr-head"><h2 id="cr-h" tabindex="-1">300 games, Jan 2024 to Dec 2026</h2></header><figure class="cr-pic"><p class="cr-hl" id="cr-hl" hidden></p><div class="cr-pic-box" id="cr-pic-box"><canvas id="cr-c" tabindex="0" role="application" aria-label="Every game as one square."></canvas><div class="cr-tip" id="cr-tip" hidden></div></div><p class="sr" id="cr-say" aria-live="polite"></p></figure><ul class="cr-recs cr-free"><li class="cr-rec"><b>12</b> wins in a row <button class="cr-show" type="button" data-show="win" aria-pressed="false">Show on the picture</button> <a href="https://www.chess.com/game/live/1" target="_blank" rel="noopener">The last game</a></li></ul><div class="cr-rest" id="cr-rest"><section class="cr-full" aria-labelledby="cr-full-h"><h3 class="cr-full-h" id="cr-full-h" tabindex="-1">The full career</h3><p class="cr-kept">Unlocked with your key, which this browser keeps.</p>${keepHtml('Handed to your browser to save.', false)}<ul class="cr-recs cr-wall"><li class="cr-rec">Longest unbeaten run</li></ul></section></div><p class="cr-about">Records follow the filters above.</p>`;
 
 /** The cards: an engine check not run, and one with what needs the page. */
-const BODY = `<div class="card" id="c-eng"><h3>Engine check</h3><div id="eng"><label>Losses to check <select id="eng-n"><option>10</option></select></label><button class="btn pri" type="button" id="eng-go">Run engine check</button></div></div><div class="card" id="c-open" tabindex="-1" onclick="steal()"><h3 aria-expanded="false" role="button">Openings</h3><p>Add <a href="?u=hikaru&amp;l=ben">ben on Lichess</a> to compare.</p><details><summary>More</summary><p>Italian Game</p></details><p hidden>Not shown</p><div role="radiogroup" aria-describedby="c-open"><span role="radio" aria-checked="true">All</span></div></div>`;
+const BODY = `<div class="card" id="c-eng"><h3>Engine check</h3><div id="eng"><label>Losses to check <select id="eng-n"><option>10</option></select></label><button class="btn pri" type="button" id="eng-go">Run engine check</button></div></div><div class="card" id="c-open" tabindex="-1" onclick="steal()"><h3 aria-expanded="false" role="button">Openings</h3><p>Add <a href="?u=hikaru&amp;l=ben">ben on Lichess</a> to compare.</p><details><summary>More</summary><p>Italian Game</p></details><p hidden>Not shown</p><div role="radiogroup" aria-describedby="c-open"><span role="radio" aria-checked="true">All</span></div><svg width="40" height="20"><a href="?u=x&amp;l=y"><text x="0" y="10">here</text></a><a href="https://www.chess.com/game/live/2"><text x="20" y="10">there</text></a></svg></div><p class="warn" id="not-kept">This browser isn't keeping these games, so the next visit downloads them again.</p>`;
 
 /** A page with Hikaru's report on it, its filters set to `f`. */
 function page(f: Partial<Filters> = {}) {
@@ -132,10 +134,21 @@ describe('the copy of a report', () => {
       expect(a.getAttribute('href')).toMatch(/^https:\/\//);
       expect(a.getAttribute('rel')).toBe('noopener noreferrer');
     }
+    // A link in a chart is cleaned as any other: within the site it is its words, out of it it
+    // sends no referrer.
+    expect(d.querySelector('svg a[href^="?"]')).toBeNull();
+    expect(d.querySelector('svg')!.textContent).toBe('herethere');
+    expect(d.querySelector('svg a')!.getAttribute('rel')).toBe('noopener noreferrer');
     // The fonts stay with the site, and a style element in the stylesheet is not one in the file.
     const style = d.querySelector('style')!.textContent;
     expect(style).not.toMatch(/@font-face|url\(/);
     expect(style).toContain('--cw: #036639');
+    // A stylesheet written in the page goes in as written, with the fallback an older browser
+    // reads, which a browser's own reading of it drops. Phones keep the text's size.
+    expect(style).toContain(
+      'grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr));',
+    );
+    expect(style).toContain('html{-webkit-text-size-adjust:100%}');
     // Only the end of a style element ends one: what follows it there is text.
     expect(html).toContain('<\\/style><script>alert(1)</script>');
     expect(d.querySelectorAll('style')).toHaveLength(1);
@@ -148,6 +161,8 @@ describe('the copy of a report', () => {
         'button, select, input, textarea, label, #add, #filters, #who .acts, #cr-keep, .cr-kept, #cr-tip, #cr-hl, #cr-say, [hidden]',
       ),
     ).toHaveLength(0);
+    // What the page says of this browser is not true of a file.
+    expect(d.getElementById('not-kept')).toBeNull();
     // An engine check not run says nothing in a file that cannot run it.
     expect(d.getElementById('c-eng')).toBeNull();
     expect(d.getElementById('c-open')!.textContent).toContain('Italian Game');
@@ -177,6 +192,18 @@ describe('the copy of a report', () => {
     expect([...d.querySelectorAll('#c-eng p')].map((p) => p.textContent)).toEqual([
       'Loss to ben: a blunder on move 23',
     ]);
+  });
+
+  it('keeps the sample’s note that its games are synthetic, without its ask for a username above', () => {
+    const { doc } = page();
+    doc.getElementById('report')!.insertAdjacentHTML('afterbegin', sampleBannerHtml(3000));
+    expect(doc.getElementById('sample-note')!.textContent).toMatch(
+      / Enter a chess\.com or Lichess username above to see your own\.$/,
+    );
+    const { d } = copyOf(doc);
+    expect(d.getElementById('sample-note')!.textContent).toBe(
+      "This is a sample report. Its 3,000 games are synthetic: a generator wrote them, and there is no real player or opponent behind any of them. They are analyzed exactly as a real account's games would be.",
+    );
   });
 
   it('puts the picture of every game in as two images, light and dark, or nothing', () => {

@@ -68,12 +68,36 @@ export function palette(doc: Document, dark: boolean): (name: string, fallback: 
   return (name, fallback) => vars.get(name) || fallback;
 }
 
-/** The page's stylesheets as one, less the fonts, which stay with the site: the file falls back to the system's. */
+/**
+ * The page's stylesheets as one, less the fonts, which stay with the site: the file falls back to
+ * the system's. A stylesheet written in the page, as the career section's is, goes in as written,
+ * with the fallbacks an older browser reads, which the browser that saves the file drops from its
+ * own reading of it. One the page links to can be had only as the browser read it.
+ */
 function styles(doc: Document): string {
-  return rulesOf(doc)
-    .filter((r) => !/^@(font-face|import)\b/i.test(r.cssText))
-    .map((r) => r.cssText)
-    .join('\n');
+  const out: string[] = [];
+  for (const sheet of Array.from(doc.styleSheets)) {
+    const node = sheet.ownerNode;
+    if (node?.nodeName === 'STYLE') {
+      out.push(
+        (node.textContent ?? '').replace(/@font-face\s*\{[^}]*\}/gi, '').replace(/@import[^;]*;/gi, ''),
+      );
+      continue;
+    }
+    let rules: Rule[] = [];
+    try {
+      rules = Array.from(sheet.cssRules);
+    } catch {
+      // A sheet from another origin, which the page does not have: nothing to read.
+    }
+    out.push(
+      rules
+        .filter((r) => !/^@(font-face|import)\b/i.test(r.cssText))
+        .map((r) => r.cssText)
+        .join('\n'),
+    );
+  }
+  return out.join('\n');
 }
 
 /** What the filters are set to, in a few words: "Blitz · All time controls · Last 12 months · Rated only". */
@@ -101,9 +125,18 @@ const CONTROL_ROLES =
 /** A PNG's data address, or nothing: only such an image goes into the file. */
 const png = (url: string): string => (/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(url) ? url : '');
 
-/** Take out of a copy of the report everything that needs the page: controls, the lock, what is hidden. */
+/**
+ * Take out of a copy of the report everything that needs the page: controls, the lock, what is
+ * hidden, and what is said of this browser, which keeps nothing of a file.
+ */
 function clean(root: Element, pictures: Pictures | null): void {
   const all = (sel: string): Element[] => Array.from(root.querySelectorAll(sel));
+  // The sample's note ends by asking for a username above, where the file has no box.
+  for (const note of all('#sample-note')) {
+    const t = note.lastChild;
+    if (t?.nodeType === 3)
+      t.textContent = (t.textContent ?? '').replace(/\s*Enter .+ above to see your own\.$/, '');
+  }
   // The picture of every game, as its two images, or nothing where there is no picture.
   for (const box of all('#cr-pic-box'))
     box.outerHTML =
@@ -117,7 +150,7 @@ function clean(root: Element, pictures: Pictures | null): void {
     if (!png(img.getAttribute('src') ?? ''))
       img.outerHTML = `<div class="ph" aria-hidden="true">${esc(whose(root).charAt(0).toUpperCase())}</div>`;
   for (const el of all(
-    '[hidden], script, canvas, button, select, input, textarea, form, label, #add, #filters, #who .acts, .cr-keep, .cr-kept, .cr-preview, .cr-locked, #cr-tip, #cr-hl, #cr-say',
+    '[hidden], script, canvas, button, select, input, textarea, form, label, #add, #filters, #who .acts, #not-kept, .cr-keep, .cr-kept, .cr-preview, .cr-locked, #cr-tip, #cr-hl, #cr-say',
   ))
     el.remove();
   for (const el of all('*')) {
@@ -132,7 +165,7 @@ function clean(root: Element, pictures: Pictures | null): void {
         el.removeAttribute(n);
     }
     // Links out stay links, sending no referrer; a link within the site has nowhere to go from a file.
-    if (el.tagName === 'A') {
+    if (el.localName === 'a') {
       const href = el.getAttribute('href') ?? '';
       if (/^(https:|mailto:)/i.test(href)) el.setAttribute('rel', 'noopener noreferrer');
       else el.replaceWith(...Array.from(el.childNodes));
@@ -184,7 +217,7 @@ export function reportFile(
   const who = whose(doc);
   const h = now.getHours();
   const when = `${MON[now.getMonth()]} ${now.getDate()}, ${now.getFullYear()} at ${h % 12 || 12}:${String(now.getMinutes()).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
-  const css = `${styles(doc)}\n.keep-top{padding:14px 0;background:var(--zone);border-bottom:1px solid var(--line);color:var(--mute);font-size:14px}.keep-top p{margin:4px 0}.keep-top b{color:var(--ink)}.cr-pic-box img{display:block;max-width:100%;height:auto}`;
+  const css = `${styles(doc)}\nhtml{-webkit-text-size-adjust:100%}.keep-top{padding:14px 0;background:var(--zone);border-bottom:1px solid var(--line);color:var(--mute);font-size:14px}.keep-top p{margin:4px 0}.keep-top b{color:var(--ink)}.cr-pic-box img{display:block;max-width:100%;height:auto}`;
   const html = `<!DOCTYPE html>
 <html lang="en">
 <head>
