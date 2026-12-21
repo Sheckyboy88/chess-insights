@@ -310,9 +310,10 @@ test('downloads the report as one file, which opens offline in a browser and ask
     await expect(file.locator('footer')).toContainText(
       'not affiliated with or endorsed by Chess.com or Lichess',
     );
-    // In the dark, its own stylesheet's dark colours.
+    // In each setting, its own stylesheet's colours: the page's own `--page`, light or dark
+    // (src/styles.css).
     const bg = await file.evaluate(() => getComputedStyle(document.body).backgroundColor);
-    expect(bg === 'rgb(255, 255, 255)').toBe(scheme === 'light');
+    expect(bg).toBe(scheme === 'light' ? 'rgb(250, 249, 245)' : 'rgb(11, 14, 31)');
     expect(asked.filter((u) => !u.startsWith('data:'))).toEqual([pathToFileURL(path).href]);
     expect(problems).toEqual([]);
     await reader.close();
