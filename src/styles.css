@@ -36,6 +36,7 @@ button,select,input{font:inherit}
 .note.file label{text-decoration:underline;cursor:pointer}
 .note.file input:focus+label{outline:3px solid var(--focus);outline-offset:2px}
 .art{margin:0;justify-self:end;width:100%;max-width:460px}
+.art:not(.on){visibility:hidden}
 .art canvas{display:block;width:100%;height:auto}
 .art figcaption{margin:8px 0 0;text-align:center;font-size:13px;color:var(--soft)}
 .hero.compact::before,.hero.compact .art,.hero.compact .sub,.hero.compact .kick,.hero.compact .note.legal,.hero.compact .note.sample,.hero.compact .note.file,.hero.compact #recent:empty{display:none}

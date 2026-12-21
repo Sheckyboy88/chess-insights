@@ -7,9 +7,9 @@ import { apiBase, lichessBase, MOCK_API, MOCK_LICHESS, MOCK_POLAR } from './tool
 import { fillPage } from './tools/page.ts';
 
 /**
- * Fills in the page: the name (held in src/config/site.ts and nowhere else), the hero board,
- * and the few lines of script that run before the first paint (src/boot.ts, built here
- * from the same modules the app uses, so the two cannot drift apart).
+ * Fills in the page: the name (held in src/config/site.ts and nowhere else), the logo and the
+ * icon (src/ui/logo.ts), and the few lines of script that run before the first paint
+ * (src/boot.ts, built here from the same modules the app uses, so the two cannot drift apart).
  */
 function page(): Plugin {
   let boot: Promise<string> | undefined;
@@ -45,7 +45,7 @@ function page(): Plugin {
 
 /**
  * Ships the stylesheet without its comments, and with nothing else changed: it is not minified
- * (`cssMinify` below says why). What draws the page is held under 26 KB compressed
+ * (`cssMinify` below says why). What draws the page is held under 29 KB compressed
  * (tests/build/dist.test.ts), and the comments were about 200 bytes of it. A comment is taken out
  * only where it begins a line and its line ends with it, so nothing inside a string or an address
  * can be, and its body holds no end of a comment, so a comment with a rule after it on its line is

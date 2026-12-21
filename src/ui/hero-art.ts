@@ -116,6 +116,8 @@ export function drawHeroArt(canvas: HTMLCanvasElement, win: Window): void {
   };
 
   if (!size()) return;
+  // The picture's place, with its caption, stays empty until there is a picture in it.
+  canvas.parentElement?.classList.add('on');
   if (still) {
     put(0, GAMES);
     shown = GAMES;

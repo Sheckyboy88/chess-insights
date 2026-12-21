@@ -446,6 +446,16 @@ const CHANGED_TITLE = [
  */
 const CHANGED_WORDS: readonly (readonly [now: string, before: string, why: string])[] = [
   [
+    '<label class="sr" for="user">Username</label>',
+    '<label class="sr" for="user">Chess.com username</label>',
+    'The box is a username on whichever site is chosen beside it.',
+  ],
+  [
+    'Free and private: no sign-up. Your games come from chess.com or Lichess straight to this browser and stay in it. Not affiliated with Chess.com or Lichess.',
+    "Free and private: no sign-up, and nothing is sent to any server except chess.com's public API. Not affiliated with Chess.com.",
+    'The privacy sentence names Lichess, and the statement that the site is not affiliated names it too.',
+  ],
+  [
     ' and <a href="https://lichess.org/api" rel="noopener">Lichess\'s API</a>, and is fetched directly by your browser. The games you look up are kept in your browser, so repeat visits load fast. A PGN file you read never leaves your browser.',
     ' and is fetched directly by your browser. Finished months are cached in your browser so repeat visits load fast.',
     'The footer names Lichess, says what the browser now keeps (the games looked up, where it kept finished months), and that a PGN file stays in the browser.',
@@ -479,7 +489,7 @@ export interface Snapshot {
   /**
    * The page around the status area, the report and the recent list, an element to a line, then
    * its form controls: whether the hero is folded away and what the site does hidden, each as a
-   * line of its own, and the footer.
+   * line of its own, the form and the privacy sentence from the hero, and the footer.
    */
   page: string[];
   /** The status area, an element to a line, while it is shown. null while it is hidden. */
@@ -578,12 +588,17 @@ function look(s: Side): Watched {
   const recent = take('recent');
   // The hero and the list of what the report shows were drawn anew with the site's new look, on
   // purpose (21 December 2026): their words, their order and their markup are the new page's own.
-  // What they do is still compared: whether a lookup has folded the hero away and hidden the list,
-  // read from their classes, and every control in the hero, below, with the recent list apart.
-  for (const id of ['hero', 'what']) {
-    const el = body.querySelector(`#${id}`)!;
-    el.replaceWith(s.doc.createComment(`${id}: ${el.className}`));
-  }
+  // What the look did not change is still compared: whether a lookup has folded the hero away and
+  // hidden the list, read from their classes, the form and the privacy sentence, which are taken
+  // out of the hero first and read as they are, and every control, below, with the recent list
+  // apart.
+  const hero = body.querySelector('#hero')!;
+  const kept = [hero.querySelector('#go')!, hero.querySelector('.note.legal')!];
+  const heroRead = s.doc.createComment(`hero: ${hero.className}`);
+  hero.replaceWith(heroRead);
+  heroRead.after(...kept);
+  const what = body.querySelector('#what')!;
+  what.replaceWith(s.doc.createComment(`what: ${what.className}`));
   w.page = lines(s.kind === 'new' ? asBefore(body.innerHTML) : body.innerHTML);
   // What a hidden status area holds is no one's to see: the old page leaves its last line of
   // progress there, the new page its "Looking up". Whether it is hidden is compared.
@@ -849,7 +864,8 @@ export class Twin {
    *
    * - the address and the title (the new title read as the old one, see CHANGED_TITLE);
    * - the page around the report: whether the hero is folded away and what the site does hidden,
-   *   the footer, an element to a line, and the username box;
+   *   the form and the privacy sentence from the hero, the footer, an element to a line, and the
+   *   username box;
    * - the status area, while it is shown, and whether it is;
    * - the report: whether it is shown, whose it is (#who), the filters, the headline, the tiles,
    *   the findings, every card, and every form control in them;
@@ -868,7 +884,8 @@ export class Twin {
    * - the requests: their order, their timing and how many (each page's are in `net.log`);
    * - what is kept in IndexedDB: the new page keeps a database of its own, "chess-insights-2";
    * - what only the new page has (NEW_PARTS), and the words it changed (CHANGED_WORDS);
-   * - the markup of the hero and of what the site does, which the new look drew anew (see `look`);
+   * - the rest of the hero's markup, and what the site does, which the new look drew anew (see
+   *   `look`);
    * - what a hidden status area holds;
    * - the recent list's own markup: the new page names each report in it by the address that
    *   opens it, which is read back as the name it opens;

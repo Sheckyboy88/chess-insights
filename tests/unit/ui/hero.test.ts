@@ -21,46 +21,79 @@ const centre = (q: number[][]): number[] => [
 ];
 const side = (q: number[][]): number => Math.hypot(q[1][0] - q[0][0], q[1][1] - q[0][1]);
 
-/** The gold and the pale squares of an SVG the logo wrote, in the order of the coil. */
-function coilOf(svg: string): { colour: string; centre: number[]; side: number }[] {
+/**
+ * The squares of an SVG the logo wrote, in the order of the coil. They are written as two paths,
+ * the pale squares and then the gold, each in the order of the coil, and the colours take turns
+ * counting back from the last square, which is gold: so the coil is read back from its end.
+ */
+function coilOf(svg: string): { colour: string; centre: number[]; side: number; corners: number[][] }[] {
   const paths = [...svg.matchAll(/<path fill="(#[0-9a-f]{6})" stroke="\1" d="([^"]+)"\/>/g)];
-  expect(paths).toHaveLength(2);
-  const all = paths.flatMap(([, colour, d]) =>
-    squaresOf(d).map((q) => ({ colour, centre: centre(q), side: side(q) })),
+  expect(paths.map(([, colour]) => colour)).toEqual(['#c9d1f5', '#f5b83d']);
+  const [pale, gold] = paths.map(([, colour, d]) =>
+    squaresOf(d).map((q) => ({ colour, centre: centre(q), side: side(q), corners: q })),
   );
-  // Along the coil, each square is further from the middle than the one before.
-  const r = (c: number[]): number => Math.hypot(c[0] - 32, c[1] - 32.5);
-  return all.sort((a, b) => r(a.centre) - r(b.centre));
+  const coil = [];
+  for (let g = gold.length - 1, p = pale.length - 1; g >= 0 || p >= 0; g--, p--) {
+    if (g >= 0) coil.unshift(gold[g]);
+    if (p >= 0) coil.unshift(pale[p]);
+  }
+  // Each colour has its share, the gold one more when the count is odd.
+  expect(gold.length - pale.length).toBe(coil.length % 2);
+  return coil;
+}
+
+/** What every coil the logo draws must be, at any size: the squares grow, take turns, end on gold, and sit in the middle of the box. */
+function expectCoil(squares: ReturnType<typeof coilOf>): void {
+  for (let i = 1; i < squares.length; i++) {
+    expect(squares[i].side).toBeGreaterThan(squares[i - 1].side);
+    expect(squares[i].colour).not.toBe(squares[i - 1].colour);
+  }
+  expect(squares.at(-1)!.colour).toBe('#f5b83d');
+  const xs = squares.flatMap((q) => q.corners.map((c) => c[0]));
+  const ys = squares.flatMap((q) => q.corners.map((c) => c[1]));
+  // Every square inside the 64 by 64 box, with room for its rounded edge, and the coil in the
+  // middle of the box: the corners are written to a tenth, so to within a tenth.
+  expect(Math.min(...xs, ...ys)).toBeGreaterThan(1);
+  expect(Math.max(...xs, ...ys)).toBeLessThan(63);
+  expect(Math.abs((Math.min(...xs) + Math.max(...xs)) / 2 - 32)).toBeLessThanOrEqual(0.1);
+  expect(Math.abs((Math.min(...ys) + Math.max(...ys)) / 2 - 32)).toBeLessThanOrEqual(0.1);
+  // Each square is turned with the coil: no two of them alike.
+  const turns = squares.map((q) =>
+    Math.atan2(q.corners[1][1] - q.corners[0][1], q.corners[1][0] - q.corners[0][0]),
+  );
+  expect(new Set(turns.map((t) => t.toFixed(2))).size).toBe(squares.length);
 }
 
 describe('the logo', () => {
-  it('is a coil of squares that grow as it winds out, every other one gold, ending on gold', () => {
+  it('is a coil of squares that grow as it winds out, every other one gold, ending on gold, in the middle of its box', () => {
     const squares = coilOf(logoHtml());
-    expect(squares.length).toBeGreaterThanOrEqual(6);
-    for (let i = 1; i < squares.length; i++) {
-      expect(squares[i].side).toBeGreaterThan(squares[i - 1].side);
-      expect(squares[i].colour).not.toBe(squares[i - 1].colour);
-    }
-    expect(squares.at(-1)!.colour).toBe('#f5b83d');
-    // Every square inside the 64 by 64 box.
-    for (const q of squares)
-      for (const v of q.centre) expect(v - q.side / 2 > 0 && v + q.side / 2 < 64).toBe(true);
+    // The coil as the owner was shown it at the size of the hero: twelve squares.
+    expect(squares).toHaveLength(12);
+    expectCoil(squares);
   });
 
-  it('is drawn for the page without its tile, which is the hero, and hidden from screen readers, whom the name beside it tells', () => {
+  it('is drawn for the page without its tile, which is the hero, at the size the stylesheet gives it, and hidden from screen readers, whom the name beside it tells', () => {
     const svg = logoHtml();
-    expect(svg.startsWith('<svg class="logo" aria-hidden="true" viewBox="0 0 64 64">')).toBe(true);
+    expect(
+      svg.startsWith('<svg class="logo" width="44" height="44" aria-hidden="true" viewBox="0 0 64 64">'),
+    ).toBe(true);
     expect(svg).not.toContain('<rect');
   });
 
-  it("is the browser's icon too, on its night-blue tile, as an address", () => {
+  it("is the browser's icon too, in its small cut, on its night-blue tile, as an address", () => {
     const href = iconHref();
     expect(href.startsWith('data:image/svg+xml,')).toBe(true);
     const svg = decodeURIComponent(href.slice('data:image/svg+xml,'.length)).replace(/'/g, '"');
     expect(svg).toContain('xmlns="http://www.w3.org/2000/svg"');
     expect(svg).toContain('<rect width="64" height="64" rx="15" fill="#141a3a"/>');
-    // The same coil as the page's.
-    expect(coilOf(svg)).toEqual(coilOf(logoHtml()));
+    // The small cut the owner was shown at 16 pixels: seven squares, each larger than the
+    // hero's, so that the coil still reads at the size of a tab.
+    const small = coilOf(svg);
+    const large = coilOf(logoHtml());
+    expect(small).toHaveLength(7);
+    expectCoil(small);
+    expect(small[0].side).toBeGreaterThan(large[0].side);
+    expect(small.at(-1)!.side).toBeGreaterThan(large.at(-1)!.side);
     // Nothing in the address that would end the attribute it is written in, or start a tag.
     expect(href).not.toMatch(/["<>#]/);
   });
@@ -104,6 +137,8 @@ describe('the picture in the hero', () => {
     const drawn: number[] = [];
     const frames: ((t: number) => void)[] = [];
     const resizes: (() => void)[] = [];
+    /** Each scale the canvas was set to: the page's pixels to the screen's. */
+    const scales: number[][] = [];
     // Only what is filled is counted: where it goes is the coil's, tested above.
     const nothing = (): void => undefined;
     const ctx = {
@@ -111,7 +146,9 @@ describe('the picture in the hero', () => {
       restore: nothing,
       translate: nothing,
       rotate: nothing,
-      setTransform: nothing,
+      setTransform(...m: number[]) {
+        scales.push(m);
+      },
       clearRect() {
         drawn.length = 0;
       },
@@ -122,7 +159,10 @@ describe('the picture in the hero', () => {
       globalAlpha: 1,
     };
     const said = new Map<string, string>();
+    /** The classes given to the figure the canvas is in. */
+    const figure: string[] = [];
     const canvas = {
+      parentElement: { classList: { add: (name: string) => figure.push(name) } },
       width: 0,
       height: 0,
       getContext: () => ctx,
@@ -142,8 +182,10 @@ describe('the picture in the hero', () => {
       drawn,
       frames,
       resizes,
+      scales,
       canvas,
       said,
+      figure,
       setWidth(w: number) {
         width = w;
       },
@@ -157,15 +199,21 @@ describe('the picture in the hero', () => {
     expect(f.drawn).toHaveLength(420);
     expect(f.frames).toHaveLength(0);
     expect(f.said.get('data-drawn')).toBe('1');
-    // At the page's own pixels: a box 400 wide on a screen of two pixels to one.
+    // The figure is shown once there is a picture in it.
+    expect(f.figure).toEqual(['on']);
+    // At the page's own pixels: a box 400 wide on a screen of two pixels to one, drawn at twice
+    // the scale, so that the coil fills the canvas and not its top left quarter.
     expect(f.canvas.width).toBe(800);
     expect(f.canvas.height).toBe(800);
+    expect(f.scales).toEqual([[2, 0, 0, 2, 0, 0]]);
   });
 
   it('otherwise winds out over about two seconds, and then stops asking for frames', () => {
     const f = fakes(false);
     f.draw();
     expect(f.drawn).toHaveLength(0);
+    // Shown as the picture starts to wind out.
+    expect(f.figure).toEqual(['on']);
     let t = 1000;
     let steps = 0;
     while (f.frames.length) {
@@ -196,6 +244,11 @@ describe('the picture in the hero', () => {
     f.resizes[0]();
     expect(f.drawn).toHaveLength(420);
     expect(f.canvas.width).toBe(600);
+    // Setting a canvas's size clears its scale, so the scale is set again.
+    expect(f.scales).toEqual([
+      [2, 0, 0, 2, 0, 0],
+      [2, 0, 0, 2, 0, 0],
+    ]);
   });
 
   it('draws nothing in a box with no width, as when the hero is folded away', () => {
@@ -203,5 +256,6 @@ describe('the picture in the hero', () => {
     f.draw();
     expect(f.drawn).toHaveLength(0);
     expect(f.said.has('data-drawn')).toBe(false);
+    expect(f.figure).toEqual([]);
   });
 });

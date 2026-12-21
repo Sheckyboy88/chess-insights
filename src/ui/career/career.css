@@ -1,8 +1,9 @@
 /* The career section. It arrives with the section's script, after the report is drawn, so a first
-   visit does not pay for it. Results use their own green, grey and red here: the report's (--win
-   and --loss) are too close for readers with red-green colour blindness at the size of one square.
-   Each of these is at least 3:1 against the picture's background and the page's, and a win and a
-   loss stay apart in simulations of protanopia and deuteranopia, in light and in dark. */
+   visit does not pay for it. Results are drawn in a green, a grey and a red chosen here, which the
+   report has shared since the new look of 21 December 2026 (--win, --draw and --loss), and a test
+   holds the two to the same colours. Each is at least 3:1 against the picture's background and
+   the page's, and a win and a loss stay apart in simulations of protanopia and deuteranopia, in
+   light and in dark. */
 .career {
   --cw: #036639;
   --cd: #858b9c;
@@ -118,6 +119,11 @@
 }
 .cr-tip[hidden] {
   display: none;
+}
+/* The note is the page's colour on ink, so a button in it rings the keyboard's focus in the
+   note's own colour: the page's ring does not show on ink (WCAG 1.4.11). */
+.cr-tip {
+  --focus: var(--bg);
 }
 /* A strip across the gap between the note and its square (TIP_GAP in career.ts, and a pixel
    more), so that the pointer can go from the square onto the note without crossing another

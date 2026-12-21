@@ -56,11 +56,20 @@ export const CHANGED_TITLE = [
 ] as const;
 
 /**
- * The words that changed outside the hero, as the new page writes them and as the old page wrote
- * them. Each must be in the new page once, as written here, so that nothing else can change
- * unseen. The same as CHANGED_WORDS in twin.ts, which gives the reason for each.
+ * The words step 3 and the new look changed, outside the parts of the hero that the look drew
+ * anew, as the new page writes them and as the old page wrote them. Each must be in the new page
+ * once, as written here, so that nothing else can change unseen. The same as CHANGED_WORDS in
+ * twin.ts, which gives the reason for each.
  */
 export const CHANGED_WORDS: readonly (readonly [now: string, before: string])[] = [
+  [
+    '<label class="sr" for="user">Username</label>',
+    '<label class="sr" for="user">Chess.com username</label>',
+  ],
+  [
+    'Free and private: no sign-up. Your games come from chess.com or Lichess straight to this browser and stay in it. Not affiliated with Chess.com or Lichess.',
+    "Free and private: no sign-up, and nothing is sent to any server except chess.com's public API. Not affiliated with Chess.com.",
+  ],
   [
     ' and <a href="https://lichess.org/api" rel="noopener">Lichess\'s API</a>, and is fetched directly by your browser. The games you look up are kept in your browser, so repeat visits load fast. A PGN file you read never leaves your browser.',
     ' and is fetched directly by your browser. Finished months are cached in your browser so repeat visits load fast.',
@@ -120,8 +129,8 @@ export interface Reading {
  * and by the name on the old one, and the new page keeps the list under "ci-careers", each by
  * that address: both are read back as the names they open. The hero and the list of what the
  * report shows were drawn anew with the new look, so each is read as its classes, which say
- * whether a lookup has folded it away, with the recent list taken out of the hero first and read
- * as it is. Each of these is as twin.ts has it.
+ * whether a lookup has folded it away, with the form, the recent list and the privacy sentence
+ * taken out of the hero first and read as they are. Each of these is as twin.ts has it.
  *
  * The way to the focus starts at the nearest element around it that has an id, written without
  * its place among its siblings, because the new look put the form in another place in the hero.
@@ -172,13 +181,16 @@ export function reading(page: Page, side: 'old' | 'new', leaveOut: LeaveOut = {}
       if (leave.engine) body.querySelector('#eng')?.replaceChildren(document.createComment('eng'));
       if (leave.recent) body.querySelector('#recent')!.replaceWith(document.createComment('recent'));
       // The hero and the list of what the report shows, drawn anew with the new look: each is read
-      // as its classes. The recent list is taken out of the hero first, and read as it is.
+      // as its classes. The form, the recent list and the privacy sentence, which the look did not
+      // change, are taken out of the hero first, and read as they are.
       const hero = body.querySelector('#hero')!;
       const what = body.querySelector('#what')!;
-      const recentList = hero.querySelector('#recent');
+      const kept = ['#go', '#recent', '.note.legal']
+        .map((q) => hero.querySelector(q))
+        .filter((el) => el !== null);
       const heroRead = document.createComment(`hero: ${hero.className}`);
       hero.replaceWith(heroRead);
-      if (recentList) heroRead.after(recentList);
+      heroRead.after(...kept);
       what.replaceWith(document.createComment(`what: ${what.className}`));
       let html = body.innerHTML;
       if (isNew)

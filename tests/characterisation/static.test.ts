@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { describe, expect, it } from 'vitest';
 import { SITE_NAME } from '../../src/config/site.ts';
-import { iconHref } from '../../src/ui/logo.ts';
+import { iconHref, LOGO_COLOURS } from '../../src/ui/logo.ts';
 import { fillPage } from '../../tools/page.ts';
 import { LEGACY_SHA256, legacyHtml, sha256 } from '../support/legacy.ts';
 
@@ -129,7 +129,7 @@ describe('the stylesheet', () => {
     // Outside those blocks a colour is written only for the hero, which is night blue in both
     // schemes, and for the shadow under a card, which is a custom property too.
     const bare = styles.replace(/\/\*[\s\S]*?\*\//g, '');
-    const rules = [...bare.matchAll(/(?:^|[{}])\s*([^{}@]+)\{([^{}]*)\}/g)].filter(
+    const rules = [...bare.matchAll(/(?<=^|[{}])\s*([^{}@]+)\{([^{}]*)\}/g)].filter(
       (m) => !/^:root$/.test(m[1].trim()),
     );
     const coloured = rules.filter((m) => /#[0-9a-f]{3,8}\b|rgba?\(/i.test(m[2]));
@@ -186,6 +186,8 @@ describe('the stylesheet', () => {
     expect(contrast('#5b6180', '#fff')).toBeGreaterThanOrEqual(4.5);
     expect(styles).toMatch(/\n\.go button\{[^}]*background:var\(--gold\);color:#141a3a;/);
     expect(contrast('#141a3a', light.gold)).toBeGreaterThanOrEqual(4.5);
+    // The logo, which the build draws, in the same three colours.
+    expect(LOGO_COLOURS).toEqual({ night: light.brand, gold: light.gold, pale: hero.pale });
   });
 
   it("gives the career section the report's colours for a win, a draw and a loss, and its offer the hero's night blue and gold", () => {
@@ -216,6 +218,44 @@ describe('the stylesheet', () => {
     expect(contrast(light.brand, light.gold)).toBeGreaterThanOrEqual(4.5);
   });
 
+  it('rings the focus on every dark surface in a colour that shows on it (WCAG 1.4.11)', () => {
+    // A surface of ink or of the night blue is dark in the light theme, where the page's ring is
+    // indigo, and ink is light in the dark theme, where it is gold. So every rule that paints such
+    // a surface sets the ring for what is inside it, or is listed here with why it need not.
+    const career = read('src/ui/career/career.css');
+    const NEED_NOT: Record<string, string> = {
+      '.chips button[aria-checked=true]':
+        'the chosen chip is the button itself: its ring is drawn outside it, on the page',
+      '.srow .trk b': 'a mark on a bar, which nothing can focus',
+      '.tip': "the rating chart's note, which the pointer passes through and nothing in it can be focused",
+    };
+    const dark: string[] = [];
+    const ringed = new Map<string, string>();
+    for (const sheet of [styles, career].map((css) => css.replace(/\/\*[\s\S]*?\*\//g, '')))
+      for (const m of sheet.matchAll(/(?<=^|[{}])\s*([^{}@]+)\{([^{}]*)\}/g)) {
+        const selector = m[1].trim().replace(/\s+/g, ' ');
+        const focus = /--focus:\s*var\(--([\w-]+)\)/.exec(m[2]);
+        if (focus) ringed.set(selector, focus[1]);
+        if (/(?:^|;|\s)background:\s*var\(--(ink|brand)\)/.test(m[2])) dark.push(selector);
+      }
+    expect(dark.sort()).toEqual([
+      '.chips button[aria-checked=true]',
+      '.cr-pass',
+      '.cr-tip',
+      '.hero',
+      '.srow .trk b',
+      '.tip',
+    ]);
+    for (const selector of dark) {
+      if (NEED_NOT[selector]) continue;
+      const ring = ringed.get(selector);
+      expect(ring, selector).toBeDefined();
+      const ground = selector === '.cr-tip' ? 'ink' : 'brand';
+      for (const [scheme, c] of Object.entries(schemes))
+        expect(contrast(c[ring!], c[ground]), `${scheme}: the ring in ${selector}`).toBeGreaterThanOrEqual(3);
+    }
+  });
+
   it('draws the edge of each box of the form that adds an account at 3:1 or more against the page, light and dark (WCAG 1.4.11)', () => {
     const rule = /\n\.add input:not\(\[type=file\]\),\.add select\{([^{}]*)\}/.exec(styles)![1];
     const edge = /(?:^|;)border:1px solid var\(--([\w-]+)\)/.exec(rule)![1];
@@ -232,7 +272,12 @@ describe('the stylesheet', () => {
   });
 
   it('moves only for a visitor who has not asked for less motion', () => {
-    const animations = [...styles.matchAll(/animation:/g)].map((m) => m.index);
+    // Every animation, written whole or a part at a time, in either stylesheet, is inside the one
+    // block that is for a visitor who has not asked for less, and every transition is switched off
+    // for one who has.
+    const career = read('src/ui/career/career.css').replace(/\/\*[\s\S]*?\*\//g, '');
+    expect(career).not.toMatch(/animation|@keyframes/);
+    const animations = [...styles.matchAll(/animation(?:-[a-z-]+)?\s*:/g)].map((m) => m.index);
     expect(animations.length).toBeGreaterThan(0);
     const allowed = /@media \(prefers-reduced-motion:no-preference\)\{(?:[^{}]*\{[^{}]*\})*\}/g;
     const spans = [...styles.matchAll(allowed)].map((m) => [m.index, m.index + m[0].length]);
@@ -242,6 +287,11 @@ describe('the stylesheet', () => {
         `animation at ${at}`,
       ).toBe(true);
     expect(styles).toContain('@media (prefers-reduced-motion:reduce){*{transition:none!important}}');
+  });
+
+  it("keeps the place of the hero's picture empty until the script draws in it", () => {
+    // A page whose script did not arrive shows no caption under an empty canvas.
+    expect(styles).toContain('\n.art:not(.on){visibility:hidden}\n');
   });
 });
 
