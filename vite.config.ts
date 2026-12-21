@@ -60,9 +60,28 @@ function stylesheetWithoutComments(): Plugin {
     generateBundle(_, bundle) {
       for (const file of Object.values(bundle))
         if (file.type === 'asset' && file.fileName.endsWith('.css'))
-          file.source = (
-            typeof file.source === 'string' ? file.source : new TextDecoder().decode(file.source)
-          ).replace(/^\/\*(?:[^*]|\*(?!\/))*\*\/\n/gm, '');
+          file.source = withoutComments(
+            typeof file.source === 'string' ? file.source : new TextDecoder().decode(file.source),
+          );
+    },
+  };
+}
+
+/** A stylesheet less every comment that begins a line and ends it: see `stylesheetWithoutComments`. */
+const withoutComments = (css: string): string => css.replace(/^\/\*(?:[^*]|\*(?!\/))*\*\/\n/gm, '');
+
+/**
+ * The career section's stylesheet, which its script brings as text (`career.css?inline`), less its
+ * comments in the same way, before Vite makes it a string of the script. They were about 840 bytes
+ * of the script compressed. A test of the build checks the string as it checks the stylesheet.
+ */
+function inlineStylesheetWithoutComments(): Plugin {
+  return {
+    name: 'chess-insights:inline-stylesheet-comments',
+    apply: 'build',
+    enforce: 'pre',
+    transform(code, id) {
+      return id.endsWith('.css?inline') ? { code: withoutComments(code), map: null } : null;
     },
   };
 }
@@ -272,6 +291,7 @@ export default defineConfig(({ command }) => ({
     importWithoutHelper(),
     page(),
     stylesheetWithoutComments(),
+    inlineStylesheetWithoutComments(),
     versionStamp(),
     mockApiServer(),
     mockLichessServer(),

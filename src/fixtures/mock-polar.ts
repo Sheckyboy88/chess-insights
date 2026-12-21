@@ -1,7 +1,7 @@
-// A stand-in for Polar, which sells the pass (src/config/payments.ts). One function takes a request
+// A stand-in for Polar, which sells reports (src/config/payments.ts). One function takes a request
 // and gives back what Polar would: a key activated in a browser, a key checked again, one of the
 // ways either is refused, or a page in place of Polar's checkout. It serves the tests and the
-// development server, where `pass=polar` in a report's address sells the pass through it, so that
+// development server, where `pass=polar` in a report's address sells reports through it, so that
 // nothing here or there ever sends Polar a request or takes a payment.
 //
 //   POST /v1/customer-portal/license-keys/activate   {key, organization_id, label}
@@ -10,7 +10,8 @@
 //
 // Its keys, each named for what Polar does with it:
 //
-//   SYNTHETIC-PASS            activates in any number of browsers, and holds
+//   SYNTHETIC-PASS            activates as often as it is pasted, and holds
+//   SYNTHETIC-PASS-2          the same, for a second report: a key opens one report
 //   SYNTHETIC-PASS-REFUNDED   activates, and is refunded at once: checked again, it is gone
 //   SYNTHETIC-PASS-FULL       refused: in use in as many browsers as it allows
 //   SYNTHETIC-PASS-BUSY       Polar asks for a pause (429)
@@ -21,7 +22,9 @@
 // that is not JSON, or lacks a field, is refused as Polar's validation refuses it (422).
 //
 // What it leaves out: it keeps no count of a key's activations, so that tests can share it, and
-// it answers no preflight, since the development server serves it on the page's own origin.
+// it answers no preflight, since the development server serves it on the page's own origin. So
+// SYNTHETIC-PASS activates again in a browser that has it, where Polar, at a limit of one, would
+// refuse it: the page itself refuses a key it keeps for another report before it asks.
 
 import type { Payments, Polar } from '../config/payments.ts';
 import { MOCK_POLAR } from '../../tools/dev-api.ts';
@@ -32,26 +35,40 @@ export const MOCK_ORGANIZATION = '0ec0a6d5-6f63-4f7e-9b54-3a6b54c0ffee';
 /** The key that works. The others are below. */
 export const MOCK_KEY = 'SYNTHETIC-PASS';
 
-/** How a development build sells through the stand-in. The price is a placeholder. */
+/** Another key that works, for a second report bought in the same browser. */
+export const MOCK_KEY_2 = 'SYNTHETIC-PASS-2';
+
+/** How a development build sells through the stand-in. The price and the address for refunds are placeholders. */
 export const STAND_IN: Polar = {
   provider: 'polar',
   api: MOCK_POLAR,
   organization: MOCK_ORGANIZATION,
   checkout: `${MOCK_POLAR}/checkout`,
   price: '$X',
-  browsers: 3,
+  browsers: 1,
+  refundDays: 14,
+  support: 'refunds@example.com',
 };
 
 /**
- * How development sells the pass, given what payments.ts says. It never asks Polar itself, as it
+ * How development sells reports, given what payments.ts says. It never asks Polar itself, as it
  * never asks chess.com or Lichess, unless `LIVE_API=1` took the stand-ins away (`standIns` false):
- * it sells through the stand-in for Polar when payments.ts sells, at the price and to as many
- * browsers as payments.ts says, and when the address asks for it (`pass=polar`). Only development
- * calls it (src/ui/career/career.ts), so a build leaves it out.
+ * it sells through the stand-in for Polar when payments.ts sells, on the terms payments.ts sets
+ * (the price, the browsers a key unlocks, the days for a refund and where to ask), and when the
+ * address asks for it (`pass=polar`). Only development calls it (src/ui/career/career.ts), so a
+ * build leaves it out.
  */
 export function devPayments(set: Payments, search: string, standIns: boolean): Payments {
   if (set.provider === 'polar')
-    return standIns ? { ...STAND_IN, price: set.price, browsers: set.browsers } : set;
+    return standIns
+      ? {
+          ...STAND_IN,
+          price: set.price,
+          browsers: set.browsers,
+          refundDays: set.refundDays,
+          support: set.support,
+        }
+      : set;
   return new URLSearchParams(search).get('pass') === 'polar' ? STAND_IN : set;
 }
 
@@ -124,6 +141,7 @@ function granted(key: string, activation: string | null): Record<string, unknown
 
 const KEYS = new Set([
   'SYNTHETIC-PASS',
+  'SYNTHETIC-PASS-2',
   'SYNTHETIC-PASS-REFUNDED',
   'SYNTHETIC-PASS-FULL',
   'SYNTHETIC-PASS-BUSY',
@@ -131,7 +149,7 @@ const KEYS = new Set([
   'SYNTHETIC-PASS-OFFLINE',
 ]);
 
-const CHECKOUT = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><title>Stand-in checkout</title><body style="font:16px/1.5 system-ui,sans-serif;max-width:36em;margin:40px auto;padding:0 16px"><h1>Stand-in for Polar's checkout</h1><p>No payment is taken here. Polar would take the payment, then show the key in its customer portal.</p><p>The key: <code id="key">${MOCK_KEY}</code></p><p>Other keys, to try what Polar refuses: SYNTHETIC-PASS-REFUNDED, SYNTHETIC-PASS-FULL, SYNTHETIC-PASS-BUSY, SYNTHETIC-PASS-DOWN, SYNTHETIC-PASS-OFFLINE.</p></body></html>`;
+const CHECKOUT = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><title>Stand-in checkout</title><body style="font:16px/1.5 system-ui,sans-serif;max-width:36em;margin:40px auto;padding:0 16px"><h1>Stand-in for Polar's checkout</h1><p>No payment is taken here. Polar would take the payment, then show the key in its customer portal.</p><p>The key: <code id="key">${MOCK_KEY}</code></p><p>A key opens one report. For a second report: ${MOCK_KEY_2}.</p><p>Other keys, to try what Polar refuses: SYNTHETIC-PASS-REFUNDED, SYNTHETIC-PASS-FULL, SYNTHETIC-PASS-BUSY, SYNTHETIC-PASS-DOWN, SYNTHETIC-PASS-OFFLINE.</p></body></html>`;
 
 /** Answer a request as Polar would. 'network' means the connection drops with no answer. */
 export function mockPolar(req: PolarRequest): PolarReply | 'network' {

@@ -5,6 +5,8 @@
 // tested in tests/unit/core/records.test.ts, and the markup, the view and what passes between the
 // page and the workers in tests/unit/ui/career-*.test.ts.
 
+import { readFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import type { Page } from '@playwright/test';
 import { expect, lose, NEW, note, openReport, PARTS, test, USERS } from './support/site.ts';
 
@@ -203,7 +205,9 @@ test.describe('the preview of the lock', () => {
     await page.keyboard.press('Enter');
     await expect(page.locator('.cr-full:not(.cr-locked)')).toBeVisible();
     await expect(page.locator('#cr-full-h')).toBeFocused();
-    await expect(page.locator('.cr-preview')).toContainText('Preview: unlocked in this tab only');
+    await expect(page.locator('.cr-preview')).toContainText(
+      'Preview: this report is unlocked in this tab only',
+    );
     await expect(page.locator('.cr-wall .cr-rec')).toHaveCount(12);
     await expect(page.locator('.cr-card h4')).toHaveText([
       'Every streak',
@@ -254,6 +258,65 @@ test('offers nothing to buy, in a build with payments off, whatever the address 
   await expect(page.locator('#cr-buy')).toHaveCount(0);
   expect(await page.evaluate(() => localStorage.getItem('ci-pass'))).toBeNull();
   expect(net.sent).toEqual([]);
+});
+
+test('downloads the report as one file, which opens offline in a browser and asks nothing of anyone', async ({
+  visitor,
+  browser,
+}, info) => {
+  const { page, net } = await visitor();
+  await openReport(page, NEW, USERS[300]);
+  await drawn(page);
+  const who = await page.locator('#who h2').innerText();
+  const sent = net.sent.length;
+  const [download] = await Promise.all([page.waitForEvent('download'), page.locator('#cr-dl').click()]);
+  // Named for the player and the day, by the visitor's clock: the fixtures' present.
+  const name = download.suggestedFilename();
+  expect(name).toMatch(new RegExp(`^one-long-game-${USERS[300]}-2026-12-1[34]\\.html$`));
+  await expect(page.locator('#cr-keep-msg')).toHaveText(`Handed to your browser to save: ${name}.`);
+  await expect(page.locator('#cr-dl')).not.toHaveAttribute('aria-disabled', 'true');
+  const path = info.outputPath(name);
+  await download.saveAs(path);
+  expect(readFileSync(path, 'utf8')).toMatch(/^<!DOCTYPE html>\n/);
+  // Nothing was asked of chess.com for it, or of anywhere else (the visitor fixture checks that).
+  expect(net.sent).toHaveLength(sent);
+  for (const scheme of ['light', 'dark'] as const) {
+    // Opened from the disk, in a browser with no connection at all.
+    const reader = await browser.newContext({ offline: true, colorScheme: scheme });
+    const asked: string[] = [];
+    reader.on('request', (r) => asked.push(r.url()));
+    const file = await reader.newPage();
+    const problems: string[] = [];
+    file.on('console', (m) => {
+      if (m.type() === 'error' || m.type() === 'warning') problems.push(m.text());
+    });
+    file.on('pageerror', (e) => problems.push(String(e)));
+    await file.goto(pathToFileURL(path).href);
+    await expect(file.locator('#who h2')).toHaveText(who);
+    await expect(file.locator('.keep-top')).toContainText('A copy of this report, saved on Dec 1');
+    // The picture of every game, as the image for the visitor's setting.
+    const img = file.locator('.cr-pic-box img');
+    await expect(img).toBeVisible();
+    const shows = await img.evaluate((el: HTMLImageElement) => ({
+      ok: el.complete && el.naturalWidth > 0,
+      dark: el.currentSrc === el.parentElement!.querySelector('source')!.srcset,
+    }));
+    expect(shows).toEqual({ ok: true, dark: scheme === 'dark' });
+    await expect(file.locator('.cr-free .cr-rec')).toHaveCount(3);
+    // The cards are there, less the engine check, which was not run and cannot run in a file.
+    await expect(file.locator('#body .card')).toHaveCount(7);
+    await expect(file.locator('#c-eng')).toHaveCount(0);
+    await expect(file.locator('button, input, select, canvas, script')).toHaveCount(0);
+    await expect(file.locator('footer')).toContainText(
+      'not affiliated with or endorsed by Chess.com or Lichess',
+    );
+    // In the dark, its own stylesheet's dark colours.
+    const bg = await file.evaluate(() => getComputedStyle(document.body).backgroundColor);
+    expect(bg === 'rgb(255, 255, 255)').toBe(scheme === 'light');
+    expect(asked.filter((u) => !u.startsWith('data:'))).toEqual([pathToFileURL(path).href]);
+    expect(problems).toEqual([]);
+    await reader.close();
+  }
 });
 
 test('draws in the colours of the dark scheme in the dark', async ({ visitor }) => {
