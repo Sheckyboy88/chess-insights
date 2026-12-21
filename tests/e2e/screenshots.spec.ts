@@ -271,6 +271,7 @@ for (const look of Object.keys(NAMES) as Look[]) {
     const { page } = await visitor({ look, scale: scale(look) });
     await page.goto(`${NEW}?u=${USERS[300]}&l=${LICHESS_USERS[800]}`);
     await reportShown(page);
+    await careerDrawn(page);
     await save(page, `career-${NAMES[look]}-after`);
   });
 
@@ -296,6 +297,7 @@ for (const look of Object.keys(NAMES) as Look[]) {
     await reportShown(page);
     await page.locator('#add-open').click();
     await expect(page.locator('#add-user')).toBeFocused();
+    await careerDrawn(page);
     await save(page, `add-account-${NAMES[look]}-after`);
   });
 
@@ -304,6 +306,7 @@ for (const look of Object.keys(NAMES) as Look[]) {
     await page.goto(NEW);
     await page.locator('#pgn').setInputFiles(pgnFile(USERS[300]));
     await reportShown(page);
+    await careerDrawn(page);
     await save(page, `pgn-${NAMES[look]}-after`);
   });
 
@@ -314,6 +317,7 @@ for (const look of Object.keys(NAMES) as Look[]) {
     await page.goto(`${NEW}?u=${USERS[300]}`);
     await reportShown(page);
     await expect(page.locator('#not-kept')).toBeVisible();
+    await careerDrawn(page);
     await save(page, `not-kept-${NAMES[look]}-after`);
   });
 
