@@ -73,11 +73,11 @@
 .cr-pic-box {
   position: relative;
 }
+/* A tap on a square shows its game. Without the last line, Android would flash the whole picture as well. */
 .cr-pic canvas {
   display: block;
   cursor: pointer;
   touch-action: manipulation;
-  /* A tap on a square shows its game. Android would flash the whole picture as well. */
   -webkit-tap-highlight-color: transparent;
 }
 .cr-pic canvas[hidden] {
@@ -100,12 +100,12 @@
 .cr-hl[hidden] {
   display: none;
 }
+/* min() needs Chrome 79 and Firefox 75. Before them, the first max-width holds. */
 .cr-tip {
   position: absolute;
   z-index: 3;
   transform: translateX(-50%);
   width: max-content;
-  /* min() needs Chrome 79 and Firefox 75. Before them, the first line holds. */
   max-width: 300px;
   max-width: min(300px, calc(100vw - 56px));
   background: var(--ink);
@@ -470,8 +470,8 @@
   width: 100%;
   height: auto;
 }
+/* A square of 7 stroked 4 wide with round joins: a square of 11 with corners rounded by 2 (charts.ts). */
 .cr-cal path {
-  /* A square of 7 stroked 4 wide with round joins: a square of 11 with corners rounded by 2 (charts.ts). */
   stroke-width: 4;
   stroke-linejoin: round;
 }
@@ -620,9 +620,9 @@
   align-items: center;
   text-decoration: none;
 }
-.cr-pass a.cr-link {
-  display: inline-flex;
-  align-items: center;
+/* The way back to the offer goes on a line of its own, under the words before it. */
+#cr-offer {
+  display: block;
 }
 /* Held while a key is checked: aria-disabled, so that the keyboard can stay on it. */
 .cr-pass button[aria-disabled='true'] {
@@ -669,6 +669,54 @@
 .cr-key-msg {
   min-height: 1.5em;
   font-size: 14px;
+}
+/* What a payment buys, said before the checkout opens, and the terms of sale folded under it. */
+.cr-plain {
+  max-width: 44em;
+}
+.cr-terms {
+  width: 100%;
+  max-width: 44em;
+  font-size: 14px;
+}
+.cr-terms summary {
+  display: list-item;
+  min-height: 32px;
+  padding-top: 4px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.cr-terms ul {
+  margin: 8px 0 0;
+  padding-inline-start: 1.2em;
+  display: grid;
+  gap: 8px;
+}
+.cr-pass .cr-terms a {
+  color: #fff;
+}
+
+/* The button that downloads the report, and what it says of the file. */
+.cr-keep {
+  margin: 18px 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  align-items: center;
+  font-size: 14px;
+  color: var(--mute);
+}
+.cr-full .cr-keep {
+  margin-top: 12px;
+}
+.cr-keep-msg {
+  flex-basis: 100%;
+  color: var(--ink);
+}
+/* Held while the file is made: aria-disabled, so that the keyboard can stay on it. */
+.cr-keep button[aria-disabled='true'] {
+  opacity: 0.55;
+  cursor: default;
 }
 .cr-ghost {
   max-height: 340px;

@@ -8,14 +8,15 @@
 // that was told to slow down, the report of a PGN file, the home page with Lichess chosen, and a
 // report in a browser that keeps nothing; and the career section, on its own, as every report has
 // it, in the preview of the lock, unlocked for a career on two sites, for a career with months
-// missing, and when its script does not arrive; and the pass sold through the stand-in for Polar,
-// in development, since a build sells nothing while payments are off: the offer, a key refused,
-// and the career unlocked. `npm run screenshots` writes them again.
+// missing, and when its script does not arrive; and a report sold through the stand-in for Polar,
+// in development, since a build sells nothing while payments are off: the offer, its terms of
+// sale, a key refused, the career unlocked, and the copy of it the buyer downloads, opened from
+// the disk. `npm run screenshots` writes them again.
 // They are a record for people to look at. What holds the two pages to the same pixels is
 // tests/e2e/parity.spec.ts, which compares them on every run.
 
-import { mkdirSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { mkdirSync, rmSync } from 'node:fs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { Page } from '@playwright/test';
 import { MOCK_KEY } from '../../src/fixtures/mock-polar.ts';
 import { pgnFile } from './support/pgn.ts';
@@ -169,6 +170,9 @@ for (const look of Object.keys(NAMES) as Look[]) {
       await reportShown(page);
       await expect(page.locator('a#cr-buy')).toBeVisible();
       await section(page, `career-polar-offer-${NAMES[look]}`);
+      await page.locator('details.cr-terms summary').click();
+      await expect(page.locator('details.cr-terms li').first()).toBeVisible();
+      await section(page, `career-polar-terms-${NAMES[look]}`);
       await page.locator('#cr-have').click();
       await page.locator('#cr-key-in').fill('SYNTHETIC-PASS-FULL');
       await page.keyboard.press('Enter');
@@ -178,6 +182,24 @@ for (const look of Object.keys(NAMES) as Look[]) {
       await page.keyboard.press('Enter');
       await expect(page.locator('.cr-kept')).toBeVisible();
       await section(page, `career-polar-open-${NAMES[look]}`);
+      // The copy the buyer downloads, opened from the disk with no connection.
+      const [download] = await Promise.all([page.waitForEvent('download'), page.locator('#cr-dl').click()]);
+      const file = `${DIR}keep-file-${NAMES[look]}.html`;
+      await download.saveAs(file);
+      const reader = await browser.newContext({
+        ...LOOKS[look],
+        deviceScaleFactor: scale(look),
+        offline: true,
+      });
+      try {
+        const copy = await reader.newPage();
+        await copy.goto(pathToFileURL(file).href);
+        await expect(copy.locator('.cr-pic-box img')).toBeVisible();
+        await save(copy, `keep-file-${NAMES[look]}`);
+      } finally {
+        await reader.close();
+        rmSync(file);
+      }
     } finally {
       await context.close();
     }
@@ -249,6 +271,7 @@ for (const look of Object.keys(NAMES) as Look[]) {
     const { page } = await visitor({ look, scale: scale(look) });
     await page.goto(`${NEW}?u=${USERS[300]}&l=${LICHESS_USERS[800]}`);
     await reportShown(page);
+    await careerDrawn(page);
     await save(page, `career-${NAMES[look]}-after`);
   });
 
@@ -274,6 +297,7 @@ for (const look of Object.keys(NAMES) as Look[]) {
     await reportShown(page);
     await page.locator('#add-open').click();
     await expect(page.locator('#add-user')).toBeFocused();
+    await careerDrawn(page);
     await save(page, `add-account-${NAMES[look]}-after`);
   });
 
@@ -282,6 +306,7 @@ for (const look of Object.keys(NAMES) as Look[]) {
     await page.goto(NEW);
     await page.locator('#pgn').setInputFiles(pgnFile(USERS[300]));
     await reportShown(page);
+    await careerDrawn(page);
     await save(page, `pgn-${NAMES[look]}-after`);
   });
 
@@ -292,6 +317,7 @@ for (const look of Object.keys(NAMES) as Look[]) {
     await page.goto(`${NEW}?u=${USERS[300]}`);
     await reportShown(page);
     await expect(page.locator('#not-kept')).toBeVisible();
+    await careerDrawn(page);
     await save(page, `not-kept-${NAMES[look]}-after`);
   });
 

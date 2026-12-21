@@ -1,7 +1,8 @@
 // The career section as markup: what it says at the top, the picture's frame, the records, and
-// the part of the career that the pass unlocks, open or locked. Pure functions of the numbers.
+// the part of the career that a payment unlocks, open or locked. Pure functions of the numbers.
 // The section's worker writes it (data.ts), and the view (career.ts) puts it into the page, draws
-// the picture and the streak chart, and listens.
+// the picture and the streak chart, and listens. The view also writes what names the report: the
+// offer, when reports are sold (offer.ts), and the button that downloads it (keep.ts).
 
 import { N, side } from '../../core/format.ts';
 import { began, dateOf, localDay, type Career, type Run, type Tz } from '../../core/records.ts';
@@ -16,8 +17,16 @@ import {
   weekHtml,
   yearsHtml,
 } from './charts.ts';
-import type { Polar } from '../../config/payments.ts';
-import { compose, KEPT_AT, type PassMode, type SectionParts } from './pass.ts';
+import {
+  compose,
+  HAVE,
+  KEEP_AT,
+  KEPT_AT,
+  keyBox,
+  SOLD_AT,
+  type PassMode,
+  type SectionParts,
+} from './pass.ts';
 import { count, dayTxt, daysTxt, duration, gameLink, monthKeyTxt, resultWord, siteWords } from './words.ts';
 
 /** A record as a tile: what it is, its number, one plain sentence, and what it can show or open. */
@@ -36,7 +45,7 @@ export interface Tile {
   show: boolean;
 }
 
-/** The records anyone sees, and the ones the pass adds, in the order they are shown. */
+/** The records anyone sees, and the ones a payment adds, in the order they are shown. */
 export const FREE = ['win', 'loss', 'peak'] as const;
 export const PAID = [
   'unbeaten',
@@ -307,17 +316,17 @@ export interface Parts extends SectionParts {
   about: string;
 }
 
-/** How the pass is sold, as the offer says it: its price, where it is bought, and how many browsers a key unlocks. */
-export type Sell = Pick<Polar, 'price' | 'checkout' | 'browsers'>;
-
 export interface PartsInput {
   c: Career;
   tz: Tz;
   /** Whether to write the paid part: payments are on, or the owner is previewing them. */
   paid: boolean;
   preview: boolean;
-  /** How the pass is sold, when it is. A build that does not sell leaves it out (`VITE_SELLS`). */
-  sell?: Sell | null;
+  /**
+   * Whether reports are sold: the view then puts the offer, or how the report was unlocked, where
+   * the markup marks it. A build that does not sell leaves it out (`VITE_SELLS`).
+   */
+  sold?: boolean;
   /** The sample report's career, whose games a generator wrote. */
   sample?: boolean;
   /** The record shown on the picture, or ''. The view marks it again whenever it puts a part in place. */
@@ -368,12 +377,12 @@ export function parts(x: PartsInput): Parts {
   const picture = `<figure class="cr-pic"><figcaption>${legend}<p>Every game, one square each, in the order they were played. One row a month: a thin line is a month without games.</p></figcaption><p class="cr-hl" id="cr-hl" hidden></p><div class="cr-pic-box" id="cr-pic-box"><canvas id="cr-c" tabindex="0" role="application" aria-label="${esc(label)}"></canvas><div class="cr-tip" id="cr-tip" hidden></div></div><p class="sr" id="cr-say" aria-live="polite"></p></figure>`;
   const free = `<ul class="cr-recs cr-free">${FREE.map((k) => tileHtml(t.get(k)!, pressed, 3)).join('')}</ul>`;
   const about = `<p class="cr-about">Records follow the filters above. Dates and hours are in your time zone. ${whose(c, x.sample)}</p>`;
-  const sell = (import.meta.env.VITE_SELLS && x.sell) || null;
+  const sold = !!(import.meta.env.VITE_SELLS && x.sold);
   return {
     top: head + picture + free,
-    open: x.paid ? openHtml(x, t, pressed, sell) : '',
-    offer: x.paid ? lockedHtml(x, t, 'offer', sell) : '',
-    key: x.paid ? lockedHtml(x, t, 'key', sell) : '',
+    open: x.paid ? openHtml(x, t, pressed, sold) : '',
+    offer: x.paid ? lockedHtml(x, t, 'offer', sold) : '',
+    key: x.paid ? lockedHtml(x, t, 'key', sold) : '',
     about,
   };
 }
@@ -383,25 +392,29 @@ export interface SectionInput {
   tz: Tz;
   mode: PassMode;
   preview: boolean;
-  /** How the pass is sold, when it is, and the sentence the open part then begins with. */
-  sell?: Sell | null;
+  /** Whether reports are sold, the sentence the open part then begins with, and the offer or the box for a key. */
+  sold?: boolean;
   kept?: string;
+  offer?: string;
   /** The step of unlocking a locked section: the offer, or the box for a key. */
   step: 'offer' | 'key';
   /** The record shown on the picture, or ''. */
   pressed: string;
+  /** The button that downloads the report. */
+  keep?: string;
 }
 
 /** The whole section as the view leaves it once every part is in place. */
 export const sectionHtml = (x: SectionInput): string =>
-  compose(parts({ ...x, paid: x.mode !== 'off' }), x.mode, x.step, x.kept);
+  compose(parts({ ...x, paid: x.mode !== 'off' }), x.mode, x.step, x.kept, x.offer, x.keep);
 
-function openHtml(x: PartsInput, t: Map<string, Tile>, pressed: string, sell: Sell | null): string {
+function openHtml(x: PartsInput, t: Map<string, Tile>, pressed: string, sold: boolean): string {
   const { c } = x;
-  // A pass that is sold says how it was unlocked, which the view knows (`KEPT_AT` in pass.ts).
+  // A report that is sold says how it was unlocked, which the view knows (`KEPT_AT` in pass.ts).
+  // The button that downloads it follows (`KEEP_AT`): the first thing a buyer may want of it.
   const banner = x.preview
-    ? `<p class="warn cr-preview">Preview: unlocked in this tab only, and no payment was taken. Reload the page to lock it again.</p>`
-    : import.meta.env.VITE_SELLS && sell
+    ? `<p class="warn cr-preview">Preview: this report is unlocked in this tab only, and no payment was taken. Reload the page to lock it again.</p>`
+    : import.meta.env.VITE_SELLS && sold
       ? KEPT_AT
       : '';
   const wall = `<ul class="cr-recs cr-wall">${PAID.filter((k) => t.has(k))
@@ -444,7 +457,7 @@ function openHtml(x: PartsInput, t: Map<string, Tile>, pressed: string, sell: Se
         : 'Live games by the hour they began.',
       weekHtml(c),
     );
-  return `<section class="cr-full" aria-labelledby="cr-full-h"><h3 class="cr-full-h" id="cr-full-h" tabindex="-1">The full career</h3>${banner}${wall}<div class="grid cr-cards">${cards}</div></section>`;
+  return `<section class="cr-full" aria-labelledby="cr-full-h"><h3 class="cr-full-h" id="cr-full-h" tabindex="-1">The full career</h3>${banner}${KEEP_AT}${wall}<div class="grid cr-cards">${cards}</div></section>`;
 }
 
 /**
@@ -452,7 +465,7 @@ function openHtml(x: PartsInput, t: Map<string, Tile>, pressed: string, sell: Se
  * the offer. Only the records these games have are named, so the offer never promises one that
  * would be missing.
  */
-function lockedHtml(x: PartsInput, t: Map<string, Tile>, step: 'offer' | 'key', sell: Sell | null): string {
+function lockedHtml(x: PartsInput, t: Map<string, Tile>, step: 'offer' | 'key', sold: boolean): string {
   const held = PAID.filter((k) => t.has(k));
   const ghost = `<div class="cr-ghost" aria-hidden="true"><ul class="cr-recs cr-wall">${held
     .map(
@@ -466,32 +479,13 @@ function lockedHtml(x: PartsInput, t: Map<string, Tile>, step: 'offer' | 'key', 
     .join(' and ');
   const what = `<ul class="cr-pass-list"><li>${count(held.length, 'more record')}, such as your ${some}</li><li>Every winning and losing streak in one chart</li><li>A calendar of every day played</li><li>Year by year: games, results and peak rating</li><li>When you play, by day and hour</li></ul>`;
   const body =
-    import.meta.env.VITE_SELLS && sell
-      ? soldHtml(step, sell)
+    import.meta.env.VITE_SELLS && sold
+      ? SOLD_AT
       : step === 'key'
         ? `<form class="cr-key" id="cr-key" novalidate>${x.preview ? `<p>On the live site the payment page opens in a new tab, and gives you a key to paste here. This preview takes no payment: use the key below.</p>` : ''}${keyBox(x.preview ? 'PREVIEW' : '')}</form>`
-        : `<div class="cr-pass-acts"><button class="btn pri" type="button" id="cr-buy">Unlock the full career</button>${HAVE}</div>`;
+        : `<div class="cr-pass-acts"><button class="btn pri" type="button" id="cr-buy">Unlock this report</button>${HAVE}</div>`;
   const note = x.preview
     ? `<p class="cr-pass-note">Preview: no payment is taken and nothing is stored.</p>`
     : '';
   return `<section class="cr-full cr-locked" aria-labelledby="cr-full-h"><h3 class="cr-full-h" id="cr-full-h" tabindex="-1">The full career</h3><div class="cr-lock-in">${ghost}<div class="cr-pass"><p class="cr-pass-kick">Locked</p><h4>See the rest of the career</h4>${what}${body}${note}</div></div></section>`;
-}
-
-/** The button that goes from the offer to the box for a key. */
-const HAVE = `<button class="cr-link" type="button" id="cr-have">I have a key</button>`;
-
-/** The box for a key and its button, with a line below for what comes of it. */
-const keyBox = (value: string): string =>
-  `<label for="cr-key-in">Your key</label><div class="cr-key-row"><input id="cr-key-in" name="key" autocomplete="off" spellcheck="false" autocapitalize="off"${value ? ` value="${value}"` : ''}><button class="btn pri" type="submit">Unlock</button></div><p class="cr-key-msg" id="cr-key-msg" role="status"></p>`;
-
-/**
- * The offer and the box for a key, when the pass is sold: the price, Polar's checkout as a link
- * that opens in a new tab, and what becomes of a key. Only a build that sells writes it.
- */
-function soldHtml(step: 'offer' | 'key', sell: Sell): string {
-  const buy = (attrs: string, words: string): string =>
-    `<a ${attrs} href="${esc(sell.checkout)}" target="_blank" rel="noopener">${esc(words)}</a>`;
-  if (step === 'offer')
-    return `<div class="cr-pass-acts">${buy('class="btn pri" id="cr-buy"', `Unlock the full career, ${sell.price}`)}${HAVE}</div><p class="cr-pass-note">One payment, through Polar, which then gives you a key. One key unlocks every report, in up to ${count(sell.browsers, 'browser')}.</p>`;
-  return `<form class="cr-key" id="cr-key" novalidate><p>Polar shows your key in its customer portal once you have paid. ${buy('class="cr-link"', `Buy the pass, ${sell.price}`)}</p>${keyBox('')}<p class="cr-pass-note">The key is sent to Polar to be checked, and kept in this browser.</p></form>`;
 }

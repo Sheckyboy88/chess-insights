@@ -159,37 +159,56 @@ describe('the page', () => {
   });
 });
 
+/**
+ * A stylesheet as written, less each comment that begins a line and ends one, so that none is
+ * inside a string or an address: what the build takes out (`stylesheetWithoutComments` in
+ * vite.config.ts). A comment with anything else on its line is shipped, which the tests below
+ * refuse: give it a line of its own. The stylesheet is read here a line at a time, and not as the
+ * build reads it.
+ */
+function lessComments(written: string): { kept: string; comments: number } {
+  const lines = written.split(/(?<=\n)/);
+  const kept: string[] = [];
+  let comments = 0;
+  for (let i = 0; i < lines.length; i++) {
+    let end = i;
+    while (lines[i].startsWith('/*') && end < lines.length && !lines[end].includes('*/')) end++;
+    if (lines[i].startsWith('/*') && end < lines.length && lines[end].endsWith('*/\n')) {
+      const first = lines.slice(i, end + 1).join('');
+      if (first.indexOf('*/') === first.length - 3) {
+        comments++;
+        i = end;
+        continue;
+      }
+    }
+    kept.push(lines[i]);
+  }
+  return { kept: kept.join(''), comments };
+}
+
 describe('the stylesheet', () => {
   it('is the fonts and then the stylesheet as written, less its comments, with only the font addresses changed', () => {
     const built = read(STYLES).replace(
       /url\(\.\/([a-z-]+)-[A-Za-z0-9_-]{8}\.woff2\)/g,
       'url(./fonts/$1.woff2)',
     );
-    const written =
-      source('src/fonts.css') + source('src/styles.css').replace('@import "./fonts.css";\n', '');
-    // Each comment begins a line and ends one, so that none is inside a string or an address. The
-    // build takes those out (`stylesheetWithoutComments` in vite.config.ts). A comment with
-    // anything else on its line is shipped, which the last line here refuses: give it a line of
-    // its own. The stylesheet is read here a line at a time, and not as the build reads it.
-    const lines = written.split(/(?<=\n)/);
-    const kept: string[] = [];
-    let comments = 0;
-    for (let i = 0; i < lines.length; i++) {
-      let end = i;
-      while (lines[i].startsWith('/*') && end < lines.length && !lines[end].includes('*/')) end++;
-      if (lines[i].startsWith('/*') && end < lines.length && lines[end].endsWith('*/\n')) {
-        const first = lines.slice(i, end + 1).join('');
-        if (first.indexOf('*/') === first.length - 3) {
-          comments++;
-          i = end;
-          continue;
-        }
-      }
-      kept.push(lines[i]);
-    }
+    const { kept, comments } = lessComments(
+      source('src/fonts.css') + source('src/styles.css').replace('@import "./fonts.css";\n', ''),
+    );
     expect(comments).toBeGreaterThan(30);
-    expect(built).toBe(kept.join(''));
+    expect(built).toBe(kept);
     expect(built).not.toContain('/*');
+  });
+
+  it('of the career section is in its script as written, less its comments', () => {
+    // The section's script brings its stylesheet as text (`career.css?inline`), which the build
+    // takes the comments out of in the same way (`inlineStylesheetWithoutComments`).
+    const { kept, comments } = lessComments(source('src/ui/career/career.css'));
+    expect(comments).toBeGreaterThan(10);
+    // It holds nothing a template literal would have to write differently.
+    expect(kept).not.toMatch(/[\\`]|\$\{/);
+    expect(read(CAREER)).toContain(`\`${kept}\``);
+    expect(read(CAREER)).not.toContain('/*');
   });
 
   it('names fonts that are in the build', () => {
@@ -237,7 +256,11 @@ describe('what the scripts can reach', () => {
     for (const f of [...SCRIPTS, STYLES, 'index.html']) {
       expect(read(f), f).not.toMatch(/polar|license-keys/i);
       expect(read(f), f).not.toMatch(/ci-pass|SYNTHETIC-PASS|cr-buy"[^>]*href/);
+      // Nor the offer's terms of sale, which only a build that sells shows (src/ui/career/offer.ts).
+      expect(read(f), f).not.toMatch(/Terms of sale|refund|opened another report/i);
     }
+    // The copy of a report to keep is for everyone, payments on or off.
+    expect(read(CAREER)).toContain('Download this report');
   });
 
   it('the page starts workers and the engine from files of the site only', () => {
@@ -251,8 +274,14 @@ describe('what the scripts can reach', () => {
     // starts nothing.
     expect([...read(CAREER).matchAll(/new Worker\(/g)]).toHaveLength(1);
     expect(read(CAREER)).toContain(CAREER_WORKER.replace('assets/', ''));
-    expect(read(CAREER)).not.toMatch(/createObjectURL|Blob\(/);
     expect(read(CAREER_WORKER)).not.toMatch(/new Worker\(|createObjectURL|Blob\(/);
+    // The section makes one address of its own: the copy of the report a visitor downloads, an
+    // HTML file handed to a link that downloads it (`saveFile` in src/ui/career/keep.ts).
+    const blobs = [...read(CAREER).matchAll(/createObjectURL\(/g)];
+    expect(blobs).toHaveLength(1);
+    const made = read(CAREER).slice(blobs[0].index, blobs[0].index + 240);
+    expect(made).toContain('Blob([html],{type:`text/html;charset=utf-8`})');
+    expect(made).toMatch(/\.download=name\b/);
   });
 
   it('the page fetches one more script of its own, the career section, and nothing ahead of it', () => {

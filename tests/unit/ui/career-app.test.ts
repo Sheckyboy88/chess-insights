@@ -151,6 +151,38 @@ describe('the career section of a report', () => {
     expect(p.career.asked).toEqual([]);
   });
 
+  it('makes the copy to keep of the whole report, when it is asked for while the report is still going in', async () => {
+    const p = await loadedPage({ url: `${SITE}?u=synthetic-player-3000-games`, career: 'on' });
+    // The files the page hands the browser to save, read from the Blob it makes.
+    const saved: string[] = [];
+    const Real = p.window.Blob;
+    (p.window as unknown as { Blob: unknown }).Blob = class extends Real {
+      constructor(parts: BlobPart[], opts?: BlobPropertyBag) {
+        super(parts, opts);
+        saved.push(parts.map(String).join(''));
+      }
+    };
+    Object.assign(p.window.URL, { createObjectURL: () => 'blob:x', revokeObjectURL: () => undefined });
+    p.window.HTMLAnchorElement.prototype.click = () => undefined;
+    const counts = (root: ParentNode): string[] =>
+      [...root.querySelectorAll('#body .cnt')].map((e) => e.textContent);
+    const before = p.doc.getElementById('body')!.innerHTML;
+    ui.check(p, '#f-rated', true);
+    // The next report's cards have begun to go in, a piece at a time, when the visitor asks for
+    // the file: it waits for that report's career, and for the rest of its cards.
+    while (p.doc.getElementById('body')!.innerHTML === before) await p.clock.step();
+    p.doc.getElementById('cr-dl')!.click();
+    expect(text(p, '#cr-keep-msg')).toBe('Making the file once this report is drawn…');
+    while (!saved.length) await p.clock.step();
+    await p.clock.runAll();
+    expect(saved).toHaveLength(1);
+    const file = new p.window.DOMParser().parseFromString(saved[0], 'text/html');
+    expect(file.querySelector('#cr-h')!.textContent).toBe(heading(p));
+    expect(counts(file)).toEqual(counts(p.doc));
+    expect(counts(file).length).toBeGreaterThan(0);
+    expect(file.querySelector('#rchart svg')?.innerHTML).toBe(p.doc.querySelector('#rchart svg')?.innerHTML);
+  });
+
   it('is not on a page without its code', async () => {
     const p = await loadedPage({ url: `${SITE}?u=${U300}` });
     expect(showing(p)).toBe(true);

@@ -743,9 +743,9 @@ export function startApp(env: AppEnv): void {
     }, 0);
   }
 
-  /** Put in place now every piece still to come. */
-  function finishPieces(): void {
-    if (!unlaid.size) return;
+  /** Put in place now every piece still to come. True when there were any. */
+  function finishPieces(): boolean {
+    if (!unlaid.size) return false;
     for (const [sel, rest] of unlaid) {
       const keep = keyboardIn(sel, $(sel)!);
       more(rest, Infinity);
@@ -755,6 +755,7 @@ export function startApp(env: AppEnv): void {
     laying++;
     laidOut = true;
     whole();
+    return true;
   }
 
   /** The report is whole: draw the line above it that waited, and fit the chart. */
@@ -839,7 +840,15 @@ export function startApp(env: AppEnv): void {
         from.send({ type: 'career', id: from.id, req: r });
       });
     (careerCode ??= env.career()).then(
-      (c) => c.show(env, { id: from.id, final: m.final, rating: m.rating, games }),
+      (c) =>
+        c.show(env, {
+          id: from.id,
+          final: m.final,
+          rating: m.rating,
+          career: from.career,
+          games,
+          finish: finishPieces,
+        }),
       () => {
         careerCode = undefined;
         const box = $('#career')!;

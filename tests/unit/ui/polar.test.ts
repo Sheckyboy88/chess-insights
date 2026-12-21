@@ -1,18 +1,31 @@
-// Selling the pass, below the page: what is asked of Polar about a key and how each of its answers
-// is read (src/ui/career/polar.ts), the key a browser keeps (src/ui/career/pass.ts), and the
+// Selling reports, below the page: what is asked of Polar about a key and how each of its answers
+// is read (src/ui/career/polar.ts), the keys a browser keeps, each for its report
+// (src/ui/career/pass.ts), the offer and the terms of sale (src/ui/career/offer.ts), and the
 // stand-in for Polar that development and the tests sell through (src/fixtures/mock-polar.ts).
 // How the career section uses them is in career-view.test.ts.
 
 import { describe, expect, it } from 'vitest';
 import type { Polar } from '../../../src/config/payments.ts';
+import { JSDOM } from 'jsdom';
 import {
   activationOf,
   MOCK_KEY,
+  MOCK_KEY_2,
   MOCK_ORGANIZATION,
   mockPolar,
   STAND_IN,
 } from '../../../src/fixtures/mock-polar.ts';
-import { forgetKept, keep, PASS_KEY, passMode, readKept, type Store } from '../../../src/ui/career/pass.ts';
+import { reportName, soldHtml, termsHtml } from '../../../src/ui/career/offer.ts';
+import {
+  sameReport,
+  keepAll,
+  PASS_KEY,
+  passMode,
+  readKept,
+  reportOf,
+  type Kept,
+  type Store,
+} from '../../../src/ui/career/pass.ts';
 import {
   activate,
   browserName,
@@ -31,6 +44,8 @@ const POLAR: Polar = {
   checkout: 'https://polar.test/checkout/link',
   price: '$X',
   browsers: 3,
+  refundDays: 14,
+  support: 'refunds@example.com',
 };
 
 /** A fetch that answers with `status` and `body`, and writes down what it was asked. */
@@ -140,7 +155,9 @@ describe('asking Polar to activate a key', () => {
     expect(REFUSED.refused(POLAR)).toMatch(
       /^Polar won't unlock with this key\. It may already be in use in 3 browsers, its limit,/,
     );
-    expect(REFUSED.refused({ ...POLAR, browsers: 1 })).toContain('in use in 1 browser, its limit');
+    expect(REFUSED.refused({ ...POLAR, browsers: 1 })).toBe(
+      "Polar won't unlock with this key. It may already be in use, in this browser or another, or have been refunded or disabled. A browser can be freed in Polar's customer portal.",
+    );
     for (const w of Object.values(REFUSED)) expect(w(POLAR)).toMatch(/^[A-Z].*\.$/);
   });
 });
@@ -300,43 +317,81 @@ describe('the label of an activation', () => {
   });
 });
 
-describe('the key a browser keeps', () => {
-  it('is written under ci-pass with a format number, and read back', () => {
-    const s = memory();
-    expect(readKept(s)).toBeNull();
-    expect(keep(s, { key: 'K', activation: 'a1', checked: 5 })).toBe(true);
-    expect(JSON.parse(s.map.get(PASS_KEY)!)).toEqual({ v: 1, key: 'K', activation: 'a1', checked: 5 });
-    expect(readKept(s)).toEqual({ key: 'K', activation: 'a1', checked: 5 });
-    forgetKept(s);
-    expect(readKept(s)).toBeNull();
+describe('the keys a browser keeps', () => {
+  const k = (key: string, accounts: string[], checked = 5): Kept => ({
+    key,
+    activation: `a-${key}`,
+    accounts,
+    checked,
   });
 
-  it('is nothing when what is kept is in another shape', () => {
+  it('are written under ci-pass with a format number, each with its report, and read back', () => {
     const s = memory();
-    const read = (raw: string): unknown => {
-      s.map.set(PASS_KEY, raw);
+    expect(readKept(s)).toEqual([]);
+    const keys = [k('K', ['chess.com:hikaru']), k('L', ['file:0123456789abcdef', 'lichess:ben'])];
+    expect(keepAll(s, keys)).toBe(true);
+    expect(JSON.parse(s.map.get(PASS_KEY)!)).toEqual({ v: 2, keys });
+    expect(readKept(s)).toEqual(keys);
+    // None left: nothing is kept at all.
+    expect(keepAll(s, [])).toBe(true);
+    expect(s.map.has(PASS_KEY)).toBe(false);
+    expect(readKept(s)).toEqual([]);
+  });
+
+  it('are read with the accounts of each report once and in order, every one of them however many', () => {
+    const s = memory();
+    s.map.set(
+      PASS_KEY,
+      JSON.stringify({ v: 2, keys: [k('K', ['lichess:ben', 'chess.com:hikaru', 'lichess:ben'])] }),
+    );
+    expect(readKept(s)).toEqual([k('K', ['chess.com:hikaru', 'lichess:ben'])]);
+    // A key is a report paid for: none is let go to make room for another.
+    const many = Array.from({ length: 1000 }, (_, i) => k(`K${i}`, [`chess.com:p${i}`]));
+    expect(keepAll(s, many)).toBe(true);
+    expect(readKept(s)).toEqual(many);
+  });
+
+  it('pass over a key in another shape, and are none when what is kept is in another shape', () => {
+    const s = memory();
+    const read = (raw: unknown): unknown => {
+      s.map.set(PASS_KEY, typeof raw === 'string' ? raw : JSON.stringify(raw));
       return readKept(s);
     };
-    expect(read('{')).toBeNull();
-    expect(read('null')).toBeNull();
-    expect(read('"K"')).toBeNull();
-    expect(read(JSON.stringify({ key: 'K', activation: 'a1', checked: 5 }))).toBeNull();
-    expect(read(JSON.stringify({ v: 2, key: 'K', activation: 'a1', checked: 5 }))).toBeNull();
-    expect(read(JSON.stringify({ v: 1, key: '', activation: 'a1', checked: 5 }))).toBeNull();
-    expect(read(JSON.stringify({ v: 1, key: 'K', activation: '', checked: 5 }))).toBeNull();
-    expect(read(JSON.stringify({ v: 1, key: 'K', activation: 'a1', checked: '5' }))).toBeNull();
-    expect(read(JSON.stringify({ v: 1, key: 'K'.repeat(201), activation: 'a1', checked: 5 }))).toBeNull();
-    expect(read(JSON.stringify({ v: 1, key: 'K', activation: 'a'.repeat(101), checked: 5 }))).toBeNull();
-    expect(read(JSON.stringify({ v: 1, key: 'K', activation: 'a1', checked: 5 }))).toEqual({
-      key: 'K',
-      activation: 'a1',
-      checked: 5,
-    });
+    const good = k('K', ['chess.com:hikaru']);
+    for (const raw of [
+      '{',
+      'null',
+      '"K"',
+      { key: 'K', activation: 'a1', checked: 5 },
+      // The first format, of one key for every report. Payments were never on, so no browser has it.
+      { v: 1, key: 'K', activation: 'a1', checked: 5 },
+      { v: 2 },
+      { v: 2, keys: good },
+      { v: 3, keys: [good] },
+    ])
+      expect(read(raw), JSON.stringify(raw)).toEqual([]);
+    for (const bad of [
+      { ...good, key: '' },
+      { ...good, key: 'K'.repeat(201) },
+      { ...good, activation: '' },
+      { ...good, activation: 'a'.repeat(101) },
+      { ...good, accounts: [] },
+      { ...good, accounts: 'chess.com:hikaru' },
+      { ...good, accounts: ['a', 'b', 'c', 'd', 'e'] },
+      { ...good, accounts: [''] },
+      { ...good, accounts: ['x'.repeat(61)] },
+      { ...good, accounts: [5] },
+      { ...good, checked: '5' },
+      { ...good, checked: null },
+      null,
+    ])
+      expect(read({ v: 2, keys: [bad, good] }), JSON.stringify(bad)).toEqual([good]);
   });
 
-  it('is not kept, and says so, where the browser refuses, and reading or forgetting never throws', () => {
-    expect(keep(memory(true), { key: 'K', activation: 'a1', checked: 5 })).toBe(false);
-    expect(keep(null, { key: 'K', activation: 'a1', checked: 5 })).toBe(false);
+  it('are not kept, and say so, where the browser refuses, and reading never throws', () => {
+    const keys = [k('K', ['chess.com:hikaru'])];
+    expect(keepAll(memory(true), keys)).toBe(false);
+    expect(keepAll(null, keys)).toBe(false);
     const throws: Store = {
       getItem: () => {
         throw new DOMException('The operation is insecure.', 'SecurityError');
@@ -346,9 +401,110 @@ describe('the key a browser keeps', () => {
         throw new DOMException('The operation is insecure.', 'SecurityError');
       },
     };
-    expect(readKept(throws)).toBeNull();
-    expect(() => forgetKept(throws)).not.toThrow();
-    expect(readKept(null)).toBeNull();
+    expect(readKept(throws)).toEqual([]);
+    expect(keepAll(throws, [])).toBe(false);
+    expect(readKept(null)).toEqual([]);
+  });
+
+  it('each open the report bought on, its accounts in any order, and no other', () => {
+    const bought = reportOf(['lichess:ben', 'chess.com:hikaru', 'chess.com:hikaru']);
+    expect(bought).toEqual(['chess.com:hikaru', 'lichess:ben']);
+    expect(sameReport(bought, bought)).toBe(true);
+    expect(sameReport(bought, reportOf(['lichess:ben', 'chess.com:hikaru']))).toBe(true);
+    // An account added is another report: the filters could leave out every game of the accounts
+    // bought, and show the added one alone. So is an account taken out.
+    expect(sameReport(bought, reportOf([...bought, 'file:0123456789abcdef']))).toBe(false);
+    expect(sameReport(bought, ['chess.com:hikaru'])).toBe(false);
+    expect(sameReport(bought, ['lichess:ben', 'lichess:hikaru'])).toBe(false);
+    expect(sameReport([], bought)).toBe(false);
+    expect(sameReport([], [])).toBe(false);
+  });
+});
+
+describe('the offer and the terms of sale', () => {
+  const ONE: Polar = { ...POLAR, browsers: 1 };
+  const text = (html: string): string => {
+    const d = new JSDOM(`<div>${html}</div>`).window.document;
+    return d.body.textContent ?? '';
+  };
+  const dom = (html: string) => new JSDOM(`<div id="x">${html}</div>`).window.document;
+
+  it('names a report by its accounts', () => {
+    expect(reportName(['chess.com:hikaru'])).toBe('hikaru on chess.com');
+    expect(reportName(['chess.com:hikaru', 'lichess:ben'])).toBe('hikaru on chess.com and ben on Lichess');
+    expect(reportName(['chess.com:a', 'file:0123456789abcdef', 'file:fedcba9876543210', 'lichess:b'])).toBe(
+      'a on chess.com, b on Lichess and 2 PGN files',
+    );
+    expect(reportName(['file:0123456789abcdef'])).toBe('a PGN file');
+    expect(reportName([])).toBe('this report');
+  });
+
+  it('says what one payment buys and what it does not, before the checkout opens', () => {
+    const d = dom(soldHtml('offer', ONE, 'hikaru on chess.com'));
+    const buy = d.getElementById('cr-buy')!;
+    expect(buy.textContent).toBe('Unlock this report, $X');
+    expect([buy.getAttribute('href'), buy.getAttribute('target'), buy.getAttribute('rel')]).toEqual([
+      ONE.checkout,
+      '_blank',
+      'noopener',
+    ]);
+    expect([...d.querySelectorAll('.cr-pass-note')].map((n) => n.textContent)).toEqual([
+      "One report: hikaru on chess.com, in this browser. Pay once through Polar, paste the key it gives you here, and download a copy to keep. Add any other accounts of yours first: a key doesn't open a report with an account added.",
+      "This site reads the games chess.com and Lichess share in public. Either can change or stop that at any time, and this site could then stop working. You're buying this report as it stands today, not updates. Refunds within 14 days of paying.",
+    ]);
+    // Both come before the checkout's link, in reading order and so in the keyboard's, and the
+    // plain line describes the link to a screen reader.
+    for (const note of d.querySelectorAll('.cr-pass-note'))
+      expect(
+        note.compareDocumentPosition(buy) & d.defaultView!.Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    expect(buy.getAttribute('aria-describedby')).toBe('cr-plain');
+    expect(d.getElementById('cr-plain')!.classList.contains('cr-plain')).toBe(true);
+    // The refund window is the one set for the sale.
+    const plain = (refundDays: number): string | null =>
+      dom(soldHtml('offer', { ...ONE, refundDays }, 'x')).querySelector('.cr-plain')!.textContent;
+    expect(plain(30)).toMatch(/ Refunds within 30 days of paying\.$/);
+    expect(plain(1)).toMatch(/ Refunds within 1 day of paying\.$/);
+    // The terms come after, folded away under their name.
+    const terms = d.querySelector('details.cr-terms')!;
+    expect(terms.querySelector('summary')!.textContent).toBe('Terms of sale');
+    expect(terms.hasAttribute('open')).toBe(false);
+    // The box for a key has them too.
+    expect(
+      dom(soldHtml('key', ONE, 'hikaru on chess.com')).querySelector('#cr-key + details.cr-terms'),
+    ).not.toBeNull();
+  });
+
+  it('are plain about the report, the key, the data it depends on, refunds and privacy', () => {
+    const d = dom(termsHtml(ONE, 'hikaru on chess.com and ben on Lichess'));
+    const items = [...d.querySelectorAll('li')].map((li) => li.textContent);
+    expect(items).toEqual([
+      'What you buy. The full career of one report, hikaru on chess.com and ben on Lichess, as this site works it out on the day you pay: every record, the streak chart, the calendar, year by year and when you play. It opens in the browser where you paste the key, and you can download it as one file. A report with an account added or taken out is another report.',
+      "What you don't. A subscription, or a promise that the site will keep loading new games. It reads the games chess.com and Lichess share in public, which either can change or stop at any time, and it isn't affiliated with either.",
+      'If the site stops working. The file you downloaded holds the report as it was when you saved it, and opens in any browser without this site, chess.com or Lichess.',
+      "Your key. Polar sells the report and gives you the key, which opens it in one browser. A browser can forget the key: a private window once it's closed, Safari after seven days without a visit, or clearing this site's data. Free that browser in Polar's customer portal, then paste the key again.",
+      'Refunds. Ask within 14 days of paying, at refunds@example.com. After that there are no refunds, except where the law gives you one.',
+      'Privacy. The key goes to Polar to be checked, with a label naming this browser and the day, and stays in this browser. Your games are never sent. Polar keeps what you give it at checkout.',
+    ]);
+    expect(d.querySelector('a')!.getAttribute('href')).toBe('mailto:refunds@example.com');
+    // A day is one day, and an address for refunds is a link only when it is an email or https.
+    expect(text(termsHtml({ ...ONE, refundDays: 1 }, 'x'))).toContain('Ask within 1 day of paying');
+    const web = dom(termsHtml({ ...ONE, support: 'https://help.example/refunds?a=1&b=2' }, 'x'));
+    expect(web.querySelector('a')!.getAttribute('href')).toBe('https://help.example/refunds?a=1&b=2');
+    const other = dom(termsHtml({ ...ONE, support: 'javascript:alert(1)' }, 'x'));
+    expect(other.querySelector('a')).toBeNull();
+    expect(other.body.textContent).toContain('at javascript:alert(1).');
+    // Up to more browsers, when Polar's limit allows them.
+    expect(text(termsHtml(POLAR, 'x'))).toContain('which opens it in up to 3 browsers.');
+  });
+
+  it('write what they are given as text', () => {
+    const d = dom(
+      soldHtml('offer', { ...ONE, price: '<b>$X</b>', checkout: 'https://x.test/"><i>' }, '<img src=x>'),
+    );
+    expect(d.querySelector('img, i, #cr-buy b')).toBeNull();
+    expect(d.getElementById('cr-buy')!.getAttribute('href')).toBe('https://x.test/"><i>');
+    expect(d.getElementById('cr-buy')!.textContent).toBe('Unlock this report, <b>$X</b>');
   });
 });
 
@@ -370,14 +526,16 @@ describe('the stand-in for Polar', () => {
   const V = '/v1/customer-portal/license-keys/validate';
   const of = (key: string, more: object = {}) => ({ key, organization_id: MOCK_ORGANIZATION, ...more });
 
-  it('is what development sells through, with a placeholder for a price', () => {
+  it('is what development sells through, with placeholders for a price and an address for refunds', () => {
     expect(STAND_IN).toEqual({
       provider: 'polar',
       api: '/mock-polar',
       organization: MOCK_ORGANIZATION,
       checkout: '/mock-polar/checkout',
       price: '$X',
-      browsers: 3,
+      browsers: 1,
+      refundDays: 14,
+      support: 'refunds@example.com',
     });
   });
 
@@ -391,6 +549,9 @@ describe('the stand-in for Polar', () => {
     expect(json(v)).toMatchObject({ status: 'granted', activation: { id: activationOf(MOCK_KEY) } });
     // Another activation's id is not this key's.
     expect(status(ask(V, of(MOCK_KEY, { activation_id: activationOf('OTHER') })))).toBe(404);
+    // A second key, for a second report, works the same way.
+    expect(json(ask(A, of(MOCK_KEY_2, { label: 'L' })))).toMatchObject({ id: activationOf(MOCK_KEY_2) });
+    expect(status(ask(V, of(MOCK_KEY_2, { activation_id: activationOf(MOCK_KEY_2) })))).toBe(200);
   });
 
   it('refuses as Polar refuses: a key it does not know, a refunded key, a full one, a pause, trouble and silence', () => {
@@ -442,6 +603,7 @@ describe('the stand-in for Polar', () => {
     expect(r !== 'network' && r.status).toBe(200);
     expect(r !== 'network' && r.headers['content-type']).toBe('text/html; charset=utf-8');
     expect(r !== 'network' && r.body).toContain(`<code id="key">${MOCK_KEY}</code>`);
+    expect(r !== 'network' && r.body).toContain(`For a second report: ${MOCK_KEY_2}.`);
     expect(r !== 'network' && r.body).toContain('No payment is taken here.');
   });
 
