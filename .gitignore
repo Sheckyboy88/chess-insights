@@ -2,6 +2,7 @@ node_modules/
 dist/
 test-results/
 test-results-live/
+test-results-cloudflare/
 playwright-report/
 blob-report/
 coverage/
@@ -9,5 +10,7 @@ coverage/
 *.local
 .DS_Store
 .scratch/
+# What `wrangler dev` keeps while it serves the build.
+.wrangler/
 # Written by `npm run screenshots`. A pull request shows them; the repository does not keep them.
 tests/screenshots/
