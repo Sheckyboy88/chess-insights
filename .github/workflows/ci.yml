@@ -5,6 +5,11 @@
 # Every push to main: the same, and then the build that was tested is published to GitHub
 # Pages and the live site is checked against it.
 #
+# Cloudflare publishes each push to main as well, by itself: its own builds (Workers Builds, set
+# up in Cloudflare's dashboard) run `npm run build` and `npx wrangler deploy`, which reads
+# wrangler.jsonc. They do not wait for this workflow, which publishes nothing to Cloudflare and
+# checks what Cloudflare published against the build it tested ("verify-cloudflare").
+#
 # By hand (Actions > CI > Run workflow, on main) it can also publish:
 #   build               this commit's build, after all the tests.
 #   page-before-step-2  the single-file page the site was before step 2, as it is, with no
@@ -81,6 +86,14 @@ jobs:
           } >> "$GITHUB_OUTPUT"
       - name: Install the browsers
         run: npx playwright install --with-deps chromium firefox webkit
+      - name: The build, served as Cloudflare serves it
+        # At the root of an address, by wrangler's own server with the settings in wrangler.jsonc,
+        # where every other browser test opens the build under /chess-insights/, as GitHub Pages
+        # serves it. The check of the live site then runs against it.
+        env:
+          EXPECT_COMMIT: ${{ github.sha }}
+          EXPECT_FILES: ${{ steps.list.outputs.files }}
+        run: npm run test:cloudflare
       - name: End-to-end tests
         run: npx playwright test
       - name: Keep the test report
@@ -91,6 +104,7 @@ jobs:
           path: |
             playwright-report/
             test-results/
+            test-results-cloudflare/
           if-no-files-found: ignore
           retention-days: 14
       - name: Keep the screenshots
@@ -175,6 +189,68 @@ jobs:
         if: failure()
         run: |
           echo "::error title=Live site::The live site did not pass its check after this deploy. Look at the failed step first: it says what differed. To put a working site back, revert the pull request on main (that push publishes the code as it was). If the pull request is step 2 itself, a revert would remove this workflow, so instead: Actions > CI > Run workflow, on main, publish \"page-before-step-2\"."
+
+  verify-cloudflare:
+    name: Check the site on Cloudflare
+    needs: check
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.publish == 'build')
+    runs-on: ubuntu-24.04
+    # Installing, up to ten minutes for Cloudflare, the check's 24, and what follows a failure.
+    timeout-minutes: 40
+    env:
+      LIVE_URL: https://chess-insights.sheckyboy88.workers.dev/
+      EXPECT_COMMIT: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Install
+        run: npm ci
+      - name: Install the browser
+        run: npx playwright install --with-deps chromium
+      - name: Wait for Cloudflare to publish this commit
+        # Cloudflare publishes a push to main a minute or two after it, while the tests above take
+        # about a quarter of an hour. So it has usually published this commit before this job
+        # starts, and may already have published a later one: two merges close together. The run
+        # of that later commit checks it, so this one says so, sets `later` and checks nothing
+        # more. After six minutes of anything else, it fails and says what Cloudflare serves.
+        id: wait
+        timeout-minutes: 10
+        env:
+          # To ask GitHub how the commit Cloudflare serves stands to this one. Given to this step
+          # and the last, and to nothing else in the job.
+          GH_TOKEN: ${{ github.token }}
+        run: node tools/cloudflare-commit.ts wait
+      - name: Check the site on Cloudflare against the build that was tested
+        id: check
+        if: steps.wait.outputs.later == ''
+        # A check that fails does not end the job here: the last step decides. A later commit of
+        # main published while the check ran fails it with nothing broken. Shorter than the job's
+        # limit, so that a check that hangs fails here, as a step that runs out of time does, and
+        # the steps below still run.
+        continue-on-error: true
+        timeout-minutes: 24
+        env:
+          EXPECT_FILES: ${{ needs.check.outputs.files }}
+        run: npx playwright test --config playwright.live.config.ts
+      - name: Keep what the check saw
+        if: steps.check.outcome == 'failure'
+        uses: actions/upload-artifact@v7
+        with:
+          name: live-check-cloudflare
+          path: test-results-live/
+          if-no-files-found: ignore
+          retention-days: 30
+      - name: Say whether the site on Cloudflare is broken, and what to do
+        # Passes, with a warning, when Cloudflare now serves a later commit of main. Otherwise it
+        # fails the job and says what to do.
+        if: steps.check.outcome == 'failure'
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node tools/cloudflare-commit.ts failed
 
   # The two jobs that publish never run on a pull request, so a pull request would not notice
   # that a version of one of their actions does not exist. This job names the same actions and

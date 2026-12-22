@@ -115,6 +115,16 @@ test('the address visitors use serves the new page, and not a copy kept from bef
     .toBe(home!.hash);
 });
 
+test('an address that names no file is not found, and is not the page', async ({ request }) => {
+  // The page's scripts are named relative to its address, so the page served at any other path
+  // would look for them in the wrong place. GitHub Pages answers such an address with 404, and
+  // so does Cloudflare, as wrangler.jsonc sets it ("not_found_handling").
+  const r = await request.get(fresh('no-such-file'), { failOnStatusCode: false, maxRedirects: 0 });
+  expect(r.status()).toBe(404);
+  const home = FILES.find((f) => f.path === 'index.html');
+  if (home) expect(sha256(await r.body())).not.toBe(home.hash);
+});
+
 test('the home page opens, says it is independent, and asks no other host for anything', async ({ page }) => {
   const refused = await fence(page);
   const errors = troubles(page);
