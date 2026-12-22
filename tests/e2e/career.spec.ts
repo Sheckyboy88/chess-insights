@@ -207,8 +207,10 @@ test('reads out a month under the mouse, holds it for a click, and an hour of th
   await expect(tip).toBeHidden();
   await expect(river.locator('.cr-guide')).toBeHidden();
 
-  // The clock, unlocked in the preview, from the keyboard: its busiest hour first.
+  // The clock, unlocked in the preview, from the keyboard: its busiest hour first. The box for a
+  // key comes a few tasks after the press: an Enter before then would press the same button again.
   await page.locator('#cr-buy').click();
+  await expect(page.locator('#cr-key-in')).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(page.locator('.cr-full:not(.cr-locked)')).toBeVisible();
   const clock = page.locator('.cr-clock-box');
