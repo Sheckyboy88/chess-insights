@@ -2,7 +2,7 @@
 
 The status board for the run-book in [PLAYBOOK.md](PLAYBOOK.md). Read it at the start of every session, after [CLAUDE.md](../CLAUDE.md) and the playbook.
 
-Last updated on 21 December 2026 by the move to Cloudflare, which serves the site there beside GitHub Pages.
+Last updated on 22 December 2026 by the move to Cloudflare, which serves the site there beside GitHub Pages.
 
 ## How to keep this file true
 
@@ -59,7 +59,7 @@ In the order the playbook runs them.
 | The career section: the career picture, fifteen records (three of them free), every streak, a calendar of days played, year by year, when you play, and a preview of the part a visitor would pay for. The owner asked on 16 December 2026 for free stats with the rest paid for, more records, and spectacular visuals. | merged | [#5](https://github.com/Sheckyboy88/chess-insights/pull/5) | Decision E: payments are off, and the paid part can only be previewed. |
 | Selling the pass through Polar, which the owner chose on 19 December 2026: the offer opens Polar's checkout, and the key it gives unlocks the paid part of every report in that browser. Built and switched off: a build holds none of it until payments are on. | merged | [#6](https://github.com/Sheckyboy88/chess-insights/pull/6) | It goes on only after the steps in "Before payments go on", below: the site off GitHub Pages (decision C), and Polar set up by the owner. |
 | Selling one report at a time, so that a buyer is owed as little as can be, which the owner asked for on 21 December 2026: a payment unlocks the full career of one report, the player's accounts that it names, in the browser where its key is pasted. Any report can be downloaded as one file that opens without the site, a buyer's with the full career. Before the checkout, the offer says that the report is sold as it stands that day, not updates, and that the site depends on what chess.com and Lichess share in public, and terms of sale give a refund window. Built switched off, like the selling before it. | merged | [#7](https://github.com/Sheckyboy88/chess-insights/pull/7) | The owner's settings at Polar and the address for refunds: see "Before payments go on". |
-| Serving the site from Cloudflare, which the owner chose and set up on 21 December 2026 (decision C): Cloudflare's own builds publish `main` from `wrangler.jsonc`, every pull request opens the build as Cloudflare serves it, and every merge checks Cloudflare's copy against the build that was tested. GitHub Pages goes on serving the site until the owner switches it off. | in review | [#9](https://github.com/Sheckyboy88/chess-insights/pull/9) | For the owner: the domain, then switching GitHub Pages off. See "Moving to Cloudflare", below. |
+| Serving the site from Cloudflare, which the owner chose and set up on 21 December 2026 (decision C): Cloudflare's own builds publish `main` from `wrangler.jsonc`, every pull request opens the build as Cloudflare serves it, and every merge checks Cloudflare's copy against the build that was tested. GitHub Pages goes on serving the site until the owner switches it off. | merged | [#9](https://github.com/Sheckyboy88/chess-insights/pull/9) | For the owner: the domain, then switching GitHub Pages off. See "Moving to Cloudflare", below. |
 
 ### Step 14, at three checkpoints
 
