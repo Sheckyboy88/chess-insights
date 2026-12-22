@@ -1,8 +1,8 @@
-// Filling in the page: the one place where index.html's three blanks are written.
+// Filling in the page: the one place where index.html's blanks are written.
 // The build does it (vite.config.ts), and so do the tests that run the page without a build.
 
 import { SITE_NAME } from '../src/config/site.ts';
-import { heroBoardHtml } from '../src/ui/hero-board.ts';
+import { iconHref, logoHtml } from '../src/ui/logo.ts';
 
 /**
  * `html` is index.html as it is in the repository. `boot` is the script that runs before the
@@ -11,6 +11,7 @@ import { heroBoardHtml } from '../src/ui/hero-board.ts';
 export function fillPage(html: string, boot: string): string {
   return html
     .replaceAll('%SITE_NAME%', SITE_NAME)
-    .replace('%HERO_BOARD%', () => heroBoardHtml())
+    .replace('%LOGO%', () => logoHtml())
+    .replace('%ICON%', () => iconHref())
     .replace('%BOOT_SCRIPT%', () => boot);
 }

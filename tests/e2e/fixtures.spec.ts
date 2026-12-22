@@ -27,7 +27,7 @@ for (const { size, months, title } of SIZES) {
 
     await expect(page.locator('#who h2')).toHaveText(user);
     await expect(page.locator('#who p')).toContainText(title);
-    await expect(page).toHaveTitle('Chess Insights · analyze any chess.com or Lichess player');
+    await expect(page).toHaveTitle('One Long Game · analyze any chess.com or Lichess player');
     // One request for the profile, one for the list of months, and one for each month, newest
     // first, and never two at once.
     const asked = net.api.log.map((p) => p.replace(`/pub/player/${user}`, ''));

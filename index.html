@@ -6,19 +6,20 @@
 <meta name="referrer" content="no-referrer">
 <title>%SITE_NAME% · analyze any chess.com or Lichess player</title>
 <meta name="description" content="Enter a chess.com or Lichess username, or read a PGN file, to see how you really play: score with White and Black, openings, clock trouble, tilt, game length, rating history and engine-checked blunders. Runs entirely in your browser.">
-<meta property="og:title" content="%SITE_NAME%: what's really costing you games">
+<meta property="og:title" content="%SITE_NAME%: every game you've played, as one long game">
 <meta property="og:description" content="Free analysis of any chess.com or Lichess player's full game history: colors, openings, clock trouble, tilt, game length, rating and engine-checked blunders.">
-<meta name="theme-color" content="#1f3fd6">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%231f3fd6'/%3E%3Crect x='3' y='3' width='5' height='5' fill='%23fff'/%3E%3Crect x='8' y='8' width='5' height='5' fill='%23fff'/%3E%3C/svg%3E">
+<meta name="theme-color" content="#141a3a">
+<link rel="icon" href="%ICON%">
 <link rel="stylesheet" href="./src/styles.css">
 </head>
 <body>
 <header class="hero" id="hero">
   <div class="in">
-    <div>
-      <p class="kick">%SITE_NAME% for chess.com and Lichess players</p>
-      <h1>Find out what's really costing you games</h1>
-      <p class="sub">Type any chess.com or Lichess username. Every public game is pulled from the site and analyzed right here in your browser: White vs Black, openings, clock trouble, tilt, game length, rating and blunders.</p>
+    <div class="copy">
+      <a class="brand" href="./">%LOGO%<span>%SITE_NAME%</span></a>
+      <p class="kick">For chess.com and Lichess players</p>
+      <h1>Every game you've played, <em>as one long game</em>.</h1>
+      <p class="sub">Type any chess.com or Lichess username. Every public game comes straight to this browser, where the whole career is drawn as one picture and analyzed: records, colors, openings, clock trouble, tilt and blunders.</p>
       <form class="go" id="go" autocomplete="off">
         <label class="sr" for="site">Site</label>
         <select id="site" name="site"><option value="chess.com">chess.com</option><option value="lichess">Lichess</option></select>
@@ -31,13 +32,15 @@
       <p class="note" id="recent"></p>
       <p class="note legal">Free and private: no sign-up. Your games come from chess.com or Lichess straight to this browser and stay in it. Not affiliated with Chess.com or Lichess.</p>
     </div>
-    <div class="art" aria-hidden="true"><div class="evalbar"><i></i></div><div class="board" id="board">%HERO_BOARD%</div></div>
+    <figure class="art" aria-hidden="true"><canvas id="coil" width="440" height="440"></canvas><figcaption>An illustration: a made-up career, every game a square, the first in the middle.</figcaption></figure>
   </div>
 </header>
 <section class="what" id="what">
   <div class="wrap">
-    <h2>What you'll find out</h2>
+    <h2>What the report shows</h2>
     <ul>
+      <li><b>The whole career, as one picture</b><span>Every game you've played, oldest to newest, a square each.</span></li>
+      <li><b>Records</b><span>Your longest winning streak, your longest losing streak and your peak rating.</span></li>
       <li><b>White vs Black</b><span>How much better you score with one color than the other.</span></li>
       <li><b>Best and worst openings</b><span>Grouped by name for each color, with the moves you usually play.</span></li>
       <li><b>Clock trouble</b><span>Time left for you and your opponent at moves 10, 20 and 30, in wins and in losses.</span></li>

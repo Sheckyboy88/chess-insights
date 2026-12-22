@@ -202,7 +202,7 @@ function whose(root: ParentNode): string {
 }
 
 /**
- * The report on the page as one file: its name ("chess-insights-hikaru-2026-12-21.html") and its
+ * The report on the page as one file: its name ("one-long-game-hikaru-2026-12-21.html") and its
  * HTML. `now` is when it is saved, by the visitor's clock. `pictures` are the images of the career
  * picture, or null when there is none to draw.
  */

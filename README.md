@@ -1,8 +1,8 @@
-# Chess Insights
+# One Long Game
 
-Analysis of a chess.com player's whole game history, in the browser. Live at https://chess-insights.sheckyboy88.workers.dev/, and at https://sheckyboy88.github.io/chess-insights/ until GitHub Pages is switched off.
+Analysis of a chess.com or Lichess player's whole game history, in the browser. Live at https://chess-insights.sheckyboy88.workers.dev/, and at https://sheckyboy88.github.io/chess-insights/ until GitHub Pages is switched off.
 
-"Chess Insights" is a working title. The site is being rebuilt as a career retrospective for online chess players. The plan is in [docs/PLAYBOOK.md](docs/PLAYBOOK.md), its state in [docs/ROADMAP.md](docs/ROADMAP.md), and the rules every change follows in [CLAUDE.md](CLAUDE.md).
+One Long Game is the name the owner chose. "Chess Insights", the working title before it, still names this repository. The site is being rebuilt as a career retrospective for online chess players. The plan is in [docs/PLAYBOOK.md](docs/PLAYBOOK.md), its state in [docs/ROADMAP.md](docs/ROADMAP.md), and the rules every change follows in [CLAUDE.md](CLAUDE.md).
 
 ## What it does today
 

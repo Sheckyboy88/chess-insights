@@ -1,8 +1,9 @@
 /* The career section. It arrives with the section's script, after the report is drawn, so a first
-   visit does not pay for it. Results use their own green, grey and red here: the report's (--win
-   and --loss) are too close for readers with red-green colour blindness at the size of one square.
-   Each of these is at least 3:1 against the picture's background and the page's, and a win and a
-   loss stay apart in simulations of protanopia and deuteranopia, in light and in dark. */
+   visit does not pay for it. Results are drawn in a green, a grey and a red chosen here, which the
+   report has shared since the new look of 21 December 2026 (--win, --draw and --loss), and a test
+   holds the two to the same colours. Each is at least 3:1 against the picture's background and
+   the page's, and a win and a loss stay apart in simulations of protanopia and deuteranopia, in
+   light and in dark. */
 .career {
   --cw: #036639;
   --cd: #858b9c;
@@ -118,6 +119,11 @@
 }
 .cr-tip[hidden] {
   display: none;
+}
+/* The note is the page's colour on ink, so a button in it rings the keyboard's focus in the
+   note's own colour: the page's ring does not show on ink (WCAG 1.4.11). */
+.cr-tip {
+  --focus: var(--bg);
 }
 /* A strip across the gap between the note and its square (TIP_GAP in career.ts, and a pixel
    more), so that the pointer can go from the square onto the note without crossing another
@@ -556,7 +562,10 @@
 .cr-lock-in {
   margin-top: 14px;
 }
+/* The offer is night blue in both themes, as the hero is, and takes the hero's gold for its button
+   and for the ring of the keyboard's focus: the light theme's indigo ring is under 3:1 on it. */
 .cr-pass {
+  --focus: var(--gold);
   background: var(--brand);
   color: #fff;
   border-radius: 16px;
@@ -603,8 +612,8 @@
   align-items: center;
 }
 .cr-pass .btn.pri {
-  background: #fff;
-  border-color: #fff;
+  background: var(--gold);
+  border-color: var(--gold);
   color: var(--brand);
   min-height: 48px;
   padding: 0 22px;
@@ -664,7 +673,7 @@
   border: 2px solid transparent;
   font-size: 16px;
   background: #fff;
-  color: #0f1220;
+  color: #141a3a;
 }
 .cr-key-msg {
   min-height: 1.5em;

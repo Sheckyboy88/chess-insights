@@ -694,10 +694,10 @@ class Section {
     const v = (name: string, fallback: string): string => css.getPropertyValue(name).trim() || fallback;
     draw(this.ctx, this.L, this.d.results, {
       fill: [v('--cl', '#ec5e1a'), v('--cd', '#858b9c'), v('--cw', '#036639')],
-      rule: v('--line', '#e1e4ee'),
-      label: v('--mute', '#575e74'),
+      rule: v('--line', '#e2e0d7'),
+      label: v('--mute', '#555b74'),
       bg: v('--bg', '#fff'),
-      ring: v('--ink', '#0f1220'),
+      ring: v('--ink', '#141a3a'),
       font: FONT,
       only: this.only,
       cursor: this.cursor,
@@ -1051,10 +1051,10 @@ class Section {
       const v = palette(this.env.doc, dark);
       draw(ctx, L, d.results, {
         fill: [v('--cl', '#ec5e1a'), v('--cd', '#858b9c'), v('--cw', '#036639')],
-        rule: v('--line', '#e1e4ee'),
-        label: v('--mute', '#575e74'),
+        rule: v('--line', '#e2e0d7'),
+        label: v('--mute', '#555b74'),
         bg: v('--bg', '#fff'),
-        ring: v('--ink', '#0f1220'),
+        ring: v('--ink', '#141a3a'),
         font: FONT,
         only: null,
         cursor: -1,

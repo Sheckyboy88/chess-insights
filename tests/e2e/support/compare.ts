@@ -1,5 +1,4 @@
-// Comparing the page as it was with the page as it is, in a real browser: what the page
-// holds, and what it looks like to the pixel.
+// Comparing the page as it was with the page as it is, in a real browser: what the page holds.
 //
 // Step 3 changed parts of the page on purpose. It added a choice of site, a line that reads a PGN
 // file, a line above the report that says how far loading has got, and a form that adds an
@@ -7,11 +6,17 @@
 // another name. Those are left out here exactly as the comparisons in Node leave them out
 // (NEW_PARTS, CHANGED_WORDS and the title in tests/support/twin.ts), and parity.spec.ts has a
 // test that holds the two lists to each other. Everything else is compared as it was.
+//
+// The site's new look (21 December 2026) drew the hero and the list of what the report shows
+// anew, and every colour, size and space of the page with them, on purpose. So the hero and the
+// list are compared by what they do (whether a lookup folded the hero away, and every control in
+// it), as twin.ts compares them, and the comparisons of the two pages' heights and pictures, to
+// the pixel, were retired with it: the two pages no longer look alike, by design. What the new
+// look looks like is held by the pictures each pull request shows (screenshots.spec.ts), and by
+// the tests of the stylesheet (tests/characterisation/static.test.ts).
 
-import { writeFileSync } from 'node:fs';
-import type { Browser, Page, TestInfo } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import {
-  capture,
   expect,
   LOOKS,
   NEW,
@@ -25,9 +30,9 @@ import {
 
 /**
  * What only the new page has, by selector: the sample report's two parts from step 2, step 3's,
- * and the career section. Each is taken out of a reading with the white space before it, and so is every form
- * control in it, and each is hidden on the new page of a pair, so that the two pages are laid
- * out alike. The same list as NEW_PARTS in tests/support/twin.ts.
+ * and the career section. Each is taken out of a reading with the white space before it, and so is
+ * every form control in it, and each is hidden on the new page of a pair, so that it neither takes
+ * the focus nor moves what a test presses. The same list as NEW_PARTS in tests/support/twin.ts.
  */
 export const NEW_PARTS = [
   '.note.sample',
@@ -44,23 +49,19 @@ export const NEW_PARTS = [
 ] as const;
 const NEW_SELECTOR = NEW_PARTS.join(', ');
 
-/** The new page's title, which names Lichess, and the old page's title in its place. The same as CHANGED_TITLE in twin.ts. */
+/** The new page's title, which names the site by its new name and names Lichess, and the old page's title in its place. The same as CHANGED_TITLE in twin.ts. */
 export const CHANGED_TITLE = [
-  'Chess Insights · analyze any chess.com or Lichess player',
+  'One Long Game · analyze any chess.com or Lichess player',
   'Chess Insights · analyze any chess.com player',
 ] as const;
 
 /**
- * The words step 3 changed, as the new page writes them and as the old page wrote them. Each must
- * be in the new page once, as written here, so that nothing else can change unseen. The same as
- * CHANGED_WORDS in twin.ts, which gives the reason for each.
+ * The words step 3 and the new look changed, outside the parts of the hero that the look drew
+ * anew, as the new page writes them and as the old page wrote them. Each must be in the new page
+ * once, as written here, so that nothing else can change unseen. The same as CHANGED_WORDS in
+ * twin.ts, which gives the reason for each.
  */
 export const CHANGED_WORDS: readonly (readonly [now: string, before: string])[] = [
-  ['Chess Insights for chess.com and Lichess players', 'Chess Insights for chess.com players'],
-  [
-    'Type any chess.com or Lichess username. Every public game is pulled from the site and analyzed',
-    'Type any chess.com username. Every public game is pulled from chess.com and analyzed',
-  ],
   [
     '<label class="sr" for="user">Username</label>',
     '<label class="sr" for="user">Chess.com username</label>',
@@ -74,8 +75,8 @@ export const CHANGED_WORDS: readonly (readonly [now: string, before: string])[] 
     ' and is fetched directly by your browser. Finished months are cached in your browser so repeat visits load fast.',
   ],
   [
-    'is not affiliated with or endorsed by Chess.com or Lichess.',
-    'is not affiliated with or endorsed by Chess.com.',
+    'One Long Game is not affiliated with or endorsed by Chess.com or Lichess.',
+    'Chess Insights is not affiliated with or endorsed by Chess.com.',
   ],
   ['use the opening name the site gives each game', 'use the opening name chess.com gives each game'],
 ];
@@ -84,12 +85,12 @@ export const CHANGED_WORDS: readonly (readonly [now: string, before: string])[] 
  * What a comparison leaves out besides the above, for a scenario that ends differently on the
  * two pages on purpose. Each is given with the reason, which is the test's record of it.
  *
- * - `status`: the status area, in what it holds and in the pictures, where it is hidden on both.
+ * - `status`: the status area, in what it holds.
  * - `report`: the report, the same way.
  * - `engine`: the engine check's box in the report (#eng), the same way.
  * - `recent`: the recent list, as it is shown under the form and as the browser keeps it.
- * - `box`: what the username box holds. In the pictures, its text is not drawn on either page.
- * - `focus`: where the keyboard is. In the pictures, no element is drawn as having it.
+ * - `box`: what the username box holds.
+ * - `focus`: where the keyboard is.
  */
 export type LeaveOut = Partial<Record<'status' | 'report' | 'engine' | 'recent' | 'box' | 'focus', string>>;
 
@@ -100,15 +101,16 @@ export interface Reading {
   query: string;
   /**
    * Everything in the body: without scripts, without what only the new page has, with the new
-   * page's changed words read as the old ones, and with a hidden status area empty.
+   * page's changed words read as the old ones, with a hidden status area empty, and with the hero
+   * and the list of what the report shows each read as its classes, the recent list apart.
    */
   body: string;
   /** What every control is set to. */
   controls: string[];
   /**
-   * Where the keyboard is: the element that has the focus, as the way to it from the body.
-   * A page that draws a part again takes the focus away from whatever was in it, and a
-   * keyboard user then starts again from the top.
+   * Where the keyboard is: the element that has the focus, as the way to it from the nearest
+   * element around it with an id, or from the body. A page that draws a part again takes the
+   * focus away from whatever was in it, and a keyboard user then starts again from the top.
    */
   focus: string;
   /** The recent list as the browser keeps it: the names it opens. */
@@ -125,15 +127,28 @@ export interface Reading {
  * page drew it only when a kind of game was pressed. What each control holds is compared. The
  * recent list's buttons name a report by the address that opens it on the new page ("u=name")
  * and by the name on the old one, and the new page keeps the list under "ci-careers", each by
- * that address: both are read back as the names they open. Each of these is as twin.ts has it.
+ * that address: both are read back as the names they open. The hero and the list of what the
+ * report shows were drawn anew with the new look, so each is read as its classes, which say
+ * whether a lookup has folded it away, with the form, the recent list and the privacy sentence
+ * taken out of the hero first and read as they are. Each of these is as twin.ts has it.
+ *
+ * The way to the focus starts at the nearest element around it that has an id, written without
+ * its place among its siblings, because the new look put the form in another place in the hero.
+ * An id names one element, so the way still says which element has the focus.
  */
 export function reading(page: Page, side: 'old' | 'new', leaveOut: LeaveOut = {}): Promise<Reading> {
   return page.evaluate(
     ([isNew, newParts, words, title, leave]) => {
       const fresh = (el: Element): boolean => !isNew || !el.matches(newParts);
-      // The way from the body to the element with the focus, counting only what both pages have.
+      // The way to the element with the focus from the nearest element around it with an id, or
+      // from the body, counting only what both pages have.
       const steps: string[] = [];
+      let from = 'body';
       for (let el = document.activeElement; el && el !== document.body; el = el.parentElement) {
+        if (el.id && el !== document.activeElement) {
+          from = `${el.tagName.toLowerCase()}#${el.id}`;
+          break;
+        }
         const siblings = [...(el.parentElement?.children ?? [])];
         const before = siblings
           .slice(0, siblings.indexOf(el))
@@ -148,11 +163,6 @@ export function reading(page: Page, side: 'old' | 'new', leaveOut: LeaveOut = {}
       };
       const body = document.body.cloneNode(true) as HTMLElement;
       for (const n of body.querySelectorAll('script')) n.remove();
-      // A picture hides the caret by writing a colour into the style of every box, and takes it
-      // out again after, which leaves the box with an empty style. A page that has drawn the box
-      // again since has none.
-      for (const n of body.querySelectorAll('input[style=""], textarea[style=""]'))
-        n.removeAttribute('style');
       for (const n of body.querySelectorAll('#filters option')) n.removeAttribute('selected');
       for (const n of body.querySelectorAll('#filters input')) n.removeAttribute('checked');
       if (isNew) {
@@ -170,6 +180,18 @@ export function reading(page: Page, side: 'old' | 'new', leaveOut: LeaveOut = {}
       if (leave.report) body.querySelector('#report')!.replaceWith(document.createComment('report'));
       if (leave.engine) body.querySelector('#eng')?.replaceChildren(document.createComment('eng'));
       if (leave.recent) body.querySelector('#recent')!.replaceWith(document.createComment('recent'));
+      // The hero and the list of what the report shows, drawn anew with the new look: each is read
+      // as its classes. The form, the recent list and the privacy sentence, which the look did not
+      // change, are taken out of the hero first, and read as they are.
+      const hero = body.querySelector('#hero')!;
+      const what = body.querySelector('#what')!;
+      const kept = ['#go', '#recent', '.note.legal']
+        .map((q) => hero.querySelector(q))
+        .filter((el) => el !== null);
+      const heroRead = document.createComment(`hero: ${hero.className}`);
+      hero.replaceWith(heroRead);
+      heroRead.after(...kept);
+      what.replaceWith(document.createComment(`what: ${what.className}`));
       let html = body.innerHTML;
       if (isNew)
         for (const [now, before] of words) {
@@ -220,185 +242,12 @@ export function reading(page: Page, side: 'old' | 'new', leaveOut: LeaveOut = {}
         focus: leave.focus
           ? '(left out)'
           : document.activeElement
-            ? `body ${steps.join(' ')}`.trim()
+            ? `${from} ${steps.join(' ')}`.trim()
             : 'nowhere',
         recent: leave.recent ? '(left out)' : recent,
       };
     },
     [side === 'new', NEW_SELECTOR, CHANGED_WORDS, CHANGED_TITLE, leaveOut] as const,
-  );
-}
-
-/**
- * Put the old words in place of the new on the new page, or the new back in place of the old,
- * in the page itself, for a picture. Each passage is changed where it is, in the hero or the
- * footer, and must be found there once. An element that is the passage is replaced whole (the
- * label of the username box); anything else is changed inside the element that holds it, which
- * must hold no form control, so that nothing a visitor can use is drawn again.
- */
-export function swapWords(page: Page, to: 'before' | 'now'): Promise<void> {
-  const pairs = CHANGED_WORDS.map(([now, before]) => (to === 'before' ? [now, before] : [before, now]));
-  return page.evaluate((list) => {
-    for (const [from, into] of list) {
-      if (document.body.innerHTML.split(from).length !== 2)
-        throw new Error(`The page does not hold this once: ${from}`);
-      const scope = [...document.querySelectorAll('#hero, #hero *, footer, footer *')];
-      const exact = scope.find((el) => el.outerHTML === from);
-      if (exact) {
-        exact.outerHTML = into;
-        continue;
-      }
-      // Those that hold it are each other's ancestors, in the order of the page: the last is the innermost.
-      const holder = scope.filter((el) => el.innerHTML.includes(from)).pop();
-      if (!holder) throw new Error(`Neither the hero nor the footer holds this: ${from}`);
-      if (holder.querySelector('input, select, textarea, button'))
-        throw new Error(`This would draw a form control again: ${from}`);
-      holder.innerHTML = holder.innerHTML.replace(from, into);
-    }
-  }, pairs);
-}
-
-/** Hide what a comparison leaves out, on a page, for its picture. Gives back what undoes it. */
-async function hideFor(page: Page, leaveOut: LeaveOut): Promise<() => Promise<void>> {
-  const css = [
-    leaveOut.status ? '#status{display:none!important}' : '',
-    leaveOut.report ? '#report{display:none!important}' : '',
-    leaveOut.engine ? '#eng{display:none!important}' : '',
-    leaveOut.recent ? '#recent{display:none!important}' : '',
-    leaveOut.box ? '#user,#user::placeholder{color:transparent!important}' : '',
-    leaveOut.focus ? '*:focus,*:focus-visible{outline:none!important;box-shadow:none!important}' : '',
-  ].join('');
-  if (!css) return () => Promise.resolve();
-  await page.evaluate((text) => {
-    const style = document.createElement('style');
-    style.id = 'left-out-of-the-picture';
-    style.textContent = text;
-    document.head.append(style);
-  }, css);
-  return async () => {
-    await page.evaluate(() => document.getElementById('left-out-of-the-picture')?.remove());
-  };
-}
-
-/**
- * Lay a page out and draw it afresh, as it is now. A picture of a page whose parts the comparison
- * has just hidden, and whose words it has just changed, can keep a pixel of what was drawn there
- * before: on GitHub's machine, three comparisons of a report hidden for the picture kept one
- * pixel of the report, beside the footer, where a page drawn afresh has none (17 December 2026).
- * The root is hidden and shown again through its attribute, which is left exactly as it was. The
- * focus and the text in the page's boxes are kept, and the page is scrolled to the top, where its
- * picture is taken from anyway.
- */
-function drawAfresh(page: Page): Promise<void> {
-  return page.evaluate(async () => {
-    const root = document.documentElement;
-    const style = root.getAttribute('style');
-    root.setAttribute('style', 'display: none');
-    void root.offsetHeight;
-    if (style === null) root.removeAttribute('style');
-    else root.setAttribute('style', style);
-    void root.offsetHeight;
-    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-  });
-}
-
-/**
- * A picture of the whole page, top to bottom, taken from the top: the row of filters stays
- * in view as a page scrolls, so where it is drawn depends on how far the page has scrolled.
- * If the browser has no picture to give, the whole of this is done again (see retake.ts).
- */
-export function picture(page: Page): Promise<Buffer> {
-  return capture(page, async () => {
-    await page.evaluate(() => window.scrollTo(0, 0));
-    await settled(page);
-    return page.screenshot({ fullPage: true, animations: 'disabled', caret: 'hide' });
-  });
-}
-
-interface Difference {
-  sizes: string;
-  pixels: number;
-  box: [number, number, number, number] | null;
-  /** The first few pixels that differ, each with its colour in both pictures, for a log to show. */
-  samples: string[];
-}
-
-/** Count the pixels in which two pictures differ, in a page of their own. */
-async function difference(browser: Browser, a: Buffer, b: Buffer): Promise<Difference> {
-  const context = await browser.newContext();
-  try {
-    const page = await context.newPage();
-    return await page.evaluate(
-      async ([x, y]) => {
-        const load = async (b64: string): Promise<ImageData> => {
-          const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-          const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
-          const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
-          const ctx = canvas.getContext('2d')!;
-          ctx.drawImage(bitmap, 0, 0);
-          return ctx.getImageData(0, 0, bitmap.width, bitmap.height);
-        };
-        const [p, q] = [await load(x), await load(y)];
-        const sizes = `${p.width} by ${p.height} and ${q.width} by ${q.height}`;
-        const w = Math.min(p.width, q.width);
-        const h = Math.min(p.height, q.height);
-        let pixels = 0;
-        let box: [number, number, number, number] | null = null;
-        const samples: string[] = [];
-        const colour = (d: Uint8ClampedArray, i: number): string => `rgba(${d.slice(i, i + 4).join(', ')})`;
-        for (let row = 0; row < h; row++)
-          for (let col = 0; col < w; col++) {
-            const i = (row * p.width + col) * 4;
-            const j = (row * q.width + col) * 4;
-            if (
-              p.data[i] !== q.data[j] ||
-              p.data[i + 1] !== q.data[j + 1] ||
-              p.data[i + 2] !== q.data[j + 2] ||
-              p.data[i + 3] !== q.data[j + 3]
-            ) {
-              pixels++;
-              if (samples.length < 8)
-                samples.push(`(${col}, ${row}) is ${colour(p.data, i)} and ${colour(q.data, j)}`);
-              box = box
-                ? [Math.min(box[0], col), Math.min(box[1], row), Math.max(box[2], col), Math.max(box[3], row)]
-                : [col, row, col, row];
-            }
-          }
-        return { sizes, pixels, box, samples };
-      },
-      [a.toString('base64'), b.toString('base64')],
-    );
-  } finally {
-    await context.close();
-  }
-}
-
-/** Two pictures must be the same to the pixel. When they are not, say where, and keep both. */
-export async function expectSamePicture(
-  browser: Browser,
-  info: TestInfo,
-  what: string,
-  before: Buffer,
-  after: Buffer,
-): Promise<void> {
-  // The same pixels through the same encoder give the same file.
-  if (before.equals(after)) return;
-  const d = await difference(browser, before, after);
-  if (d.pixels === 0 && d.sizes.split(' and ')[0] === d.sizes.split(' and ')[1]) return;
-  for (const [when, picture] of [
-    ['before', before],
-    ['after', after],
-  ] as const) {
-    const path = info.outputPath(`${what.replace(/[^a-z0-9]+/gi, '-')}-${when}.png`);
-    writeFileSync(path, picture);
-    await info.attach(`${what} (${when})`, { path, contentType: 'image/png' });
-  }
-  throw new Error(
-    `${what}: the pictures differ in ${d.pixels} pixels` +
-      (d.box ? `, all inside the box from (${d.box[0]}, ${d.box[1]}) to (${d.box[2]}, ${d.box[3]})` : '') +
-      `. They measure ${d.sizes}. Both are attached to this test.` +
-      // A session cannot download CI's pictures, so the log says what a few of the pixels are.
-      (d.samples.length ? ` Before and after, ${d.samples.join('; ')}.` : ''),
   );
 }
 
@@ -413,7 +262,7 @@ export interface Pair {
   /** Give both pages another width and colour scheme. */
   look(look: Look): Promise<void>;
   /**
-   * The two pages must hold the same and look the same, but for what step 3 changed on purpose,
+   * The two pages must hold the same, but for what step 3 and the new look changed on purpose,
    * and what `leaveOut` leaves out with its reasons.
    */
   same(what: string, leaveOut?: LeaveOut): Promise<void>;
@@ -425,11 +274,11 @@ interface Fixtures {
 }
 
 export const test = base.extend<Fixtures>({
-  pair: async ({ visitor, browser }, use, info) => {
+  pair: async ({ visitor }, use) => {
     await use(async (look, rest, options = {}) => {
       const [o, n] = await Promise.all([visitor({ ...options, look }), visitor({ ...options, look })]);
-      // What only the new page has is taken out of the layout on every page it opens, so that
-      // heights and pictures can match and a click lands in the same place on both.
+      // What only the new page has is taken out of the layout on every page it opens, so that it
+      // neither takes the focus nor moves what a test presses.
       await n.context.addInitScript((css) => {
         document.addEventListener('DOMContentLoaded', () => {
           const style = document.createElement('style');
@@ -470,24 +319,6 @@ export const test = base.extend<Fixtures>({
             reading(n.page, 'new', leaveOut),
           ]);
           expect(after, label).toEqual(before);
-          // The height and the pictures: the new page with the old words in place of the new, for
-          // as long as it takes to measure it and take them, and what is left out hidden on both.
-          // The new words are longer, and a line of them can wrap where the old did not.
-          const shown = await Promise.all([hideFor(o.page, leaveOut), hideFor(n.page, leaveOut)]);
-          await swapWords(n.page, 'before');
-          try {
-            await Promise.all([drawAfresh(o.page), drawAfresh(n.page)]);
-            const tall = (page: Page): Promise<number> =>
-              page.evaluate(() => document.documentElement.scrollHeight);
-            expect(await tall(n.page), `${label}: how tall the page is, in CSS pixels`).toBe(
-              await tall(o.page),
-            );
-            const [was, is] = await Promise.all([picture(o.page), picture(n.page)]);
-            await expectSamePicture(browser, info, label, was, is);
-          } finally {
-            await swapWords(n.page, 'now');
-            for (const undo of shown) await undo();
-          }
         },
       };
     });

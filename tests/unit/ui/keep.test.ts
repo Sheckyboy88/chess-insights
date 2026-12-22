@@ -99,19 +99,19 @@ describe('the copy of a report', () => {
   it('is one HTML file, named for the player and the day, and says when it was saved and what it shows', () => {
     const { doc } = page({ cls: 'blitz', rated: true });
     const { name, html, d } = copyOf(doc);
-    expect(SITE_NAME).toBe('Chess Insights');
-    expect(name).toBe('chess-insights-hikaru-2026-12-21.html');
+    expect(SITE_NAME).toBe('One Long Game');
+    expect(name).toBe('one-long-game-hikaru-2026-12-21.html');
     expect(html.startsWith('<!DOCTYPE html>\n<html lang="en">')).toBe(true);
-    expect(d.title).toBe('Chess Insights: Hikaru, Dec 21, 2026 at 9:41 PM');
+    expect(d.title).toBe('One Long Game: Hikaru, Dec 21, 2026 at 9:41 PM');
     expect([...d.querySelectorAll('.keep-top p')].map((p) => p.textContent)).toEqual([
-      'Chess Insights · A copy of this report, saved on Dec 21, 2026 at 9:41 PM. It holds the games as they were then. Everything is in this file, so it opens without a connection.',
+      'One Long Game · A copy of this report, saved on Dec 21, 2026 at 9:41 PM. It holds the games as they were then. Everything is in this file, so it opens without a connection.',
       'Shown: Blitz · All time controls · All time · Rated only.',
     ]);
     // The report, and the page's footer, with the sentence that says the site is not affiliated.
     expect(d.querySelector('main.wrap > #report #who h2')!.textContent).toBe('GMHikaru');
     expect(d.querySelector('main.wrap > #report #career .cr-wall')).not.toBeNull();
     expect(d.querySelector('footer')!.textContent).toContain(
-      'Chess Insights is not affiliated with or endorsed by Chess.com or Lichess.',
+      'One Long Game is not affiliated with or endorsed by Chess.com or Lichess.',
     );
     // A report with every filter at its widest says so.
     expect(copyOf(page().doc).d.querySelectorAll('.keep-top p')[1].textContent).toBe(
@@ -248,10 +248,10 @@ describe('the copy of a report', () => {
       return reportFile(doc, new Date(2027, 0, 2, 0, 5), null).name;
     };
     expect(name('<span class="tt">IM</span>Ünïcode_Player!!')).toBe(
-      'chess-insights-unicode-player-2027-01-02.html',
+      'one-long-game-unicode-player-2027-01-02.html',
     );
-    expect(name('Магнус')).toBe('chess-insights-report-2027-01-02.html');
-    expect(name('x'.repeat(60))).toBe(`chess-insights-${'x'.repeat(40)}-2027-01-02.html`);
+    expect(name('Магнус')).toBe('one-long-game-report-2027-01-02.html');
+    expect(name('x'.repeat(60))).toBe(`one-long-game-${'x'.repeat(40)}-2027-01-02.html`);
     expect(reportFile(doc, new Date(2027, 0, 2, 0, 5), null).html).toContain(
       'saved on Jan 2, 2027 at 12:05 AM',
     );

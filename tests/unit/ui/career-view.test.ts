@@ -1206,7 +1206,7 @@ describe('the copy to keep', () => {
     expect(p.doc.activeElement).toBe(button);
     await vi.waitFor(() => expect(saved).toHaveLength(1));
     const [file] = saved;
-    expect(file.name).toBe('chess-insights-hikaru-2026-12-17.html');
+    expect(file.name).toBe('one-long-game-hikaru-2026-12-17.html');
     expect(p.text('#cr-keep-msg')).toBe(`Handed to your browser to save: ${file.name}.`);
     expect(button.getAttribute('aria-disabled')).toBeNull();
     // The picture of every game is in it as two images, for a light setting and for dark.

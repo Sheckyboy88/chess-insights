@@ -429,9 +429,13 @@ const NEW_PARTS: readonly (readonly [selector: string, why: string])[] = [
 ];
 const NEW_SELECTOR = NEW_PARTS.map(([s]) => s).join(', ');
 
-/** The new page's title, which names Lichess, a second source, and the old page's title in its place. */
+/**
+ * The new page's title, which names the site by the name the owner chose (decision A, carried out
+ * with the new look on 21 December 2026) and names Lichess, a second source, and the old page's
+ * title in its place.
+ */
 const CHANGED_TITLE = [
-  'Chess Insights · analyze any chess.com or Lichess player',
+  'One Long Game · analyze any chess.com or Lichess player',
   'Chess Insights · analyze any chess.com player',
 ] as const;
 
@@ -441,16 +445,6 @@ const CHANGED_TITLE = [
  * can change unseen.
  */
 const CHANGED_WORDS: readonly (readonly [now: string, before: string, why: string])[] = [
-  [
-    'Chess Insights for chess.com and Lichess players',
-    'Chess Insights for chess.com players',
-    'The hero names Lichess.',
-  ],
-  [
-    'Type any chess.com or Lichess username. Every public game is pulled from the site and analyzed',
-    'Type any chess.com username. Every public game is pulled from chess.com and analyzed',
-    'The hero names Lichess.',
-  ],
   [
     '<label class="sr" for="user">Username</label>',
     '<label class="sr" for="user">Chess.com username</label>',
@@ -467,9 +461,9 @@ const CHANGED_WORDS: readonly (readonly [now: string, before: string, why: strin
     'The footer names Lichess, says what the browser now keeps (the games looked up, where it kept finished months), and that a PGN file stays in the browser.',
   ],
   [
-    'is not affiliated with or endorsed by Chess.com or Lichess.',
-    'is not affiliated with or endorsed by Chess.com.',
-    'The footer says the site is not affiliated with Lichess either.',
+    'One Long Game is not affiliated with or endorsed by Chess.com or Lichess.',
+    'Chess Insights is not affiliated with or endorsed by Chess.com.',
+    'The footer names the site by the name the owner chose, and says it is not affiliated with Lichess either.',
   ],
   [
     'use the opening name the site gives each game',
@@ -494,7 +488,8 @@ export interface Snapshot {
   title: string;
   /**
    * The page around the status area, the report and the recent list, an element to a line, then
-   * its form controls. The hero, what the site does, the footer.
+   * its form controls: whether the hero is folded away and what the site does hidden, each as a
+   * line of its own, the form and the privacy sentence from the hero, and the footer.
    */
   page: string[];
   /** The status area, an element to a line, while it is shown. null while it is hidden. */
@@ -591,6 +586,19 @@ function look(s: Side): Watched {
   const status = take('status');
   const report = take('report');
   const recent = take('recent');
+  // The hero and the list of what the report shows were drawn anew with the site's new look, on
+  // purpose (21 December 2026): their words, their order and their markup are the new page's own.
+  // What the look did not change is still compared: whether a lookup has folded the hero away and
+  // hidden the list, read from their classes, the form and the privacy sentence, which are taken
+  // out of the hero first and read as they are, and every control, below, with the recent list
+  // apart.
+  const hero = body.querySelector('#hero')!;
+  const kept = [hero.querySelector('#go')!, hero.querySelector('.note.legal')!];
+  const heroRead = s.doc.createComment(`hero: ${hero.className}`);
+  hero.replaceWith(heroRead);
+  heroRead.after(...kept);
+  const what = body.querySelector('#what')!;
+  what.replaceWith(s.doc.createComment(`what: ${what.className}`));
   w.page = lines(s.kind === 'new' ? asBefore(body.innerHTML) : body.innerHTML);
   // What a hidden status area holds is no one's to see: the old page leaves its last line of
   // progress there, the new page its "Looking up". Whether it is hidden is compared.
@@ -855,8 +863,9 @@ export class Twin {
    * step 3 changed on purpose. Compared:
    *
    * - the address and the title (the new title read as the old one, see CHANGED_TITLE);
-   * - the page around the report: the hero, folded away or not, what the site does, the footer,
-   *   an element to a line, and the username box;
+   * - the page around the report: whether the hero is folded away and what the site does hidden,
+   *   the form and the privacy sentence from the hero, the footer, an element to a line, and the
+   *   username box;
    * - the status area, while it is shown, and whether it is;
    * - the report: whether it is shown, whose it is (#who), the filters, the headline, the tiles,
    *   the findings, every card, and every form control in them;
@@ -875,6 +884,8 @@ export class Twin {
    * - the requests: their order, their timing and how many (each page's are in `net.log`);
    * - what is kept in IndexedDB: the new page keeps a database of its own, "chess-insights-2";
    * - what only the new page has (NEW_PARTS), and the words it changed (CHANGED_WORDS);
+   * - the rest of the hero's markup, and what the site does, which the new look drew anew (see
+   *   `look`);
    * - what a hidden status area holds;
    * - the recent list's own markup: the new page names each report in it by the address that
    *   opens it, which is read back as the name it opens;

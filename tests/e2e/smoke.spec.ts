@@ -39,7 +39,7 @@ test('a request the stand-ins do not answer never leaves the browser', async ({ 
     const page = await context.newPage();
     // The site itself is reached: requests for this machine by name do not go through the proxy.
     await page.goto(NEW);
-    await expect(page.locator('h1')).toHaveText("Find out what's really costing you games");
+    await expect(page.locator('h1')).toHaveText("Every game you've played, as one long game.");
     const url = `http://${address}:${(server.address() as AddressInfo).port}/`;
     const failed = page.waitForEvent('requestfailed', (r) => r.url() === url);
     const outcome = await page.evaluate(
@@ -64,7 +64,7 @@ test('a request the stand-ins do not answer never leaves the browser', async ({ 
 test('the home page opens with its own fonts and nothing in the console', async ({ visitor }) => {
   const { page, net } = await visitor();
   await page.goto(NEW);
-  await expect(page.locator('h1')).toHaveText("Find out what's really costing you games");
+  await expect(page.locator('h1')).toHaveText("Every game you've played, as one long game.");
   // The page has finished loading, and its script was there in time to take it: a browser
   // that ran the script too late would be told here that the page did not finish loading.
   await expect(page.locator('#status')).toBeHidden();
@@ -74,8 +74,14 @@ test('the home page opens with its own fonts and nothing in the console', async 
   await expect(page.locator('#pgn')).toBeAttached();
   await expect(page.locator('.note.legal')).toContainText('Not affiliated with Chess.com or Lichess.');
   await expect(page.locator('footer')).toContainText(
-    'Chess Insights is not affiliated with or endorsed by Chess.com or Lichess.',
+    'One Long Game is not affiliated with or endorsed by Chess.com or Lichess.',
   );
+  // The name beside the logo, and the logo as the page's icon.
+  await expect(page.locator('#hero .brand')).toHaveText('One Long Game');
+  await expect(page.locator('#hero .brand svg.logo')).toBeVisible();
+  expect(await page.locator('link[rel="icon"]').getAttribute('href')).toMatch(/^data:image\/svg\+xml,/);
+  // The picture in the hero is drawn, and says so once it has finished.
+  await expect(page.locator('#coil')).toHaveAttribute('data-drawn', '1', { timeout: 10_000 });
   await page.evaluate(() => document.fonts.ready);
   expect(
     await page.evaluate(() => [

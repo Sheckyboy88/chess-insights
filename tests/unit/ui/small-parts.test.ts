@@ -6,7 +6,6 @@ import type { Account } from '../../../src/data/accounts.ts';
 import type { GameRecord, Profile } from '../../../src/core/types.ts';
 import { esc } from '../../../src/ui/esc.ts';
 import { filtersView } from '../../../src/ui/filters-html.ts';
-import { heroBoardHtml } from '../../../src/ui/hero-board.ts';
 import {
   labelOf,
   OLD_RECENT_KEY,
@@ -597,42 +596,5 @@ describe("the sample report's notes", () => {
     expect(sampleBannerHtml(3000)).toBe(
       '<p class="warn sample-note" id="sample-note"><b>This is a sample report.</b> Its 3,000 games are synthetic: a generator wrote them, and there is no real player or opponent behind any of them. They are analyzed exactly as a real account\'s games would be. Enter a chess.com or Lichess username above to see your own.</p>',
     );
-  });
-});
-
-describe('the board in the hero', () => {
-  const html = heroBoardHtml();
-  const squares = [...html.matchAll(/<i class="([^"]+)">(?:<span class="(pw|pb)">([^<]+)<\/span>)?<\/i>/g)];
-  const square = (name: string): RegExpMatchArray =>
-    squares[(8 - +name[1]) * 8 + 'abcdefgh'.indexOf(name[0])];
-
-  it('has 64 squares and nothing else', () => {
-    expect(squares).toHaveLength(64);
-    expect(squares.map((m) => m[0]).join('')).toBe(html);
-  });
-
-  it('starts at a8 and colours the squares as a board is coloured', () => {
-    expect(square('a8')[1]).toBe('l');
-    expect(square('h8')[1]).toBe('d');
-    expect(square('a1')[1]).toBe('d');
-    expect(square('h1')[1]).toBe('l');
-    expect(squares.filter((m) => m[1].startsWith('l'))).toHaveLength(32);
-  });
-
-  it('shows 16 pieces a side, in a position from the Italian Game', () => {
-    expect(squares.filter((m) => m[2] === 'pw')).toHaveLength(16);
-    expect(squares.filter((m) => m[2] === 'pb')).toHaveLength(16);
-    expect([square('g8')[2], square('g8')[3]]).toEqual(['pb', '♚']);
-    expect([square('g1')[2], square('g1')[3]]).toEqual(['pw', '♚']);
-    expect([square('c4')[2], square('c4')[3]]).toEqual(['pw', '♝']);
-    expect([square('c5')[2], square('c5')[3]]).toEqual(['pb', '♝']);
-    expect(square('e4')[3]).toBe('♟︎');
-    expect(square('e1')[2]).toBeUndefined();
-  });
-
-  it("marks Black's castling as the last move: e8 and g8", () => {
-    expect(squares.filter((m) => m[1].endsWith(' h'))).toHaveLength(2);
-    expect(square('e8')[1]).toBe('l h');
-    expect(square('g8')[1]).toBe('l h');
   });
 });

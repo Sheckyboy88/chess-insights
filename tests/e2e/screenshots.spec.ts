@@ -12,8 +12,9 @@
 // in development, since a build sells nothing while payments are off: the offer, its terms of
 // sale, a key refused, the career unlocked, and the copy of it the buyer downloads, opened from
 // the disk. `npm run screenshots` writes them again.
-// They are a record for people to look at. What holds the two pages to the same pixels is
-// tests/e2e/parity.spec.ts, which compares them on every run.
+// They are a record for people to look at. Until the new look of 21 December 2026, the two pages
+// were held to the same pixels by tests/e2e/parity.spec.ts. Now the pictures from before show
+// the page as it was, beside the page as it is.
 
 import { mkdirSync, rmSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -64,6 +65,9 @@ const reportShown = (page: Page): Promise<void> => reportDone(page, 120_000);
 /** The career picture fills in over 0.65 s once the report is there. A picture waits for its last square. */
 const careerDrawn = (page: Page): Promise<void> =>
   expect(page.locator('#cr-c')).toHaveAttribute('data-drawn', '1', { timeout: 30_000 });
+/** The picture in the new home page's hero winds out over 2.2 s. A picture waits for its last square. */
+const heroDrawn = (page: Page): Promise<void> =>
+  expect(page.locator('#coil')).toHaveAttribute('data-drawn', '1', { timeout: 30_000 });
 
 /**
  * The career section alone, cut from a picture of the whole page taken from the top, where the
@@ -95,6 +99,7 @@ for (const look of Object.keys(NAMES) as Look[]) {
     test(`home, ${NAMES[look]}, ${when}`, async ({ visitor }) => {
       const { page } = await visitor({ look, scale: scale(look) });
       await page.goto(SITES[when]);
+      if (when === 'after') await heroDrawn(page);
       await save(page, `home-${NAMES[look]}-${when}`);
     });
 
@@ -326,6 +331,7 @@ for (const look of Object.keys(NAMES) as Look[]) {
     await page.goto(NEW);
     await page.locator('#site').selectOption('lichess');
     await expect(page.locator('#user')).toHaveAttribute('placeholder', 'Lichess username');
+    await heroDrawn(page);
     await save(page, `home-lichess-${NAMES[look]}-after`);
   });
 
