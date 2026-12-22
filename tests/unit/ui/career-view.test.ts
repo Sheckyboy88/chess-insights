@@ -31,6 +31,7 @@ import type * as CareerCode from '../../../src/ui/career/career.ts';
 import { keepAll, PASS_KEY, readKept, type Kept, type Store } from '../../../src/ui/career/pass.ts';
 import { label, REFUSED, type Fetch } from '../../../src/ui/career/polar.ts';
 import { elsewhere, GONE, RECHECK_MS, RETRY_MS } from '../../../src/ui/career/sale.ts';
+import { cellBox, cellMid, cellPath, SIZE } from '../../../src/ui/career/clock.ts';
 import { layout, monthKey } from '../../../src/ui/career/picture.ts';
 import type { FromCareer, ToCareer } from '../../../src/ui/career/protocol.ts';
 import { careerWork } from '../../../src/ui/career/work.ts';
@@ -1065,6 +1066,447 @@ describe('the picture', () => {
   });
 });
 
+/** A chart's box and its note given sizes on the screen, the box at the page's top left: jsdom lays nothing out. */
+function sized(el: HTMLElement | null, w: number, h: number): HTMLElement {
+  if (!el) throw new Error('No such chart.');
+  el.getBoundingClientRect = () => ({
+    left: 0,
+    top: 0,
+    right: w,
+    bottom: h,
+    width: w,
+    height: h,
+    x: 0,
+    y: 0,
+    toJSON: () => ({}),
+  });
+  Object.defineProperty(el, 'clientWidth', { configurable: true, value: w });
+  Object.defineProperty(el, 'clientHeight', { configurable: true, value: h });
+  const note = el.querySelector<HTMLElement>('.cr-rtip')!;
+  Object.defineProperty(note, 'offsetWidth', { configurable: true, value: 150 });
+  Object.defineProperty(note, 'offsetHeight', { configurable: true, value: 60 });
+  return el;
+}
+
+/** A pointer event on `el`, at a point on the screen, going to `to` when it is a pointerout. */
+const pointer = (
+  p: Page,
+  el: Element,
+  type: string,
+  pointerType: string,
+  at = { x: 0, y: 0 },
+  to: Element | null = null,
+  button = 0,
+) =>
+  el.dispatchEvent(
+    new (p.window.PointerEvent as typeof PointerEvent)(type, {
+      bubbles: true,
+      pointerType,
+      clientX: at.x,
+      clientY: at.y,
+      relatedTarget: to,
+      button,
+    }),
+  );
+
+/** A pointer pressed on `el` and lifted again where it is: a click or a tap. */
+const tap = (p: Page, el: Element, pointerType: string, at = { x: 0, y: 0 }) => {
+  pointer(p, el, 'pointerdown', pointerType, at);
+  pointer(p, el, 'pointerup', pointerType, at);
+};
+
+/** A key pressed with the focus on `el`, with Alt, Control or Command if asked: true when the page took it. */
+const press = (p: Page, el: Element, key: string, mod: Partial<KeyboardEventInit> = {}): boolean =>
+  !el.dispatchEvent(new p.window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...mod }));
+
+/** What a chart's note says, a line at a time, or nothing while it is hidden. */
+const noteOf = (el: Element): string[] => {
+  const tip = el.querySelector<HTMLElement>('.cr-rtip')!;
+  return tip.hidden ? [] : [...tip.querySelectorAll('p')].map((q) => q.textContent ?? '');
+};
+
+/** The fixture's months, as year times 12 plus the month from 0, and its games in each, in the visitor's time zone. */
+const MONTHS = (() => {
+  const keys = GAMES.map((g) => {
+    const [y, m] = dateOf(localDay(g.t, UTC));
+    return y * 12 + m;
+  });
+  const m0 = Math.min(...keys);
+  const per = new Array<number>(Math.max(...keys) - m0 + 1).fill(0);
+  for (const k of keys) per[k - m0]++;
+  /** "Dec 2026", written here as a visitor reads it, not by the code under test. */
+  const name = (i: number) =>
+    new Date(Date.UTC(Math.floor((m0 + i) / 12), (m0 + i) % 12)).toLocaleString('en-US', {
+      month: 'short',
+      year: 'numeric',
+      timeZone: 'UTC',
+    });
+  return { n: per.length, per, name };
+})();
+
+describe('the charts that read out a month or an hour', () => {
+  it('shows the month under the mouse on the river, beside a line, and takes it away as the mouse leaves', async () => {
+    const p = await drawnPage();
+    const river = sized(p.$('.cr-river-box'), 700, 220);
+    const { n, per, name } = MONTHS;
+    expect(Number(river.dataset.n)).toBe(n);
+    const tip = river.querySelector<HTMLElement>('.cr-rtip')!;
+    const guide = river.querySelector<HTMLElement>('.cr-guide')!;
+    expect(tip.hidden).toBe(true);
+    // Over the first month the note says its games, to the right of the line.
+    pointer(p, river.querySelector('svg')!, 'pointermove', 'mouse', { x: 1, y: 100 });
+    expect(noteOf(river)[0]).toBe(`${name(0)}: ${per[0]} game${per[0] === 1 ? '' : 's'}`);
+    const first = ((0.5 / n) * 700).toFixed(1);
+    expect(guide.hidden).toBe(false);
+    expect(guide.style.left).toBe(`${first}px`);
+    expect(parseFloat(tip.style.left)).toBeGreaterThan(Number(first));
+    // Over the last month the note goes to the left of the line, where there is room for it.
+    pointer(p, river, 'pointermove', 'mouse', { x: 699, y: 100 });
+    const last = n - 1;
+    expect(noteOf(river)[0]).toBe(`${name(last)}: ${per[last]} game${per[last] === 1 ? '' : 's'}`);
+    const x = ((last + 0.5) / n) * 700;
+    expect(guide.style.left).toBe(`${x.toFixed(1)}px`);
+    expect(parseFloat(tip.style.left) + 150).toBeLessThan(x);
+    // A line for each class played that month, adding up to the month's games.
+    const classes = noteOf(river).slice(1);
+    expect(classes.length).toBeGreaterThan(0);
+    expect(classes.reduce((a, l) => a + Number(l.split(': ')[1].replace(/,/g, '')), 0)).toBe(per[last]);
+    // The mouse is not said to a screen reader: the chart's label and table are there for it.
+    expect(p.text('[data-say="river"]')).toBe('');
+    // Onto the note, it stays as it is, wherever the pointer is on it.
+    pointer(p, river.querySelector('svg')!, 'pointerout', 'mouse', { x: 699, y: 100 }, tip);
+    pointer(p, tip, 'pointermove', 'mouse', { x: 1, y: 100 });
+    expect(noteOf(river)[0]).toMatch(new RegExp(`^${name(last)}: `));
+    // Out of the chart, it goes, and its line with it.
+    pointer(p, tip, 'pointerout', 'mouse', { x: 699, y: 300 }, p.$('#cr-h'));
+    expect(tip.hidden).toBe(true);
+    expect(guide.hidden).toBe(true);
+    // Escape takes away a note the mouse put up, wherever the focus is (WCAG 1.4.13).
+    pointer(p, river, 'pointermove', 'mouse', { x: 350, y: 100 });
+    expect(tip.hidden).toBe(false);
+    expect(press(p, p.doc.body, 'Escape')).toBe(false);
+    expect(tip.hidden).toBe(true);
+  });
+
+  it('goes from month to month with the keyboard, says each, and lets go on Escape or as the focus leaves', async () => {
+    const p = await drawnPage();
+    const river = sized(p.$('.cr-river-box'), 700, 220);
+    const { n, name } = MONTHS;
+    const tip = river.querySelector<HTMLElement>('.cr-rtip')!;
+    const say = p.$('[data-say="river"]')!;
+    const at = () => noteOf(river)[0]?.split(':')[0];
+    expect(river.tabIndex).toBe(0);
+    river.focus();
+    // A key the chart does not use is left to the page: up and down scroll it.
+    expect(press(p, river, 'ArrowUp')).toBe(false);
+    expect(tip.hidden).toBe(true);
+    // The first arrow goes to the latest month, and each month is said.
+    expect(press(p, river, 'ArrowLeft')).toBe(true);
+    expect(at()).toBe(name(n - 1));
+    expect(say.textContent).toBe(`${noteOf(river).join('. ')}.`);
+    press(p, river, 'ArrowLeft');
+    expect(at()).toBe(name(n - 2));
+    expect(say.textContent).toMatch(new RegExp(`^${name(n - 2)}: `));
+    press(p, river, 'Home');
+    expect(at()).toBe(name(0));
+    press(p, river, 'ArrowLeft');
+    expect(at()).toBe(name(0));
+    press(p, river, 'PageDown');
+    expect(at()).toBe(name(Math.min(12, n - 1)));
+    press(p, river, 'End');
+    expect(at()).toBe(name(n - 1));
+    // The same words said again, past the last month, change by a space that no screen reader
+    // reads, so that they are read again: every press changes the text.
+    const words = `${noteOf(river).join('. ')}.`;
+    for (let k = 0; k < 2; k++) {
+      const before = say.textContent;
+      press(p, river, 'ArrowRight');
+      expect(at()).toBe(name(n - 1));
+      expect(say.textContent).not.toBe(before);
+      expect([words, `${words}\u00a0`]).toContain(say.textContent);
+    }
+    // Escape takes the note away, and is left to the page once there is none.
+    expect(press(p, river, 'Escape')).toBe(true);
+    expect(tip.hidden).toBe(true);
+    expect(river.querySelector<HTMLElement>('.cr-guide')!.hidden).toBe(true);
+    expect(press(p, river, 'Escape')).toBe(false);
+    // Home or End as the first key goes where it says.
+    press(p, river, 'Home');
+    expect(at()).toBe(name(0));
+    // The focus moving onto the note keeps it, and leaving the chart takes it away.
+    river.dispatchEvent(new p.window.FocusEvent('focusout', { bubbles: true, relatedTarget: tip }));
+    expect(tip.hidden).toBe(false);
+    river.dispatchEvent(new p.window.FocusEvent('focusout', { bubbles: true, relatedTarget: p.$('#cr-h') }));
+    expect(tip.hidden).toBe(true);
+  });
+
+  it('holds the note for a tap, moves it with a finger drawn across, and lets go at a tap elsewhere', async () => {
+    const p = await drawnPage();
+    const river = sized(p.$('.cr-river-box'), 700, 220);
+    const { n, name } = MONTHS;
+    const tip = river.querySelector<HTMLElement>('.cr-rtip')!;
+    const at = () => noteOf(river)[0]?.split(':')[0];
+    // A pointer that is not pressed, a pen held over the screen, shows nothing.
+    pointer(p, river, 'pointermove', 'pen', { x: 5, y: 100 });
+    expect(tip.hidden).toBe(true);
+    pointer(p, river, 'pointerdown', 'touch', { x: 5, y: 100 });
+    expect(at()).toBe(name(0));
+    pointer(p, river, 'pointermove', 'touch', { x: 699, y: 100 });
+    expect(at()).toBe(name(n - 1));
+    // The finger lifted, the note stays where it was lifted, and a tap on the note leaves it as it is.
+    pointer(p, river, 'pointerup', 'touch', { x: 699, y: 100 });
+    pointer(p, river, 'pointerout', 'touch', { x: 699, y: 100 }, null);
+    expect(at()).toBe(name(n - 1));
+    tap(p, tip, 'touch', { x: 5, y: 100 });
+    pointer(p, tip, 'pointerout', 'touch', { x: 5, y: 100 }, null);
+    expect(at()).toBe(name(n - 1));
+    // A finger that scrolls the page holds nothing: the browser takes the touch, and the note goes
+    // at once, before the pointer is said to leave.
+    pointer(p, river, 'pointerdown', 'touch', { x: 5, y: 100 });
+    expect(at()).toBe(name(0));
+    pointer(p, river, 'pointercancel', 'touch', { x: 5, y: 100 });
+    expect(tip.hidden).toBe(true);
+    pointer(p, river, 'pointerout', 'touch', { x: 5, y: 100 }, null);
+    expect(tip.hidden).toBe(true);
+    // Nor is the next finger drawn across taken for the one before.
+    pointer(p, river, 'pointermove', 'touch', { x: 699, y: 100 });
+    pointer(p, river, 'pointerup', 'touch', { x: 699, y: 100 });
+    expect(tip.hidden).toBe(true);
+    // A pen is a pointer like a finger.
+    tap(p, river, 'pen', { x: 5, y: 100 });
+    pointer(p, river, 'pointerout', 'pen', { x: 5, y: 100 }, null);
+    expect(at()).toBe(name(0));
+    // A tap elsewhere on the page takes it away.
+    pointer(p, p.$('#cr-h')!, 'pointerdown', 'touch');
+    expect(tip.hidden).toBe(true);
+  });
+
+  it('holds the note for a click, so that the mouse can go onto it across other months', async () => {
+    const p = await drawnPage();
+    const river = sized(p.$('.cr-river-box'), 700, 220);
+    const lines = sized(p.$('[data-read="rating-0"]'), 700, 240);
+    const { n, name } = MONTHS;
+    const tip = river.querySelector<HTMLElement>('.cr-rtip')!;
+    const at = () => noteOf(river)[0]?.split(':')[0];
+    pointer(p, river, 'pointermove', 'mouse', { x: 699, y: 100 });
+    // Any button but the first leaves it to follow the mouse.
+    pointer(p, river, 'pointerdown', 'mouse', { x: 699, y: 100 }, null, 2);
+    pointer(p, river, 'pointerup', 'mouse', { x: 699, y: 100 }, null, 2);
+    pointer(p, river, 'pointermove', 'mouse', { x: 1, y: 100 });
+    expect(at()).toBe(name(0));
+    tap(p, river, 'mouse', { x: 699, y: 100 });
+    expect(at()).toBe(name(n - 1));
+    // Held, it stays as the mouse crosses other months, and as it leaves the chart.
+    pointer(p, river, 'pointermove', 'mouse', { x: 350, y: 30 });
+    expect(at()).toBe(name(n - 1));
+    pointer(p, river, 'pointerout', 'mouse', { x: 350, y: 300 }, p.$('#cr-h'));
+    expect(at()).toBe(name(n - 1));
+    // A click on another month holds that one.
+    tap(p, river, 'mouse', { x: 1, y: 100 });
+    expect(at()).toBe(name(0));
+    // Pressed and drawn across, the note goes with the mouse, and is held where the button is let go.
+    pointer(p, river, 'pointerdown', 'mouse', { x: 1, y: 100 });
+    pointer(p, river, 'pointermove', 'mouse', { x: 699, y: 100 });
+    expect(at()).toBe(name(n - 1));
+    pointer(p, river, 'pointerup', 'mouse', { x: 699, y: 100 });
+    pointer(p, river, 'pointermove', 'mouse', { x: 350, y: 30 });
+    expect(at()).toBe(name(n - 1));
+    // Pressed and drawn off the chart, its note goes as it leaves, and nothing is held.
+    pointer(p, river, 'pointerdown', 'mouse', { x: 1, y: 100 });
+    pointer(p, river, 'pointerout', 'mouse', { x: 1, y: 300 }, p.$('#cr-h'));
+    expect(tip.hidden).toBe(true);
+    pointer(p, p.$('#cr-h')!, 'pointerup', 'mouse', { x: 1, y: 300 });
+    pointer(p, river, 'pointermove', 'mouse', { x: 699, y: 100 });
+    pointer(p, river, 'pointerout', 'mouse', { x: 699, y: 300 }, p.$('#cr-h'));
+    expect(tip.hidden).toBe(true);
+    // Over another chart, the mouse shows that chart's note in its place.
+    tap(p, river, 'mouse', { x: 1, y: 100 });
+    pointer(p, lines, 'pointermove', 'mouse', { x: 699, y: 100 });
+    expect(tip.hidden).toBe(true);
+    expect(noteOf(lines)[0]).toBe(`End of ${name(n - 1)}`);
+    // A click elsewhere on the page lets go of a held note.
+    tap(p, lines, 'mouse', { x: 699, y: 100 });
+    pointer(p, p.$('#cr-h')!, 'pointerdown', 'mouse');
+    expect(noteOf(lines)).toEqual([]);
+  });
+
+  it('comes back to where the keyboard was on a chart, and leaves a key with Alt, Control or Command alone', async () => {
+    const p = await drawnPage();
+    const river = sized(p.$('.cr-river-box'), 700, 220);
+    const lines = sized(p.$('[data-read="rating-0"]'), 700, 240);
+    const { n, name } = MONTHS;
+    const at = () => noteOf(river)[0]?.split(':')[0];
+    river.focus();
+    press(p, river, 'ArrowLeft');
+    press(p, river, 'ArrowLeft');
+    expect(at()).toBe(name(n - 2));
+    for (const mod of [{ altKey: true }, { ctrlKey: true }, { metaKey: true }])
+      for (const key of ['ArrowLeft', 'Home', 'PageUp']) expect(press(p, river, key, mod)).toBe(false);
+    expect(at()).toBe(name(n - 2));
+    // The focus leaves, and the note with it. Back on the chart, the first key shows the month the
+    // keyboard was on, and the next goes on from there.
+    river.dispatchEvent(new p.window.FocusEvent('focusout', { bubbles: true, relatedTarget: lines }));
+    expect(noteOf(river)).toEqual([]);
+    lines.focus();
+    press(p, lines, 'Home');
+    expect(noteOf(lines)[0]).toBe(`End of ${name(0)}`);
+    river.focus();
+    press(p, river, 'ArrowRight');
+    expect(at()).toBe(name(n - 2));
+    press(p, river, 'ArrowRight');
+    expect(at()).toBe(name(n - 1));
+    // So does Escape.
+    press(p, river, 'PageUp');
+    press(p, river, 'Escape');
+    expect(noteOf(river)).toEqual([]);
+    press(p, river, 'ArrowLeft');
+    expect(at()).toBe(name(Math.max(0, n - 13)));
+  });
+
+  it('reads out each class’s rating at the end of a month, one chart’s note at a time', async () => {
+    const p = await drawnPage();
+    const river = sized(p.$('.cr-river-box'), 700, 220);
+    const lines = sized(p.$('[data-read="rating-0"]'), 700, 240);
+    const { n, name } = MONTHS;
+    river.focus();
+    press(p, river, 'End');
+    expect(noteOf(river)).not.toEqual([]);
+    // The mouse over the rating chart: the river's note goes, and this one says the ratings the
+    // legend gives as each class's last.
+    pointer(p, lines, 'pointermove', 'mouse', { x: 699, y: 100 });
+    expect(noteOf(river)).toEqual([]);
+    const said = noteOf(lines);
+    expect(said[0]).toBe(`End of ${name(n - 1)}`);
+    const legend = [...p.doc.querySelectorAll('#cr-ratings .cr-legend span')].map((s) =>
+      (s.textContent ?? '').replace(/ last, peak .*$/, ''),
+    );
+    expect(legend.length).toBeGreaterThan(0);
+    expect(said.slice(1)).toEqual(legend);
+    pointer(p, lines, 'pointermove', 'mouse', { x: 1, y: 100 });
+    expect(noteOf(lines)[0]).toBe(`End of ${name(0)}`);
+    // The keyboard there goes on from the month the mouse showed, says the ratings in that chart's
+    // own live region, and leaves the river's.
+    const river1 = p.text('[data-say="river"]');
+    lines.focus();
+    press(p, lines, 'ArrowRight');
+    expect(noteOf(lines)[0]).toBe(`End of ${name(1)}`);
+    expect(p.text('[data-say="rating-0"]')).toBe(`${noteOf(lines).join('. ')}.`);
+    expect(p.text('[data-say="river"]')).toBe(river1);
+  });
+
+  it('reads out the hour under the pointer on the clock, lights its cell, and goes day to day with the keyboard', async () => {
+    const p = await drawnPage('?sample&pass=preview');
+    p.click(p.$('#cr-buy'));
+    await p.settle();
+    p.submitKey();
+    await p.settle();
+    const clock = sized(p.$('.cr-clock-box'), 320, 320);
+    const tip = clock.querySelector<HTMLElement>('.cr-rtip')!;
+    const hot = clock.querySelector('path.hot')!;
+    /** Each hour of the week as the table under the clock gives it: "Monday, 9 PM" and its games. */
+    const table = [...p.doc.querySelectorAll('#cr-week tbody td[title]')].map((td) => {
+      const [when, games] = td.getAttribute('title')!.split(': ');
+      return { when, games: Number(games.split(' ')[0].replace(/,/g, '')) };
+    });
+    expect(table).toHaveLength(168);
+    const most = Math.max(...table.map((t) => t.games));
+    const said = () => {
+      const [when, games] = noteOf(clock)[0].split(': ');
+      // "Mondays, 9 PM to 10 PM" is the table's "Monday, 9 PM".
+      return {
+        when: when.replace(/s, /, ', ').replace(/ to .*$/, ''),
+        games: Number(games.split(' ')[0].replace(/,/g, '')),
+      };
+    };
+    // The first key goes to the busiest hour, as the chart's label says, and lights its cell.
+    const start = Number(clock.dataset.start);
+    expect(table[start].games).toBe(most);
+    clock.focus();
+    expect(press(p, clock, 'ArrowRight')).toBe(true);
+    expect(said()).toEqual(table[start]);
+    expect(clock.getAttribute('aria-label')).toContain(noteOf(clock)[0]);
+    expect(hot.getAttribute('d')).toBe(cellPath(Math.floor(start / 24), start % 24));
+    expect(p.text('[data-say="clock"]')).toBe(`${noteOf(clock)[0]}.`);
+    // Right is the next hour, and down the same hour of the next day, except from Sunday.
+    press(p, clock, 'ArrowRight');
+    expect(said()).toEqual(table[Math.min(167, start + 1)]);
+    press(p, clock, 'Home');
+    expect(said()).toEqual(table[0]);
+    press(p, clock, 'ArrowUp');
+    expect(said()).toEqual(table[0]);
+    press(p, clock, 'ArrowDown');
+    expect(said()).toEqual(table[24]);
+    press(p, clock, 'End');
+    press(p, clock, 'ArrowDown');
+    expect(said()).toEqual(table[167]);
+    // The keyboard holds its note while the mouse is over the clock, until Escape.
+    pointer(p, clock, 'pointermove', 'mouse', { x: SIZE / 2, y: SIZE / 2 });
+    expect(said()).toEqual(table[167]);
+    press(p, clock, 'Escape');
+    expect(tip.hidden).toBe(true);
+    expect(hot.getAttribute('d')).toBe('');
+    // The mouse over a cell shows that cell, in a note above it in the lower half of the clock and
+    // below it in the upper half, so that the note never covers it.
+    const [mx, my] = cellMid(3, 12);
+    pointer(p, clock, 'pointermove', 'mouse', { x: mx, y: my });
+    expect(said()).toEqual(table[3 * 24 + 12]);
+    expect(hot.getAttribute('d')).toBe(cellPath(3, 12));
+    expect(parseFloat(tip.style.top) + 60).toBeLessThan(cellBox(3, 12)[1]);
+    const [ux, uy] = cellMid(5, 2);
+    pointer(p, clock, 'pointermove', 'mouse', { x: ux, y: uy });
+    expect(said()).toEqual(table[5 * 24 + 2]);
+    expect(parseFloat(tip.style.top)).toBeGreaterThan(cellBox(5, 2)[3]);
+    // At the side of the clock, where a cell is taller than it is wide, the note is still clear of it.
+    const [sx, sy] = cellMid(6, 6);
+    pointer(p, clock, 'pointermove', 'mouse', { x: sx, y: sy });
+    const [, top6, , bottom6] = cellBox(6, 6);
+    const y6 = parseFloat(tip.style.top);
+    expect(y6 + 60 < top6 || y6 > bottom6).toBe(true);
+    // In the middle, where no hour is, the mouse's note goes.
+    pointer(p, clock, 'pointermove', 'mouse', { x: SIZE / 2, y: SIZE / 2 });
+    expect(tip.hidden).toBe(true);
+    expect(hot.getAttribute('d')).toBe('');
+  });
+
+  it('shows a band’s name inside the river only where the river is wide enough for it', async () => {
+    const p = await drawnPage();
+    const names = () =>
+      [...p.doc.querySelectorAll<HTMLElement>('.cr-river-box .cr-in')].map((s) => ({
+        name: s.textContent,
+        w: Number(s.dataset.w),
+        shown: !s.hidden,
+      }));
+    // Each asks for a width of its own: some fit the box, 700 pixels wide, and some do not.
+    expect(names().length).toBeGreaterThan(1);
+    expect(names().some((n) => n.w <= 700)).toBe(true);
+    expect(names().some((n) => n.w > 700)).toBe(true);
+    for (const n of names()) expect(n.shown, n.name ?? '').toBe(n.w <= 700);
+    // The page narrower, fewer fit, and wider, they all do.
+    p.width = Math.min(...names().map((n) => n.w)) - 1;
+    p.resize();
+    expect(names().every((n) => !n.shown)).toBe(true);
+    p.width = Math.max(...names().map((n) => n.w));
+    p.resize();
+    expect(names().every((n) => n.shown)).toBe(true);
+  });
+
+  it('forgets its note when the section is drawn again, and starts from the latest month', async () => {
+    const p = await drawnPage();
+    let river = sized(p.$('.cr-river-box'), 700, 220);
+    river.focus();
+    press(p, river, 'Home');
+    expect(noteOf(river)).not.toEqual([]);
+    p.show({ id: 2, games: GAMES.slice(100) });
+    await p.settle();
+    river = sized(p.$('.cr-river-box'), 700, 220);
+    expect(noteOf(river)).toEqual([]);
+    press(p, river, 'ArrowRight');
+    const n = Number(river.dataset.n);
+    expect(noteOf(river)[0]).toMatch(new RegExp(`^${MONTHS.name(MONTHS.n - 1)}: `));
+    expect(n).toBeLessThanOrEqual(MONTHS.n);
+  });
+});
+
 describe('the lock', () => {
   it('is not there while payments are off: the free records, and no offer', async () => {
     const p = await drawnPage('?u=someone');
@@ -1306,12 +1748,21 @@ describe('the copy to keep', () => {
     await p.settle();
     p.click(p.$('#cr-dl'));
     // Unlocked in the preview while the pictures are made: the open part goes in a piece at a time.
+    // The line moves to the head of the full career, which comes once the free part above it has
+    // been brought up to date, a piece or two after the first.
     p.$<HTMLInputElement>('#cr-key-in')!.value = 'PREVIEW';
     p.submitKey();
     await new Promise((done) => setTimeout(done, 20));
     expect(saved).toEqual([]);
+    let pieces = 0;
+    while (!p.$('#cr-keep-msg') && (await p.step())) pieces++;
+    expect(pieces).toBeLessThan(4);
+    expect(saved).toEqual([]);
     expect(p.text('#cr-keep-msg')).toBe('Making the file…');
+    // The open part is not all in yet.
+    const partWay = p.box.getElementsByTagName('*').length;
     await p.settle();
+    expect(partWay).toBeLessThan(p.box.getElementsByTagName('*').length);
     await vi.waitFor(() => expect(saved).toHaveLength(1));
     const d = new JSDOM(saved[0].html).window.document;
     expect(d.querySelectorAll('.cr-wall .cr-rec')).toHaveLength(
@@ -2019,13 +2470,18 @@ describe('the pass, sold through Polar', () => {
     keep(sh, keptFor(refunded, NOW));
     sh.clock.now = NOW + RECHECK_MS + HOUR;
     sh.hold();
-    // Three games: the whole section goes into the page in the task that draws it, the terms of
-    // sale and all.
-    const p = await drawnPage('', { games: GAMES.slice(0, 3) }, sh.env());
+    // Three blitz games with no ratings, and so no chart of ratings and a river of one band: the
+    // whole section goes into the page in the task that draws it, the terms of sale and all, a
+    // piece of 150 elements at most.
+    const unrated = GAMES.filter((g) => g.k === 'blitz')
+      .slice(0, 3)
+      .map((g) => ({ ...g, ra: false, me: 0, op: 0 }));
+    const p = await drawnPage('', { games: unrated }, sh.env());
     expect(p.$('.cr-locked')).toBeNull();
     sh.release();
     await new Promise((done) => setTimeout(done, 0));
     expect(p.$('.cr-locked')).not.toBeNull();
+    expect(p.doc.querySelectorAll('#career *').length).toBeLessThanOrEqual(150);
     expect(p.$('#cr-key-msg')).not.toBeNull();
     expect(p.text('#cr-key-msg')).toBe('');
     await p.settle();

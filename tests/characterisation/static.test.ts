@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { describe, expect, it } from 'vitest';
 import { SITE_NAME } from '../../src/config/site.ts';
+import { CLASSES, OTHER } from '../../src/ui/career/river.ts';
 import { diagonal, iconHref, LOGO_COLOURS } from '../../src/ui/logo.ts';
 import { fillPage } from '../../tools/page.ts';
 import { LEGACY_SHA256, legacyHtml, sha256 } from '../support/legacy.ts';
@@ -32,6 +33,39 @@ const contrast = (one: string, two: string): number => {
   };
   const [hi, lo] = [light(one), light(two)].sort((a, b) => b - a);
   return (hi + 0.05) / (lo + 0.05);
+};
+/**
+ * How a colour looks with protanopia and with deuteranopia, at full strength, as a matrix on
+ * linear RGB: Machado, Oliveira and Fernandes (2009), as the dataviz validator has them.
+ */
+const PROTAN = [
+  [0.152286, 1.052583, -0.204868],
+  [0.114503, 0.786281, 0.099216],
+  [-0.003882, -0.048116, 1.051998],
+];
+const DEUTAN = [
+  [0.367322, 0.860646, -0.227968],
+  [0.280085, 0.672501, 0.047413],
+  [-0.01182, 0.04294, 0.968881],
+];
+/** How far apart two colours written #rrggbb are, in OKLab times 100, to normal sight or with `sight`. */
+const apart = (one: string, two: string, sight?: number[][]): number => {
+  const lab = (hex: string): number[] => {
+    let [r, g, b] = [1, 3, 5]
+      .map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+      .map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+    if (sight) [r, g, b] = sight.map(([x, y, z]) => Math.min(1, Math.max(0, x * r + y * g + z * b)));
+    const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+    const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+    const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+    return [
+      0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+      1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+      0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
+    ];
+  };
+  const [a, b] = [lab(one), lab(two)];
+  return 100 * Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 };
 describe('the frozen page', () => {
   it('is the page of commit 086c8f4, byte for byte', () => {
@@ -273,6 +307,90 @@ describe('the stylesheet', () => {
     }
   });
 
+  it('draws each time class in a colour of its own, 3:1 or more against the card, and every two apart, light and dark (WCAG 1.4.11)', () => {
+    // Every two, not only two that are neighbours in the river: the rating lines cross each other
+    // in any order. 15 apart to normal sight and 8 with protanopia or deuteranopia, which is what
+    // the dataviz validator asks of a palette for a chart.
+    const career = read('src/ui/career/career.css');
+    const classes = (block: string): Record<string, string> =>
+      Object.fromEntries([...block.matchAll(/--k-(\w+): (#[0-9a-f]{6});/g)].map((m) => [m[1], m[2]]));
+    const darkAt = career.indexOf('@media (prefers-color-scheme: dark)');
+    const sets = {
+      light: classes(/\n\.career \{([^{}]*)\}/.exec(career)![1]),
+      dark: classes(/\n {2}\.career \{([^{}]*)\}/.exec(career.slice(darkAt))![1]),
+    };
+    const names = [...CLASSES, OTHER];
+    for (const [scheme, k] of Object.entries(sets)) {
+      expect(Object.keys(k), scheme).toEqual(names);
+      const card = schemes[scheme as keyof typeof schemes].bg;
+      for (const name of names)
+        expect(contrast(k[name], card), `${scheme}: ${name}`).toBeGreaterThanOrEqual(3);
+      for (let i = 0; i < names.length; i++)
+        for (let j = i + 1; j < names.length; j++) {
+          const pair = `${scheme}: ${names[i]} and ${names[j]}`;
+          const [a, b] = [k[names[i]], k[names[j]]];
+          expect(apart(a, b), pair).toBeGreaterThanOrEqual(15);
+          expect(apart(a, b, PROTAN), `${pair}, protanopia`).toBeGreaterThanOrEqual(8);
+          expect(apart(a, b, DEUTAN), `${pair}, deuteranopia`).toBeGreaterThanOrEqual(8);
+        }
+    }
+    // And each class's rule takes its colour.
+    for (const name of names) expect(career).toContain(`\n.k-${name} {\n  --k: var(--k-${name});\n}`);
+  });
+
+  it('takes the ring of the focus away only where the keyboard did not bring the focus (WCAG 2.4.7)', () => {
+    // A rule that takes the ring away on :focus alone takes it away from the keyboard too, in the
+    // browsers that do not know :focus-visible (Chrome before 86, Safari before 15.4), where the
+    // site still runs. So it is written :focus:not(:focus-visible), which those browsers drop
+    // whole, or is for an element the keyboard cannot reach, listed here with why.
+    const career = read('src/ui/career/career.css');
+    const UNREACHED: Record<string, string> = {
+      '.cr-full-h:focus': 'the heading of the full career, which only the page focuses (tabindex -1)',
+    };
+    let rules = 0;
+    for (const sheet of [styles, career].map((css) => css.replace(/\/\*[\s\S]*?\*\//g, '')))
+      for (const m of sheet.matchAll(/(?<=^|[{}])\s*([^{}@]+)\{([^{}]*)\}/g)) {
+        if (!/(?:^|[;\s])outline:\s*(?:none|0)\b/.test(m[2])) continue;
+        rules++;
+        for (const selector of m[1].split(',').map((sel) => sel.trim()))
+          if (!UNREACHED[selector]) expect(selector).toMatch(/:focus:not\(:focus-visible\)$/);
+      }
+    expect(rules).toBeGreaterThan(0);
+    expect(read('src/ui/career/html.ts')).toContain('<h3 class="cr-full-h" id="cr-full-h" tabindex="-1">');
+  });
+
+  it('shows a name in the river once the river has run in under it, and moves it only where motion is welcome', () => {
+    const career = read('src/ui/career/career.css');
+    const motion = /\n@media \(prefers-reduced-motion: no-preference\) \{([\s\S]*?)\n\}/.exec(career)![1];
+    const run = /\n {2}\.cr-river,\n {2}\.cr-lines \{\n {4}animation: cr-run ([\d.]+)s [^;]+ both;/.exec(
+      motion,
+    )!;
+    const name = /\n {2}\.cr-in \{\n {4}animation: cr-name ([\d.]+)s ([\d.]+)s [\w-]+ both;/.exec(motion)!;
+    const [river, fade, wait] = [run[1], name[1], name[2]].map(Number);
+    // Unseen while it waits, which `both` holds it to, from no opacity, until the river has run
+    // more than half its time, and whole as the river ends.
+    expect(career).toMatch(/\n@keyframes cr-name \{\n {2}from \{\n {4}opacity: 0;\n {2}\}\n\}/);
+    expect(wait).toBeGreaterThan(river / 2);
+    expect(wait + fade).toBeCloseTo(river, 5);
+    // Nowhere else is a name moved.
+    expect(career.split('animation: cr-name')).toHaveLength(2);
+  });
+
+  it('lets a visitor zoom the page with two fingers over a chart that reads a finger drawn across it (WCAG 1.4.4)', () => {
+    // pan-y alone would keep the page from zooming there. A browser that does not know
+    // pinch-zoom (Firefox before 85) drops the second line and keeps the first, manipulation,
+    // which lets the page zoom there too. No rule of the section keeps the page from zooming.
+    const career = read('src/ui/career/career.css');
+    expect(career).toMatch(
+      /\n\.cr-read \{[^}]*touch-action: manipulation;\n {2}touch-action: pan-y pinch-zoom;/,
+    );
+    expect([...career.matchAll(/touch-action: ([\w -]+);/g)].map((m) => m[1]).sort()).toEqual([
+      'manipulation',
+      'manipulation',
+      'pan-y pinch-zoom',
+    ]);
+  });
+
   it('draws the edge of each box of the form that adds an account at 3:1 or more against the page, light and dark (WCAG 1.4.11)', () => {
     const rule = /\n\.add input:not\(\[type=file\]\),\.add select\{([^{}]*)\}/.exec(styles)![1];
     const edge = /(?:^|;)border:1px solid var\(--([\w-]+)\)/.exec(rule)![1];
@@ -289,20 +407,28 @@ describe('the stylesheet', () => {
   });
 
   it('moves only for a visitor who has not asked for less motion', () => {
-    // Every animation, written whole or a part at a time, in either stylesheet, is inside the one
-    // block that is for a visitor who has not asked for less, and every transition is switched off
-    // for one who has.
-    const career = read('src/ui/career/career.css').replace(/\/\*[\s\S]*?\*\//g, '');
-    expect(career).not.toMatch(/animation|@keyframes/);
-    const animations = [...styles.matchAll(/animation(?:-[a-z-]+)?\s*:/g)].map((m) => m.index);
-    expect(animations.length).toBeGreaterThan(0);
+    // Every animation, written whole or a part at a time, in either stylesheet, is inside a block
+    // that is for a visitor who has not asked for less, and every transition is switched off for
+    // one who has. The career section's stylesheet is written out over many lines, so it is read
+    // with its comments and its spaces taken out.
+    const career = read('src/ui/career/career.css')
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/\s*([{}:;,])\s*/g, '$1')
+      .replace(/\s+/g, ' ');
     const allowed = /@media \(prefers-reduced-motion:no-preference\)\{(?:[^{}]*\{[^{}]*\})*\}/g;
-    const spans = [...styles.matchAll(allowed)].map((m) => [m.index, m.index + m[0].length]);
-    for (const at of animations)
-      expect(
-        spans.some(([a, b]) => at > a && at < b),
-        `animation at ${at}`,
-      ).toBe(true);
+    for (const [name, css] of [
+      ['styles.css', styles],
+      ['career.css', career],
+    ]) {
+      const animations = [...css.matchAll(/animation(?:-[a-z-]+)?\s*:/g)].map((m) => m.index);
+      expect(animations.length, name).toBeGreaterThan(0);
+      const spans = [...css.matchAll(allowed)].map((m) => [m.index, m.index + m[0].length]);
+      for (const at of animations)
+        expect(
+          spans.some(([a, b]) => at > a && at < b),
+          `${name}: animation at ${at}`,
+        ).toBe(true);
+    }
     expect(styles).toContain('@media (prefers-reduced-motion:reduce){*{transition:none!important}}');
   });
 

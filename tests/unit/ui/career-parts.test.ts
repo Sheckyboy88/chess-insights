@@ -17,7 +17,8 @@ import {
   shades,
   streakChart,
   streakTable,
-  weekHtml,
+  weekEmpty,
+  weekTable,
   yearsHtml,
 } from '../../../src/ui/career/charts.ts';
 import {
@@ -403,15 +404,30 @@ describe('the calendar', () => {
 });
 
 describe('when you play', () => {
-  it('is a week of hours, with every count written for a screen reader', () => {
-    const h = weekHtml(C300);
-    expect([...h.matchAll(/<tr><th scope="row">/g)]).toHaveLength(7);
+  it('is a week of hours as a table, with every count written for a screen reader, and the totals', () => {
+    const h = weekTable(C300);
+    expect([...h.matchAll(/<tbody>.*<\/tbody>/g)].join('').match(/<tr><th scope="row">/g)).toHaveLength(7);
     expect([...h.matchAll(/<td class="q\d"/g)]).toHaveLength(168);
     const counted = [...h.matchAll(/<td [^>]*><span class="sr">([\d,]+)<\/span><\/td>/g)].reduce(
       (a, m) => a + +m[1].replace(',', ''),
       0,
     );
     expect(counted).toBe(C300.weekN);
+    // Each day's games at the end of its row, and each hour's along the bottom, which add up to them all.
+    const all = (row: string) =>
+      [...row.matchAll(/<td class="num all">([\d,]+)<\/td>/g)].map((m) => +m[1].replace(',', ''));
+    const days = h
+      .split('<tbody>')[1]
+      .split('</tbody>')[0]
+      .split('</tr>')
+      .filter(Boolean)
+      .map((row) => all(row)[0]);
+    expect(days).toHaveLength(7);
+    expect(days.reduce((a, b) => a + b, 0)).toBe(C300.weekN);
+    const foot = all(h.split('<tfoot>')[1]);
+    expect(foot).toHaveLength(25);
+    expect(foot.slice(0, 24).reduce((a, b) => a + b, 0)).toBe(C300.weekN);
+    expect(foot[24]).toBe(C300.weekN);
     expect(h).toContain(
       '<caption class="sr">Live games by the day of the week and the hour they began, in your time zone</caption>',
     );
@@ -419,11 +435,12 @@ describe('when you play', () => {
 
   it('says so when there are no live games, and names the busiest hour when there are', () => {
     const daily = career([record({ k: 'daily' })], [], UTC, null);
-    expect(weekHtml(daily)).toBe('<p class="empty">No live games in this selection.</p>');
+    expect(weekEmpty(daily)).toBe('<p class="empty">No live games in this selection.</p>');
+    expect(weekEmpty(C300)).toBe('');
     expect(busiestHour(daily)).toBe('');
     // Live games whose start times the archive does not give cannot be placed in an hour.
     const unknown = career([record({ k: 'blitz', s: 0 }), record({ k: 'daily' })], [], UTC, null);
-    expect(weekHtml(unknown)).toBe(
+    expect(weekEmpty(unknown)).toBe(
       '<p class="empty">No live game in this selection has a known start time.</p>',
     );
     // Monday 4 March 2024, 21:10 UTC.
@@ -1023,10 +1040,13 @@ describe('the section', () => {
     expect(sectionHtml(input({ mode: 'locked', preview: false, step: 'key' }))).not.toContain('value=');
   });
 
-  it('open shows every record the games have, the four cards, and says when it is the preview', () => {
+  it('open shows every record the games have, every card, and says when it is the preview', () => {
     const h = sectionHtml(input({ mode: 'open', preview: true }));
     expect(paidValues(h)).toEqual([...PAID]);
+    // The river and every rating are in the free part, before the paid part's four.
     expect([...h.matchAll(/<article class="card cr-card[^"]*" id="([\w-]+)"/g)].map((m) => m[1])).toEqual([
+      'cr-river',
+      'cr-ratings',
       'cr-streaks',
       'cr-years',
       'cr-cal',
@@ -1052,8 +1072,15 @@ describe('the section', () => {
   it('is written in parts: the free part, the paid part open and at each locked step, and the line at the bottom', () => {
     const free = parts({ c: C300, tz: UTC, paid: false, preview: false });
     expect(free.top).toMatch(
-      /^<header class="cr-head">.*<figure class="cr-pic">.*<ul class="cr-recs cr-free">.*<\/ul>$/,
+      /^<header class="cr-head">.*<figure class="cr-pic">.*<ul class="cr-recs cr-free">.*<\/ul><div class="grid cr-cards"><article class="card cr-card wide" id="cr-river">.*<article class="card cr-card wide" id="cr-ratings">.*<\/article><\/div>$/,
     );
+    // What the charts read out, for the free part's two, and for the clock once the paid part is written.
+    expect(Object.keys(free.reads)).toEqual(['river', 'rating-0']);
+    expect(Object.keys(parts({ c: C300, tz: UTC, paid: true, preview: true }).reads)).toEqual([
+      'river',
+      'rating-0',
+      'clock',
+    ]);
     expect(free.about).toMatch(/^<p class="cr-about">.*<\/p>$/);
     // Without payments and without the preview, the paid part is not written at all.
     expect([free.open, free.offer, free.key]).toEqual(['', '', '']);

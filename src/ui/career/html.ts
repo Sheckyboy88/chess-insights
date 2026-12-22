@@ -14,9 +14,13 @@ import {
   ratingLine,
   resultBar,
   streakTable,
-  weekHtml,
+  weekEmpty,
+  weekTable,
   yearsHtml,
 } from './charts.ts';
+import { clockHtml } from './clock.ts';
+import { ratingsHtml } from './ratings.ts';
+import { flowOf, riverHtml } from './river.ts';
 import {
   compose,
   HAVE,
@@ -314,6 +318,11 @@ export interface Parts extends SectionParts {
   key: string;
   /** The line at the bottom. */
   about: string;
+  /**
+   * What the charts that answer the pointer and the keyboard say of each place, by the `data-read`
+   * of their box: the months of the river and of every rating, and the hours of the clock.
+   */
+  reads: Record<string, string[]>;
 }
 
 export interface PartsInput {
@@ -361,6 +370,7 @@ export function parts(x: PartsInput): Parts {
       offer: '',
       key: '',
       about: '',
+      reads: {},
     };
   const t = tiles(c, x.tz);
   const first = c.games[0];
@@ -378,14 +388,35 @@ export function parts(x: PartsInput): Parts {
   const free = `<ul class="cr-recs cr-free">${FREE.map((k) => tileHtml(t.get(k)!, pressed, 3)).join('')}</ul>`;
   const about = `<p class="cr-about">Records follow the filters above. Dates and hours are in your time zone. ${whose(c, x.sample)}</p>`;
   const sold = !!(import.meta.env.VITE_SELLS && x.sold);
+  // The month by month river and every rating are free, and share their months.
+  const reads: Record<string, string[]> = {};
+  const fl = flowOf(c, x.tz);
+  const river = riverHtml(fl);
+  const rated = ratingsHtml(c, x.tz, fl);
+  let charts = '';
+  if (river) {
+    reads.river = river.reads;
+    charts += card('cr-river', true, 3, 'Month by month', river.desc, river.html);
+  }
+  if (rated) {
+    Object.assign(reads, rated.reads);
+    charts += card('cr-ratings', true, 3, 'Every rating', rated.desc, rated.html);
+  }
+  const clock = x.paid ? clockHtml(c) : null;
+  if (clock) reads.clock = clock.reads;
   return {
-    top: head + picture + free,
-    open: x.paid ? openHtml(x, t, pressed, sold) : '',
+    top: head + picture + free + (charts ? `<div class="grid cr-cards">${charts}</div>` : ''),
+    open: x.paid ? openHtml(x, t, pressed, sold, clock ? clock.html : '') : '',
     offer: x.paid ? lockedHtml(x, t, 'offer', sold) : '',
     key: x.paid ? lockedHtml(x, t, 'key', sold) : '',
     about,
+    reads,
   };
 }
+
+/** A card of charts. `level` is its heading's: 3 under the section's heading, 4 under "The full career". */
+const card = (id: string, wide: boolean, level: 3 | 4, title: string, desc: string, inner: string): string =>
+  `<article class="card cr-card${wide ? ' wide' : ''}" id="${id}"><h${level}>${title}</h${level}><p class="desc">${desc}</p>${inner}</article>`;
 
 export interface SectionInput {
   c: Career;
@@ -408,7 +439,13 @@ export interface SectionInput {
 export const sectionHtml = (x: SectionInput): string =>
   compose(parts({ ...x, paid: x.mode !== 'off' }), x.mode, x.step, x.kept, x.offer, x.keep);
 
-function openHtml(x: PartsInput, t: Map<string, Tile>, pressed: string, sold: boolean): string {
+function openHtml(
+  x: PartsInput,
+  t: Map<string, Tile>,
+  pressed: string,
+  sold: boolean,
+  clock: string,
+): string {
   const { c } = x;
   // A report that is sold says how it was unlocked, which the view knows (`KEPT_AT` in pass.ts).
   // The button that downloads it follows (`KEEP_AT`): the first thing a buyer may want of it.
@@ -424,12 +461,11 @@ function openHtml(x: PartsInput, t: Map<string, Tile>, pressed: string, sold: bo
   const losses = c.runs.loss.reduce((s, n, len) => (len >= 2 ? s + n : s), 0);
   const top = [...c.years].sort((p, q) => q.a.n - p.a.n)[0];
   const hour = busiestHour(c);
-  const card = (id: string, wide: boolean, title: string, desc: string, inner: string): string =>
-    `<article class="card cr-card${wide ? ' wide' : ''}" id="${id}"><h4>${title}</h4><p class="desc">${desc}</p>${inner}</article>`;
   const cards =
     card(
       'cr-streaks',
       false,
+      4,
       'Every streak',
       `${count(wins, 'run')} of two or more wins in a row, and ${count(losses, 'run')} of two or more losses.`,
       `<div class="cr-legend"><span><i class="w"></i>Runs of wins</span><span><i class="l"></i>Runs of losses</span></div><div class="chart" id="cr-streaks-box"></div>${streakTable(c)}`,
@@ -437,6 +473,7 @@ function openHtml(x: PartsInput, t: Map<string, Tile>, pressed: string, sold: bo
     card(
       'cr-years',
       false,
+      4,
       'Year by year',
       top ? `The busiest year was ${top.y}: ${count(top.a.n, 'game')} on ${count(top.days, 'day')}.` : '',
       `<div class="scroll">${yearsHtml(c)}</div>`,
@@ -444,6 +481,7 @@ function openHtml(x: PartsInput, t: Map<string, Tile>, pressed: string, sold: bo
     card(
       'cr-cal',
       true,
+      4,
       'Every day played',
       `${count(c.days.size, 'day')} with at least one game.`,
       calendarHtml(c),
@@ -451,11 +489,13 @@ function openHtml(x: PartsInput, t: Map<string, Tile>, pressed: string, sold: bo
     card(
       'cr-week',
       true,
+      4,
       'When you play',
       hour
         ? `Live games by the hour they began. The busiest hour of the week: ${hour}.`
         : 'Live games by the hour they began.',
-      weekHtml(c),
+      weekEmpty(c) ||
+        `${clock}<details class="cr-table"><summary>Every hour of the week, as a table</summary>${weekTable(c)}</details>`,
     );
   return `<section class="cr-full" aria-labelledby="cr-full-h"><h3 class="cr-full-h" id="cr-full-h" tabindex="-1">The full career</h3>${banner}${KEEP_AT}${wall}<div class="grid cr-cards">${cards}</div></section>`;
 }
@@ -477,7 +517,7 @@ function lockedHtml(x: PartsInput, t: Map<string, Tile>, step: 'offer' | 'key', 
     .slice(0, 2)
     .map((k) => NAMES[k].toLowerCase())
     .join(' and ');
-  const what = `<ul class="cr-pass-list"><li>${count(held.length, 'more record')}, such as your ${some}</li><li>Every winning and losing streak in one chart</li><li>A calendar of every day played</li><li>Year by year: games, results and peak rating</li><li>When you play, by day and hour</li></ul>`;
+  const what = `<ul class="cr-pass-list"><li>${count(held.length, 'more record')}, such as your ${some}</li><li>Every winning and losing streak in one chart</li><li>A calendar of every day played</li><li>Year by year: games, results and peak rating</li><li>A clock of when you play, by day and hour</li></ul>`;
   const body =
     import.meta.env.VITE_SELLS && sold
       ? SOLD_AT

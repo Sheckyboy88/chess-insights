@@ -130,26 +130,38 @@ function calendarTable(c: Career): string {
 
 // ---------- when the games were played ----------
 
-/** Live games by day of the week and hour they began, as a table whose cells are shaded. */
-export function weekHtml(c: Career): string {
-  if (!c.weekN)
-    return c.games.some((g) => g.k !== 'daily')
-      ? '<p class="empty">No live game in this selection has a known start time.</p>'
-      : '<p class="empty">No live games in this selection.</p>';
+/** What "When you play" says in place of the clock when no live game can be placed in an hour, or ''. */
+export function weekEmpty(c: Career): string {
+  if (c.weekN) return '';
+  return c.games.some((g) => g.k !== 'daily')
+    ? '<p class="empty">No live game in this selection has a known start time.</p>'
+    : '<p class="empty">No live games in this selection.</p>';
+}
+
+/** Live games by day of the week and hour they began, as a table whose cells are shaded: the clock's table. */
+export function weekTable(c: Career): string {
   const cuts = shades(c.week);
   const head = Array.from(
     { length: 24 },
     (_, h) =>
       `<th scope="col">${h % 6 === 0 ? `<span aria-hidden="true">${hourTxt(h)}</span>` : ''}<span class="sr">${hourTxt(h)}</span></th>`,
   ).join('');
+  const byHour = new Array<number>(24).fill(0);
   const rows = WEEKDAYS.map((day, w) => {
+    let all = 0;
     const cells = Array.from({ length: 24 }, (_, h) => {
       const n = c.week[w * 24 + h];
+      all += n;
+      byHour[h] += n;
       return `<td class="q${shade(n, cuts)}" title="${day}, ${hourTxt(h)}: ${count(n, 'game')}"><span class="sr">${N(n)}</span></td>`;
     }).join('');
-    return `<tr><th scope="row"><span aria-hidden="true">${day.slice(0, 3)}</span><span class="sr">${day}</span></th>${cells}</tr>`;
+    return `<tr><th scope="row"><span aria-hidden="true">${day.slice(0, 3)}</span><span class="sr">${day}</span></th>${cells}<td class="num all">${N(all)}</td></tr>`;
   }).join('');
-  return `${legendShades(cuts, 'Games begun in that hour')}<div class="scroll"><table class="cr-week"><caption class="sr">Live games by the day of the week and the hour they began, in your time zone</caption><thead><tr><td></td>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
+  // Each hour's games over the week, and each day's over its hours.
+  const foot = `<tfoot><tr><th scope="row"><span aria-hidden="true">All</span><span class="sr">Every day</span></th>${byHour
+    .map((n) => `<td class="num all">${N(n)}</td>`)
+    .join('')}<td class="num all">${N(c.weekN)}</td></tr></tfoot>`;
+  return `<div class="scroll"><table class="cr-week"><caption class="sr">Live games by the day of the week and the hour they began, in your time zone</caption><thead><tr><td></td>${head}<th scope="col" class="all">All<span class="sr"> hours</span></th></tr></thead><tbody>${rows}</tbody>${foot}</table></div>`;
 }
 
 /** The busiest hour of the week, in words, or ''. */

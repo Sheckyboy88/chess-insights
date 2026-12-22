@@ -157,6 +157,9 @@ function clean(root: Element, pictures: Pictures | null): void {
     '[hidden], script, canvas, button, select, input, textarea, form, label, #add, #filters, #who .acts, #not-kept, .cr-keep, .cr-kept, .cr-preview, .cr-locked, #cr-tip, #cr-hl, #cr-say',
   ))
     el.remove();
+  // A band's name in the river is shown where it fits at the page's width and in its font, which
+  // a file opened elsewhere may not have: the legend above the river names the bands.
+  for (const el of all('.cr-in')) el.remove();
   for (const el of all('*')) {
     for (const a of Array.from(el.attributes)) {
       const n = a.name;

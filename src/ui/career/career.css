@@ -3,7 +3,13 @@
    report has shared since the new look of 21 December 2026 (--win, --draw and --loss), and a test
    holds the two to the same colours. Each is at least 3:1 against the picture's background and
    the page's, and a win and a loss stay apart in simulations of protanopia and deuteranopia, in
-   light and in dark. */
+   light and in dark.
+   Each time class has a colour of its own (--k-*), fastest first, and a game of none a grey.
+   Each is 3:1 or more against the card, and every two of them, not only neighbours, are 15 or
+   more apart (ΔE in OKLab, times 100) to normal sight and 8 or more in simulations of protanopia
+   and deuteranopia, in light and in dark: chosen with the dataviz validator, and held by a test
+   (tests/characterisation/static.test.ts). Each band and line is also named, in the legend and in
+   the chart or beside it. */
 .career {
   --cw: #036639;
   --cd: #858b9c;
@@ -14,6 +20,13 @@
   --q3: #338ced;
   --q4: #1b64be;
   --q5: #0e3d7e;
+  --k-ultrabullet: #019dda;
+  --k-bullet: #cb8200;
+  --k-blitz: #5068ff;
+  --k-rapid: #007952;
+  --k-classical: #f92fba;
+  --k-daily: #8c15d3;
+  --k-other: #81758d;
   padding: 34px 0 30px;
   border-bottom: 1px solid var(--line);
 }
@@ -27,6 +40,13 @@
     --q3: #338ced;
     --q4: #84b9f3;
     --q5: #cce3fd;
+    --k-ultrabullet: #02a9ea;
+    --k-bullet: #cc8205;
+    --k-blitz: #3b4fff;
+    --k-rapid: #13a46d;
+    --k-classical: #fb41c0;
+    --k-daily: #9632ca;
+    --k-other: #736f7f;
   }
 }
 .career[hidden] {
@@ -505,11 +525,13 @@
   fill: var(--q5);
   stroke: var(--q5);
 }
+/* The table of the week is wide enough for each hour's games, written under it: narrower screens
+   scroll the table. */
 .cr-week {
   border-collapse: separate;
   border-spacing: 2px;
   width: 100%;
-  min-width: 280px;
+  min-width: 760px;
   table-layout: fixed;
   font-size: 12px;
 }
@@ -539,6 +561,24 @@
   height: 20px;
   border-radius: 3px;
 }
+.cr-week .all {
+  width: 46px;
+  text-align: right;
+  font-size: 11px;
+  color: var(--mute);
+  padding: 0 0 0 4px;
+}
+.cr-week tfoot th {
+  padding: 4px 6px 0 0;
+  text-align: right;
+}
+.cr-week tfoot td {
+  height: auto;
+  padding-top: 4px;
+  font-size: 10px;
+  text-align: center;
+  color: var(--mute);
+}
 .cr-table {
   margin-top: 12px;
   font-size: 14px;
@@ -558,6 +598,419 @@
   color: var(--mute);
 }
 
+/* the charts of months and hours, which answer the pointer and the keyboard (readout.ts) */
+.k-ultrabullet {
+  --k: var(--k-ultrabullet);
+}
+.k-bullet {
+  --k: var(--k-bullet);
+}
+.k-blitz {
+  --k: var(--k-blitz);
+}
+.k-rapid {
+  --k: var(--k-rapid);
+}
+.k-classical {
+  --k: var(--k-classical);
+}
+.k-daily {
+  --k: var(--k-daily);
+}
+.k-other {
+  --k: var(--k-other);
+}
+.cr-ks i {
+  background: var(--k);
+}
+.cr-ks i.ln {
+  height: 3px;
+  width: 14px;
+  border-radius: 2px;
+  vertical-align: 3px;
+}
+/* A finger drawn across a chart reads its months, and the page still scrolls up and down and
+   zooms. A browser that does not know pinch-zoom (Firefox before 85, Chrome before 56) keeps the
+   first line, so that the page zooms there too: a finger drawn across a chart is then the
+   browser's, and reads nothing, and a tap still reads a month. */
+.cr-read {
+  position: relative;
+  touch-action: manipulation;
+  touch-action: pan-y pinch-zoom;
+  -webkit-tap-highlight-color: transparent;
+}
+.cr-read:focus {
+  outline: 3px solid var(--focus);
+  outline-offset: 6px;
+  border-radius: 4px;
+}
+/* A click puts the focus on a chart too, and the ring is for the keyboard. A browser that does not
+   know :focus-visible drops this rule whole, and rings the chart however the focus came. */
+.cr-read:focus:not(:focus-visible) {
+  outline: none;
+}
+.cr-river,
+.cr-lines {
+  display: block;
+  width: 100%;
+  overflow: visible;
+}
+.cr-river {
+  height: 220px;
+}
+.cr-lines {
+  height: 240px;
+}
+/* Room above the top line of the scale for its number. */
+.cr-lines-box {
+  margin-top: 16px;
+}
+/* A gap of the card's colour, 2 pixels wide, between two bands. */
+.cr-river path {
+  fill: var(--k);
+  stroke: var(--bg);
+  stroke-width: 2px;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+/* A band's name, in a pill of the card's colour inside the band, which the page shows where the
+   river is wide enough for it to fit (`nameAt` in river.ts). */
+.cr-in {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  padding: 1px 6px;
+  border-radius: 9px;
+  background: var(--bg);
+  color: var(--ink);
+  font:
+    600 12px/16px Inter,
+    sans-serif;
+  white-space: nowrap;
+  pointer-events: none;
+}
+/* Months run across the box, and a gutter on its right holds the scale beside the river and the
+   names at the ends of the lines. The section's worker sets its width on each chart and on its
+   years, the same for the river and every rating, so that their months line up (`gutterOf`). */
+.cr-scale {
+  position: absolute;
+  left: 100%;
+  bottom: 0;
+  margin-left: 12px;
+  min-height: 2px;
+  border-left: 2px solid var(--mute);
+  padding-left: 6px;
+  display: flex;
+  align-items: center;
+}
+.cr-scale::before,
+.cr-scale::after {
+  content: '';
+  position: absolute;
+  left: -5px;
+  width: 8px;
+  border-top: 2px solid var(--mute);
+}
+.cr-scale::before {
+  top: 0;
+}
+.cr-scale::after {
+  bottom: -2px;
+}
+.cr-scale b {
+  font:
+    500 11px/1.25 Inter,
+    sans-serif;
+  color: var(--mute);
+  max-width: 44px;
+}
+.cr-lines .grid line {
+  stroke: var(--line);
+  stroke-width: 1px;
+  vector-effect: non-scaling-stroke;
+}
+.cr-lines path {
+  fill: none;
+  stroke: var(--k);
+  stroke-width: 2px;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+.cr-lines path.held {
+  stroke-dasharray: 1 5;
+  stroke-linecap: round;
+}
+/* The scale's numbers sit on their lines, inside the chart, ringed in the card's colour, a pixel
+   all round and softer beyond, so that a line passing under one leaves it readable and is still
+   seen round it. */
+.cr-ticks span {
+  position: absolute;
+  left: 0;
+  transform: translateY(-100%);
+  padding-bottom: 1px;
+  font-size: 11px;
+  color: var(--mute);
+  text-shadow:
+    -1px -1px 0 var(--bg),
+    0 -1px 0 var(--bg),
+    1px -1px 0 var(--bg),
+    -1px 0 0 var(--bg),
+    1px 0 0 var(--bg),
+    -1px 1px 0 var(--bg),
+    0 1px 0 var(--bg),
+    1px 1px 0 var(--bg),
+    0 0 4px var(--bg);
+}
+.cr-dot {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  margin: -5px 0 0 -5px;
+  border-radius: 50%;
+  background: var(--k);
+  box-shadow: 0 0 0 2px var(--bg);
+}
+/* The number beside the peak the records name. On a phone the legend gives each peak, and the
+   chart only marks it (the query for phones, below). */
+.cr-peak {
+  position: absolute;
+  transform: translate(10px, -50%);
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--bg);
+  font:
+    600 12px Inter,
+    sans-serif;
+  white-space: nowrap;
+}
+.cr-peak.left {
+  transform: translate(calc(-100% - 10px), -50%);
+}
+.cr-peak.below {
+  transform: translate(10px, 6px);
+}
+.cr-peak.left.below {
+  transform: translate(calc(-100% - 10px), 6px);
+}
+.cr-end {
+  position: absolute;
+  left: 100%;
+  margin-left: 10px;
+  transform: translateY(-50%);
+  font:
+    600 12px Inter,
+    sans-serif;
+  white-space: nowrap;
+}
+.cr-guide {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-left: 1px solid var(--ink);
+  pointer-events: none;
+}
+.cr-guide[hidden] {
+  display: none;
+}
+.cr-rtip {
+  transform: none;
+  top: 4px;
+}
+.cr-rtip::before {
+  content: none;
+}
+.cr-years-axis {
+  position: relative;
+  height: 20px;
+  font-size: 11px;
+  color: var(--mute);
+}
+.cr-years-axis span {
+  position: absolute;
+  top: 0;
+  padding: 4px 0 0 4px;
+  border-left: 1px solid var(--line);
+}
+.cr-site {
+  font:
+    600 15px Inter,
+    sans-serif;
+  margin: 18px 0 8px;
+}
+/* When you play: the clock, and beside it the games of each day and of each hour. */
+.cr-when {
+  display: grid;
+  grid-template-columns: minmax(0, 460px) minmax(0, 1fr);
+  gap: 20px 40px;
+  align-items: center;
+}
+.cr-clock-box {
+  max-width: 440px;
+  margin: 6px auto 0;
+}
+.cr-margins h5 {
+  font:
+    600 14px Inter,
+    sans-serif;
+  margin: 0 0 10px;
+}
+.cr-margins h5 + .cr-vbars {
+  margin-top: 4px;
+}
+.cr-hbars {
+  list-style: none;
+  margin: 0 0 26px;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.cr-hbars li {
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr) 56px;
+  align-items: center;
+  font-size: 13px;
+}
+.cr-hbars li > span[aria-hidden] {
+  color: var(--mute);
+}
+.cr-hbars .t {
+  display: block;
+}
+.cr-hbars i {
+  display: block;
+  height: 12px;
+  min-width: 2px;
+  border-radius: 0 4px 4px 0;
+  background: var(--q4);
+}
+.cr-hbars b {
+  font-weight: 500;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.cr-vbars {
+  display: flex;
+  align-items: flex-end;
+  height: 90px;
+  border-bottom: 1px solid var(--line);
+}
+.cr-vbars i {
+  flex: 1 1 0;
+  min-height: 0;
+  border-radius: 3px 3px 0 0;
+  background: var(--q4);
+}
+/* A gap between two bars. Not gap, which a flex box takes only from Chrome 84 and Safari 14.1. */
+.cr-vbars i + i {
+  margin-left: 2px;
+}
+.cr-vbars-x {
+  display: flex;
+  font-size: 11px;
+  color: var(--mute);
+  margin-top: 4px;
+}
+.cr-vbars-x span {
+  flex: 1 1 0;
+}
+.cr-margins .cr-k {
+  margin: 10px 0 0;
+}
+@media (max-width: 860px) {
+  .cr-when {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.cr-clock {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+.cr-clock .q0 {
+  fill: var(--q0);
+}
+.cr-clock .q1 {
+  fill: var(--q1);
+}
+.cr-clock .q2 {
+  fill: var(--q2);
+}
+.cr-clock .q3 {
+  fill: var(--q3);
+}
+.cr-clock .q4 {
+  fill: var(--q4);
+}
+.cr-clock .q5 {
+  fill: var(--q5);
+}
+.cr-clock .hot {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 2px;
+}
+.cr-clock .tick {
+  stroke: var(--mute);
+  stroke-width: 1px;
+}
+.cr-clock text {
+  fill: var(--mute);
+  font:
+    500 11px Inter,
+    sans-serif;
+}
+.cr-clock text.day {
+  font-size: 9px;
+  font-weight: 600;
+}
+.cr-clock text.n {
+  fill: var(--ink);
+  font:
+    700 22px 'Space Grotesk',
+    Inter,
+    sans-serif;
+}
+.cr-clock text.u {
+  font-size: 9px;
+}
+/* The river and the lines run in from the first month to the last, and the clock turns into
+   place, once each, for a visitor whose system does not ask for less motion. The names in the
+   river's bands wait for the river to run in under them, and come as it ends. */
+@media (prefers-reduced-motion: no-preference) {
+  .cr-river,
+  .cr-lines {
+    animation: cr-run 1.3s cubic-bezier(0.3, 0.7, 0.2, 1) both;
+  }
+  .cr-in {
+    animation: cr-name 0.5s 0.8s ease-out both;
+  }
+  .cr-clock .cells {
+    transform-origin: 50% 50%;
+    animation: cr-turn 0.9s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
+}
+@keyframes cr-run {
+  from {
+    -webkit-clip-path: inset(-12px 100% -12px 0);
+    clip-path: inset(-12px 100% -12px 0);
+  }
+  to {
+    -webkit-clip-path: inset(-12px 0 -12px 0);
+    clip-path: inset(-12px 0 -12px 0);
+  }
+}
+@keyframes cr-name {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes cr-turn {
+  from {
+    opacity: 0;
+    transform: rotate(-30deg) scale(0.94);
+  }
+}
+
 /* the locked part */
 .cr-lock-in {
   margin-top: 14px;
@@ -575,15 +1028,16 @@
   justify-items: start;
 }
 /* The cards' titles and the offer's sit under "The full career", an h3, so they are h4s. They
-   look like the report's h3s. */
-.card.cr-card > h4,
+   look like the report's h3s. A site's name over its ratings is an h4 too, under the free card's
+   h3, and keeps the look of a heading inside a card (.cr-site). */
+.card.cr-card > h4:not(.cr-site),
 .cr-pass h4 {
   font-family: 'Space Grotesk', Inter, system-ui, sans-serif;
   line-height: 1.1;
   margin: 0;
   font-weight: 700;
 }
-.card.cr-card > h4 {
+.card.cr-card > h4:not(.cr-site) {
   font-size: 21px;
   margin-bottom: 6px;
 }
@@ -785,5 +1239,14 @@
   }
   .cr-cal-m span:nth-child(even) {
     display: none;
+  }
+  .cr-peak {
+    display: none;
+  }
+  .cr-river {
+    height: 170px;
+  }
+  .cr-lines {
+    height: 200px;
   }
 }
