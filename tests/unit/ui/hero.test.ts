@@ -159,15 +159,20 @@ describe('the logo', () => {
 });
 
 describe('the picture in the hero', () => {
-  it('is the same made-up career for every visitor: wins, draws and losses, getting a little better', () => {
-    const one = madeUpCareer(600);
-    expect(madeUpCareer(600)).toEqual(one);
+  it('is the same made-up career for every visitor: wins, draws and losses, getting better as it goes', () => {
+    const one = madeUpCareer(GAMES);
+    expect(madeUpCareer(GAMES)).toEqual(one);
     expect(new Set(one)).toEqual(new Set([0, 0.5, 1]));
-    const score = (part: number[]): number => part.reduce((a, b) => a + b, 0) / part.length;
-    expect(score(one.slice(400))).toBeGreaterThan(score(one.slice(0, 200)));
     const draws = one.filter((r) => r === 0.5).length;
     expect(draws).toBeGreaterThan(10);
-    expect(draws).toBeLessThan(80);
+    expect(draws).toBeLessThan(60);
+    // Each third of the career on show scores more than the one before.
+    const third = GAMES / 3;
+    const [first, second, last] = [0, 1, 2].map((i) =>
+      one.slice(i * third, (i + 1) * third).reduce((a, b) => a + b, 0),
+    );
+    expect(second).toBeGreaterThan(first);
+    expect(last).toBeGreaterThan(second);
   });
 
   /** The picture is a chessboard and a line of 18 of its squares, 25 games in each. */
@@ -287,22 +292,14 @@ describe('the picture in the hero', () => {
     }
   });
 
-  /** A canvas and a window that record what is drawn and what is asked of them. */
-  function fakes(reduce: boolean, width = SIZE) {
-    /** What was filled: its colour, how strongly, and its corners. */
+  /** A canvas in a box 400 wide, and a window, that record what is drawn and what is asked of them. */
+  function fakes(reduce: boolean, stylesheet = true) {
+    /** What is on the canvas: each thing's colour, how strongly it was filled, and its corners. */
     const drawn: { colour: string; strength: number; corners: number[][] }[] = [];
     const frames: ((t: number) => void)[] = [];
     const resizes: (() => void)[] = [];
-    /** Each scale the canvas was set to: the page's pixels to the screen's. */
-    const scales: number[][] = [];
     let path: number[][] = [];
     const ctx = {
-      setTransform(...m: number[]) {
-        scales.push(m);
-      },
-      clearRect() {
-        drawn.length = 0;
-      },
       beginPath() {
         path = [];
       },
@@ -315,21 +312,30 @@ describe('the picture in the hero', () => {
       fillStyle: '',
       globalAlpha: 1,
     };
-    const said = new Map<string, string>();
     /** The classes given to the figure the canvas is in. */
     const figure: string[] = [];
+    const box = { width: SIZE };
+    let pixels = 0;
     const canvas = {
       parentElement: { classList: { add: (name: string) => figure.push(name) } },
-      width: 0,
+      get width() {
+        return pixels;
+      },
+      // As in a browser, a canvas given a size is cleared.
+      set width(to: number) {
+        pixels = to;
+        drawn.length = 0;
+      },
       height: 0,
       getContext: () => ctx,
-      getBoundingClientRect: () => ({ width }),
-      setAttribute: (name: string, value: string) => said.set(name, value),
+      getBoundingClientRect: () => box,
     };
     const win = {
       devicePixelRatio: 2,
       matchMedia: (q: string) => ({ matches: reduce && q === '(prefers-reduced-motion: reduce)' }),
-      getComputedStyle: () => ({ getPropertyValue: (name: string) => `var(${name})` }),
+      getComputedStyle: () => ({
+        getPropertyValue: (name: string) => (stylesheet ? ` var(${name})` : ''),
+      }),
       requestAnimationFrame: (f: (t: number) => void) => frames.push(f),
       addEventListener: (type: string, f: () => void) => {
         if (type === 'resize') resizes.push(f);
@@ -339,50 +345,43 @@ describe('the picture in the hero', () => {
       drawn,
       frames,
       resizes,
-      scales,
       canvas,
-      said,
       figure,
-      setWidth(w: number) {
-        width = w;
-      },
+      box,
+      win,
       draw: () => drawHeroArt(canvas as unknown as HTMLCanvasElement, win as unknown as Window),
     };
   }
 
+  /** What the tests above read, `pixels` wide, with the games in gold and the board in its blue. */
+  const whole = (pixels: number) =>
+    longDiagonal(career, pixels).map(({ corners, game, strength }) => ({
+      colour: game ? 'var(--gold)' : 'var(--board)',
+      strength,
+      corners,
+    }));
+
   it('is drawn whole at once, with nothing moving, for a visitor who asks for less motion', () => {
     const f = fakes(true);
     f.draw();
-    // What the tests above read, with the games in gold and the board in its blue.
-    expect(f.drawn).toEqual(
-      picture.map(({ corners, game, strength }) => ({
-        colour: game ? 'var(--gold)' : 'var(--board)',
-        strength,
-        corners,
-      })),
-    );
+    // A box 400 wide on a screen of two pixels to one is 800 pixels, and the picture fills them.
+    expect([f.canvas.width, f.canvas.height]).toEqual([800, 800]);
+    expect(f.drawn).toEqual(whole(800));
     expect(f.frames).toHaveLength(0);
-    expect(f.said.get('data-drawn')).toBe('1');
-    // The figure is shown once there is a picture in it.
-    expect(f.figure).toEqual(['on']);
-    // At the page's own pixels: a box 400 wide on a screen of two pixels to one, drawn at twice
-    // the scale, so that the picture fills the canvas and not its top left quarter.
-    expect(f.canvas.width).toBe(800);
-    expect(f.canvas.height).toBe(800);
-    expect(f.scales).toEqual([[2, 0, 0, 2, 0, 0]]);
+    // The figure is shown, and the light where the line ends with it.
+    expect(f.figure).toEqual(['on', 'lit']);
   });
 
-  it('is otherwise laid down at one speed over about two seconds, and then asks for no more frames', () => {
+  it('is otherwise laid down at one speed over about two seconds, and the light comes up only then', () => {
     const f = fakes(false);
     f.draw();
     expect(f.drawn).toHaveLength(0);
-    // Shown as the first square is laid.
-    expect(f.figure).toEqual(['on']);
     let t = 1000;
     let steps = 0;
     while (f.frames.length) {
-      // The canvas says it is whole only once it is.
-      expect(f.said.has('data-drawn')).toBe(false);
+      // Shown from the first square, and lit only once the last is in, however long the browser
+      // takes to ask for a frame: it asks for none in a tab that is out of sight.
+      expect(f.figure).toEqual(['on']);
       const next = f.frames.shift()!;
       next(t);
       t += 16;
@@ -392,35 +391,64 @@ describe('the picture in the hero', () => {
       expect(steps).toBeLessThan(400);
     }
     // Each square once, in order.
-    expect(f.drawn.map((d) => d.corners)).toEqual(picture.map((t) => t.corners));
-    expect(f.said.get('data-drawn')).toBe('1');
+    expect(f.drawn).toEqual(whole(800));
+    expect(f.figure).toEqual(['on', 'lit']);
     // About two seconds of frames, at 60 a second.
     expect(steps).toBeGreaterThan(120);
     expect(steps).toBeLessThan(150);
   });
 
-  it('is drawn again, whole, when its box changes width, and not when it keeps its width', () => {
+  it('is drawn again when its box changes width or the visitor zooms, and not when neither does', () => {
     const f = fakes(true);
     f.draw();
     expect(f.resizes).toHaveLength(1);
-    f.resizes[0]();
-    expect(f.drawn).toHaveLength(picture.length);
-    f.setWidth(300);
-    f.resizes[0]();
-    expect(f.drawn.map((d) => d.corners)).toEqual(longDiagonal(career, 300).map((t) => t.corners));
-    expect(f.canvas.width).toBe(600);
-    // Setting a canvas's size clears its scale, so the scale is set again.
-    expect(f.scales).toEqual([
-      [2, 0, 0, 2, 0, 0],
-      [2, 0, 0, 2, 0, 0],
-    ]);
+    const [resized] = f.resizes;
+    f.drawn.length = 0;
+    resized();
+    expect(f.drawn).toHaveLength(0);
+    f.box.width = 300;
+    resized();
+    expect(f.drawn).toEqual(whole(600));
+    // Zoomed in, the box can keep its width and have more of the screen's pixels.
+    f.win.devicePixelRatio = 3;
+    resized();
+    expect([f.canvas.width, f.canvas.height]).toEqual([900, 900]);
+    expect(f.drawn).toEqual(whole(900));
   });
 
-  it('draws nothing in a box with no width, as when the hero is folded away', () => {
-    const f = fakes(true, 0);
+  it('is drawn again as far as it has got when its box changes while it is being laid down, and goes on from there', () => {
+    const f = fakes(false);
+    f.draw();
+    let t = 1000;
+    for (let i = 0; i < 40; i++, t += 16) f.frames.shift()!(t);
+    const { length } = f.drawn;
+    expect(length).toBeGreaterThan(50);
+    expect(length).toBeLessThan(picture.length / 2);
+    f.box.width = 300;
+    f.resizes[0]();
+    expect(f.drawn).toEqual(whole(600).slice(0, length));
+    for (; f.frames.length; t += 16) f.frames.shift()!(t);
+    expect(f.drawn).toEqual(whole(600));
+  });
+
+  it('draws nothing in a box with no width, and keeps what is drawn when the hero is folded away', () => {
+    const f = fakes(true);
+    f.box.width = 0;
     f.draw();
     expect(f.drawn).toHaveLength(0);
-    expect(f.said.has('data-drawn')).toBe(false);
     expect(f.figure).toEqual([]);
+    const g = fakes(true);
+    g.draw();
+    g.box.width = 0;
+    g.resizes[0]();
+    expect(g.canvas.width).toBe(800);
+    expect(g.drawn).toEqual(whole(800));
+  });
+
+  it('keeps the size it was drawn at on a page without its stylesheet, where its box is as wide as it has pixels and each change would make it grow', () => {
+    const f = fakes(true, false);
+    f.draw();
+    expect(f.drawn).toHaveLength(picture.length);
+    expect(f.resizes).toHaveLength(0);
   });
 });

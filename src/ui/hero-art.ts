@@ -8,8 +8,11 @@
 // stops. A visitor who asks for less motion is shown it whole at once. It is drawn again, whole,
 // when its box changes size.
 
-/** Wins are 1, draws 0.5, losses 0. A player who slowly gets better, and runs a little hot and cold. */
-export function madeUpCareer(games: number, seed = 20261221): number[] {
+/**
+ * Wins are 1, draws 0.5, losses 0. A player who slowly gets better, and runs a little hot and cold.
+ * The seed is one whose career on show does get better, each third of it scoring more than the last.
+ */
+export function madeUpCareer(games: number, seed = 20261203): number[] {
   let s = seed >>> 0;
   const next = (): number => {
     s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
@@ -95,10 +98,13 @@ export function drawHeroArt(canvas: HTMLCanvasElement, win: Window): void {
   const css = win.getComputedStyle(canvas);
   const [gold, blue] = ['--gold', '--board'].map((name) => css.getPropertyValue(name).trim());
   const still = win.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-  let width = 0;
+  let side = 0;
   let tiles: Tile[] = [];
   let shown = 0;
   let started = 0;
+
+  /** Tell the stylesheet how far the picture has got, on the figure it is in with its caption. */
+  const say = (name: string): void => canvas.parentElement?.classList.add(name);
 
   const put = (from: number, to: number): void => {
     for (const { corners, game, strength } of tiles.slice(from, to)) {
@@ -110,17 +116,12 @@ export function drawHeroArt(canvas: HTMLCanvasElement, win: Window): void {
     }
   };
 
-  // Said on the canvas once every square is in, for the pictures a pull request shows.
-  const done = (): void => canvas.setAttribute('data-drawn', '1');
-
+  /** Fit the canvas to its box, a pixel of its own for each of the screen's. Setting its size clears it. */
   const size = (): boolean => {
-    const box = canvas.getBoundingClientRect();
-    if (!box.width || Math.round(box.width) === width) return false;
-    width = Math.round(box.width);
-    const ratio = win.devicePixelRatio || 1;
-    canvas.width = canvas.height = Math.round(width * ratio);
-    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-    tiles = longDiagonal(results, width);
+    const pixels = Math.round(canvas.getBoundingClientRect().width * (win.devicePixelRatio || 1));
+    if (!pixels || pixels === side) return false;
+    canvas.width = canvas.height = side = pixels;
+    tiles = longDiagonal(results, side);
     return true;
   };
 
@@ -131,21 +132,23 @@ export function drawHeroArt(canvas: HTMLCanvasElement, win: Window): void {
     put(shown, upTo);
     shown = upTo;
     if (shown < tiles.length) win.requestAnimationFrame(frame);
-    else done();
+    // Every square is in: the light comes up where the line ends.
+    else say('lit');
   };
 
   if (!size()) return;
   // The picture's place, with its caption, stays empty until there is a picture in it.
-  canvas.parentElement?.classList.add('on');
+  say('on');
   if (still) {
     shown = tiles.length;
     put(0, shown);
-    done();
+    say('lit');
   } else win.requestAnimationFrame(frame);
 
-  win.addEventListener('resize', () => {
-    if (!size()) return;
-    ctx.clearRect(0, 0, width, width);
-    put(0, shown);
-  });
+  // A page without its stylesheet makes the canvas's box as wide as the canvas has pixels, and
+  // fitting one to the other would make it grow at every change.
+  if (gold)
+    win.addEventListener('resize', () => {
+      if (size()) put(0, shown);
+    });
 }

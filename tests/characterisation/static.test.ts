@@ -8,6 +8,7 @@ import { JSDOM } from 'jsdom';
 import { describe, expect, it } from 'vitest';
 import { SITE_NAME } from '../../src/config/site.ts';
 import { CLASSES, OTHER } from '../../src/ui/career/river.ts';
+import { GAMES, longDiagonal, madeUpCareer } from '../../src/ui/hero-art.ts';
 import { diagonal, iconHref, LOGO_COLOURS } from '../../src/ui/logo.ts';
 import { fillPage } from '../../tools/page.ts';
 import { LEGACY_SHA256, legacyHtml, sha256 } from '../support/legacy.ts';
@@ -430,6 +431,8 @@ describe('the stylesheet', () => {
           spans.some(([a, b]) => at > a && at < b),
           `${name}: animation at ${at}`,
         ).toBe(true);
+      // And none of it repeats.
+      expect(css, name).not.toMatch(/infinite|iteration-count/);
     }
     expect(styles).toContain('@media (prefers-reduced-motion:reduce){*{transition:none!important}}');
   });
@@ -467,6 +470,46 @@ describe('the stylesheet', () => {
   it("keeps the place of the hero's picture empty until the script draws in it", () => {
     // A page whose script did not arrive shows no caption under an empty canvas.
     expect(styles).toContain('\n.art:not(.on){visibility:hidden}\n');
+  });
+
+  it("lights the end of the line in the hero's picture once the line is there, takes no press from what is under it, and is not printed", () => {
+    const light = /\n\.hero \.lit::before\{([^{}]*)\}\n/.exec(styles)![1];
+    const said = Object.fromEntries([...light.matchAll(/([\w-]+):([^;]*)/g)].map((m) => [m[1], m[2]]));
+    // A square box on the picture's top right corner, moved out by its margin. Its middle is the
+    // far corner of the last game (tests/unit/ui/hero.test.ts holds where the line goes).
+    expect(said).toMatchObject({ position: 'absolute', top: '0', right: '0' });
+    expect(styles).toMatch(/\n\.art\{position:relative;/);
+    const [width, height, margin] = ['width', 'padding-top', 'margin'].map((name) =>
+      Number(/^(-?[\d.]+)%$/.exec(said[name])![1]),
+    );
+    expect(height).toBe(width);
+    expect(width).toBeLessThan(50);
+    const [x, y] = longDiagonal(madeUpCareer(GAMES), 100).at(-1)!.corners[2];
+    for (const end of [100 - x, y]) expect(Math.abs(margin + width / 2 - end)).toBeLessThan(0.3);
+    // Fainter all the way from its middle to its edge, where nothing is left of it.
+    const [, stops] = /^radial-gradient\(closest-side,#[0-9a-f]{6},(.*),transparent\)$/.exec(
+      said.background,
+    )!;
+    const fades = [...stops.matchAll(/rgba\(245,184,61,([\d.]+)\) (\d+)%/g)].map((m) => [+m[1], +m[2]]);
+    expect(fades.map(([alpha, at]) => `rgba(245,184,61,${String(alpha).slice(1)}) ${at}%`).join()).toBe(
+      stops,
+    );
+    for (let i = 1; i < fades.length; i++) {
+      expect(fades[i][0]).toBeLessThan(fades[i - 1][0]);
+      expect(fades[i][1]).toBeGreaterThan(fades[i - 1][1]);
+    }
+    expect(fades[0][0]).toBeLessThanOrEqual(0.5);
+    // It reaches over the words beside the picture, and leaves them to the pointer.
+    expect(said['pointer-events']).toBe('none');
+    // Chrome prints a gradient as a white box, over whatever is under it.
+    expect(styles).toContain('\n@media print{.hero .lit::before{display:none}}\n');
+    // It comes up from nothing, and the script says when. No other rule touches it.
+    expect(styles).toContain('\n@keyframes glow{from{opacity:0}}\n');
+    expect(styles.match(/[^{}\n]*\.lit\b[^{}]*\{[^{}]*\}/g)).toEqual([
+      `.hero .lit::before{${light}}`,
+      '.hero .lit::before{display:none}',
+      '.lit::before{animation:glow .9s backwards}',
+    ]);
   });
 });
 
@@ -658,6 +701,13 @@ describe('what the page says about itself', () => {
     const link = doc.querySelector<HTMLAnchorElement>('.hero a[href="?sample"]')!;
     expect(link.textContent).toBe('See a sample report');
     expect(link.parentElement!.textContent).toBe('See a sample report, built from 3,000 synthetic games.');
+  });
+
+  it("says under the hero's picture that it is an illustration, and the career in it made up", () => {
+    const canvas = doc.querySelector('.hero .art canvas')!;
+    expect(canvas.id).toBe('hero-art');
+    expect(canvas.nextElementSibling!.tagName).toBe('FIGCAPTION');
+    expect(canvas.nextElementSibling!.textContent).toMatch(/^An illustration: a made-up career\b/);
   });
 });
 

@@ -65,9 +65,9 @@ const reportShown = (page: Page): Promise<void> => reportDone(page, 120_000);
 /** The career picture fills in over 0.65 s once the report is there. A picture waits for its last square. */
 const careerDrawn = (page: Page): Promise<void> =>
   expect(page.locator('#cr-c')).toHaveAttribute('data-drawn', '1', { timeout: 30_000 });
-/** The picture in the new home page's hero is laid down over 2.2 s. A picture waits for its last square. */
+/** The picture in the new home page's hero is laid down over 2.2 s. A picture waits for its last square, and the light. */
 const heroDrawn = (page: Page): Promise<void> =>
-  expect(page.locator('#hero-art')).toHaveAttribute('data-drawn', '1', { timeout: 30_000 });
+  expect(page.locator('#hero .art')).toHaveClass('art on lit', { timeout: 30_000 });
 
 /**
  * The career section alone, cut from a picture of the whole page taken from the top, where the

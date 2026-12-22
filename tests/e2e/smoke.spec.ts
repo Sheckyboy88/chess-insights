@@ -80,8 +80,8 @@ test('the home page opens with its own fonts and nothing in the console', async 
   await expect(page.locator('#hero .brand')).toHaveText('One Long Game');
   await expect(page.locator('#hero .brand svg.logo')).toBeVisible();
   expect(await page.locator('link[rel="icon"]').getAttribute('href')).toMatch(/^data:image\/svg\+xml,/);
-  // The picture in the hero is drawn, and says so once it has finished.
-  await expect(page.locator('#hero-art')).toHaveAttribute('data-drawn', '1', { timeout: 10_000 });
+  // The picture in the hero is laid down, and its light comes up once the last square is in.
+  await expect(page.locator('#hero .art')).toHaveClass('art on lit', { timeout: 10_000 });
   await page.evaluate(() => document.fonts.ready);
   expect(
     await page.evaluate(() => [
