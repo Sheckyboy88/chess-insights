@@ -228,6 +228,8 @@ describe('the stylesheet', () => {
     expect(contrast(LOGO_COLOURS.board, night)).toBeLessThan(2);
     for (const ground of [night, LOGO_COLOURS.board])
       expect(contrast(LOGO_COLOURS.gold, ground)).toBeGreaterThanOrEqual(3);
+    // The board in the hero's picture, which the page draws, is the same blue.
+    expect(hero.board).toBe(LOGO_COLOURS.board);
   });
 
   it("gives the career section the report's colours for a win, a draw and a loss, and its offer the hero's night blue and gold", () => {
