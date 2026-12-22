@@ -14,6 +14,25 @@
   --q3: #338ced;
   --q4: #1b64be;
   --q5: #0e3d7e;
+  /* A colour for each time class, fastest first, and the ink of a name written on it (4.5:1 or
+     more). The order is what keeps neighbours apart: checked with the dataviz validator, every pair
+     next to each other is 15 or more apart (ΔE in OKLab) to normal sight and 8 or more in
+     simulations of protanopia and deuteranopia, in light and dark. Each band and line is also
+     named, in the legend and in the chart or beside it. */
+  --k-ultrabullet: #1c7eab;
+  --k-bullet: #e9a03e;
+  --k-blitz: #3346d3;
+  --k-rapid: #3dbbae;
+  --k-classical: #aa167d;
+  --k-daily: #bca1ed;
+  --k-other: #9aa0b3;
+  --ki-ultrabullet: #fff;
+  --ki-bullet: #141a3a;
+  --ki-blitz: #fff;
+  --ki-rapid: #141a3a;
+  --ki-classical: #fff;
+  --ki-daily: #141a3a;
+  --ki-other: #141a3a;
   padding: 34px 0 30px;
   border-bottom: 1px solid var(--line);
 }
@@ -27,6 +46,17 @@
     --q3: #338ced;
     --q4: #84b9f3;
     --q5: #cce3fd;
+    --k-ultrabullet: #3f99c8;
+    --k-bullet: #ce871b;
+    --k-blitz: #4366e8;
+    --k-rapid: #2baea1;
+    --k-classical: #b42486;
+    --k-daily: #ad74ff;
+    --k-other: #5d6482;
+    --ki-ultrabullet: #141a3a;
+    --ki-blitz: #fff;
+    --ki-classical: #fff;
+    --ki-other: #fff;
   }
 }
 .career[hidden] {
@@ -509,7 +539,8 @@
   border-collapse: separate;
   border-spacing: 2px;
   width: 100%;
-  min-width: 280px;
+  /* Wide enough for each hour's games, written under it: narrower screens scroll the table. */
+  min-width: 760px;
   table-layout: fixed;
   font-size: 12px;
 }
@@ -539,6 +570,24 @@
   height: 20px;
   border-radius: 3px;
 }
+.cr-week .all {
+  width: 46px;
+  text-align: right;
+  font-size: 11px;
+  color: var(--mute);
+  padding: 0 0 0 4px;
+}
+.cr-week tfoot th {
+  padding: 4px 6px 0 0;
+  text-align: right;
+}
+.cr-week tfoot td {
+  height: auto;
+  padding-top: 4px;
+  font-size: 10px;
+  text-align: center;
+  color: var(--mute);
+}
 .cr-table {
   margin-top: 12px;
   font-size: 14px;
@@ -556,6 +605,397 @@
   margin: 18px 0 0;
   font-size: 13px;
   color: var(--mute);
+}
+
+/* the charts of months and hours, which answer the pointer and the keyboard (readout.ts) */
+.k-ultrabullet {
+  --k: var(--k-ultrabullet);
+  --ki: var(--ki-ultrabullet);
+}
+.k-bullet {
+  --k: var(--k-bullet);
+  --ki: var(--ki-bullet);
+}
+.k-blitz {
+  --k: var(--k-blitz);
+  --ki: var(--ki-blitz);
+}
+.k-rapid {
+  --k: var(--k-rapid);
+  --ki: var(--ki-rapid);
+}
+.k-classical {
+  --k: var(--k-classical);
+  --ki: var(--ki-classical);
+}
+.k-daily {
+  --k: var(--k-daily);
+  --ki: var(--ki-daily);
+}
+.k-other {
+  --k: var(--k-other);
+  --ki: var(--ki-other);
+}
+.cr-ks i {
+  background: var(--k);
+}
+.cr-ks i.ln {
+  height: 3px;
+  width: 14px;
+  border-radius: 2px;
+  vertical-align: 3px;
+}
+/* Months run across the box, and a gutter on its right holds the scale beside the river and the
+   names at the ends of the lines, the same width in both, so that their months line up. */
+.cr-read {
+  position: relative;
+  touch-action: pan-y;
+  -webkit-tap-highlight-color: transparent;
+}
+.cr-river-box,
+.cr-lines-box {
+  margin-right: 66px;
+}
+.cr-read:focus {
+  outline: none;
+}
+.cr-read:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 6px;
+  border-radius: 4px;
+}
+.cr-river,
+.cr-lines {
+  display: block;
+  width: 100%;
+  overflow: visible;
+}
+.cr-river {
+  height: 220px;
+}
+.cr-lines {
+  height: 240px;
+}
+/* Room above the top line of the scale for its number. */
+.cr-lines-box {
+  margin-top: 16px;
+}
+/* A gap of the card's colour, 2 pixels wide, between two bands. */
+.cr-river path {
+  fill: var(--k);
+  stroke: var(--bg);
+  stroke-width: 2px;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+.cr-in {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  color: var(--ki);
+  font:
+    600 12px Inter,
+    sans-serif;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.cr-scale {
+  position: absolute;
+  left: 100%;
+  bottom: 0;
+  margin-left: 12px;
+  min-height: 2px;
+  border-left: 2px solid var(--mute);
+  padding-left: 6px;
+  display: flex;
+  align-items: center;
+}
+.cr-scale::before,
+.cr-scale::after {
+  content: '';
+  position: absolute;
+  left: -5px;
+  width: 8px;
+  border-top: 2px solid var(--mute);
+}
+.cr-scale::before {
+  top: 0;
+}
+.cr-scale::after {
+  bottom: -2px;
+}
+.cr-scale b {
+  font:
+    500 11px/1.25 Inter,
+    sans-serif;
+  color: var(--mute);
+  max-width: 44px;
+}
+.cr-lines .grid line {
+  stroke: var(--line);
+  stroke-width: 1px;
+  vector-effect: non-scaling-stroke;
+}
+.cr-lines path {
+  fill: none;
+  stroke: var(--k);
+  stroke-width: 2px;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+.cr-lines path.held {
+  stroke-dasharray: 1 5;
+  stroke-linecap: round;
+}
+/* The scale's numbers sit on their lines, inside the chart, ringed in the card's colour so that
+   a line passing under one leaves it readable. */
+.cr-ticks span {
+  position: absolute;
+  left: 0;
+  transform: translateY(-100%);
+  padding-bottom: 1px;
+  font-size: 11px;
+  color: var(--mute);
+  text-shadow:
+    0 0 2px var(--bg),
+    0 0 3px var(--bg),
+    0 0 4px var(--bg);
+}
+.cr-dot {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  margin: -5px 0 0 -5px;
+  border-radius: 50%;
+  background: var(--k);
+  box-shadow: 0 0 0 2px var(--bg);
+}
+.cr-peak {
+  position: absolute;
+  transform: translate(10px, -50%);
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--bg);
+  font:
+    600 12px Inter,
+    sans-serif;
+  white-space: nowrap;
+}
+.cr-peak.left {
+  transform: translate(calc(-100% - 10px), -50%);
+}
+.cr-peak.below {
+  transform: translate(10px, 6px);
+}
+.cr-peak.left.below {
+  transform: translate(calc(-100% - 10px), 6px);
+}
+.cr-end {
+  position: absolute;
+  left: 100%;
+  margin-left: 10px;
+  transform: translateY(-50%);
+  font:
+    600 12px Inter,
+    sans-serif;
+  white-space: nowrap;
+}
+.cr-guide {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-left: 1px solid var(--ink);
+  pointer-events: none;
+}
+.cr-guide[hidden] {
+  display: none;
+}
+.cr-rtip {
+  transform: none;
+  top: 4px;
+}
+.cr-rtip::before {
+  content: none;
+}
+.cr-years-axis {
+  position: relative;
+  height: 20px;
+  margin-right: 66px;
+  font-size: 11px;
+  color: var(--mute);
+}
+.cr-years-axis span {
+  position: absolute;
+  top: 0;
+  padding: 4px 0 0 4px;
+  border-left: 1px solid var(--line);
+}
+.cr-site {
+  font:
+    600 15px Inter,
+    sans-serif;
+  margin: 18px 0 8px;
+}
+/* When you play: the clock, and beside it the games of each day and of each hour. */
+.cr-when {
+  display: grid;
+  grid-template-columns: minmax(0, 460px) minmax(0, 1fr);
+  gap: 20px 40px;
+  align-items: center;
+}
+.cr-clock-box {
+  max-width: 440px;
+  margin: 6px auto 0;
+}
+.cr-margins h5 {
+  font:
+    600 14px Inter,
+    sans-serif;
+  margin: 0 0 10px;
+}
+.cr-margins h5 + .cr-vbars {
+  margin-top: 4px;
+}
+.cr-hbars {
+  list-style: none;
+  margin: 0 0 26px;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.cr-hbars li {
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr) 56px;
+  align-items: center;
+  font-size: 13px;
+}
+.cr-hbars li > span[aria-hidden] {
+  color: var(--mute);
+}
+.cr-hbars .t {
+  display: block;
+}
+.cr-hbars i {
+  display: block;
+  height: 12px;
+  min-width: 2px;
+  border-radius: 0 4px 4px 0;
+  background: var(--q4);
+}
+.cr-hbars b {
+  font-weight: 500;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.cr-vbars {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 90px;
+  border-bottom: 1px solid var(--line);
+}
+.cr-vbars i {
+  flex: 1 1 0;
+  min-height: 0;
+  border-radius: 3px 3px 0 0;
+  background: var(--q4);
+}
+.cr-vbars-x {
+  display: flex;
+  font-size: 11px;
+  color: var(--mute);
+  margin-top: 4px;
+}
+.cr-vbars-x span {
+  flex: 1 1 0;
+}
+.cr-margins .cr-k {
+  margin: 10px 0 0;
+}
+@media (max-width: 860px) {
+  .cr-when {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.cr-clock {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+.cr-clock .q0 {
+  fill: var(--q0);
+}
+.cr-clock .q1 {
+  fill: var(--q1);
+}
+.cr-clock .q2 {
+  fill: var(--q2);
+}
+.cr-clock .q3 {
+  fill: var(--q3);
+}
+.cr-clock .q4 {
+  fill: var(--q4);
+}
+.cr-clock .q5 {
+  fill: var(--q5);
+}
+.cr-clock .hot {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 2px;
+}
+.cr-clock .tick {
+  stroke: var(--mute);
+  stroke-width: 1px;
+}
+.cr-clock text {
+  fill: var(--mute);
+  font:
+    500 11px Inter,
+    sans-serif;
+}
+.cr-clock text.day {
+  font-size: 9px;
+  font-weight: 600;
+}
+.cr-clock text.n {
+  fill: var(--ink);
+  font:
+    700 22px 'Space Grotesk',
+    Inter,
+    sans-serif;
+}
+.cr-clock text.u {
+  font-size: 9px;
+}
+/* The river and the lines run in from the first month to the last, and the clock turns into
+   place, once each, for a visitor whose system does not ask for less motion. */
+@media (prefers-reduced-motion: no-preference) {
+  .cr-river,
+  .cr-lines {
+    animation: cr-run 1.3s cubic-bezier(0.3, 0.7, 0.2, 1) both;
+  }
+  .cr-clock .cells {
+    transform-origin: 50% 50%;
+    animation: cr-turn 0.9s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
+}
+@keyframes cr-run {
+  from {
+    -webkit-clip-path: inset(-12px 100% -12px 0);
+    clip-path: inset(-12px 100% -12px 0);
+  }
+  to {
+    -webkit-clip-path: inset(-12px 0 -12px 0);
+    clip-path: inset(-12px 0 -12px 0);
+  }
+}
+@keyframes cr-turn {
+  from {
+    opacity: 0;
+    transform: rotate(-30deg) scale(0.94);
+  }
 }
 
 /* the locked part */
@@ -785,5 +1225,20 @@
   }
   .cr-cal-m span:nth-child(even) {
     display: none;
+  }
+  .cr-river-box,
+  .cr-lines-box,
+  .cr-years-axis {
+    margin-right: 56px;
+  }
+  /* On a phone the legend gives each peak, and the chart only marks it. */
+  .cr-peak {
+    display: none;
+  }
+  .cr-river {
+    height: 170px;
+  }
+  .cr-lines {
+    height: 200px;
   }
 }

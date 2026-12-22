@@ -33,6 +33,7 @@ import { keepHtml, palette, pngOf, reportFile, saveFile, type Pictures } from '.
 import { reportName, soldHtml } from './offer.ts';
 import { compose, passMode, PASS_KEY, reportOf, sameReport, type PassMode, type Store } from './pass.ts';
 import { draw, hit, layout, step, type Ctx, type Layout } from './picture.ts';
+import { readouts } from './readout.ts';
 import { inTime, POLAR_WAIT_MS, type Fetch } from './polar.ts';
 import { noteOf, type FromCareer, type ToCareer } from './protocol.ts';
 import { GONE, makeSale, type Sale, type SaleEnv } from './sale.ts';
@@ -295,6 +296,8 @@ class Section {
   private drawnGen = -1;
   /** Puts the rest of the newest report in place (`finish` in ReportNote). */
   private finish: (() => boolean) | undefined;
+  /** Takes away the note of a chart that reads out a month or an hour (`readouts`). */
+  private readonly unread: () => void;
 
   constructor(box: HTMLElement, env: SectionEnv, worker: Connect<ToCareer, FromCareer>) {
     this.box = box;
@@ -314,6 +317,7 @@ class Section {
       if (!this.pinned) this.hideTip();
     });
     box.addEventListener('submit', (e) => this.onSubmit(e));
+    this.unread = readouts(box, () => this.d?.reads ?? null);
     // A tip that hovering put up goes away with Escape, wherever the focus is (WCAG 1.4.13).
     doc.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && !this.pinned) this.hideTip();
@@ -472,11 +476,13 @@ class Section {
 
   /** Write the section for the career on the page, with the part the pass unlocks as it shows now. */
   private draw(): void {
-    // The markup is new, so no game has the cursor or a note. The record shown stays shown.
+    // The markup is new, so no game has the cursor or a note, and no chart a note. The record
+    // shown stays shown.
     this.cursor = -1;
     this.pinned = false;
     this.tipAt = -1;
     this.pictured = false;
+    this.unread();
     const pass = this.mode();
     const p = import.meta.env.VITE_SELLS ? pass.sold : null;
     this.write(

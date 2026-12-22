@@ -289,20 +289,28 @@ describe('the stylesheet', () => {
   });
 
   it('moves only for a visitor who has not asked for less motion', () => {
-    // Every animation, written whole or a part at a time, in either stylesheet, is inside the one
-    // block that is for a visitor who has not asked for less, and every transition is switched off
-    // for one who has.
-    const career = read('src/ui/career/career.css').replace(/\/\*[\s\S]*?\*\//g, '');
-    expect(career).not.toMatch(/animation|@keyframes/);
-    const animations = [...styles.matchAll(/animation(?:-[a-z-]+)?\s*:/g)].map((m) => m.index);
-    expect(animations.length).toBeGreaterThan(0);
+    // Every animation, written whole or a part at a time, in either stylesheet, is inside a block
+    // that is for a visitor who has not asked for less, and every transition is switched off for
+    // one who has. The career section's stylesheet is written out over many lines, so it is read
+    // with its comments and its spaces taken out.
+    const career = read('src/ui/career/career.css')
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/\s*([{}:;,])\s*/g, '$1')
+      .replace(/\s+/g, ' ');
     const allowed = /@media \(prefers-reduced-motion:no-preference\)\{(?:[^{}]*\{[^{}]*\})*\}/g;
-    const spans = [...styles.matchAll(allowed)].map((m) => [m.index, m.index + m[0].length]);
-    for (const at of animations)
-      expect(
-        spans.some(([a, b]) => at > a && at < b),
-        `animation at ${at}`,
-      ).toBe(true);
+    for (const [name, css] of [
+      ['styles.css', styles],
+      ['career.css', career],
+    ]) {
+      const animations = [...css.matchAll(/animation(?:-[a-z-]+)?\s*:/g)].map((m) => m.index);
+      expect(animations.length, name).toBeGreaterThan(0);
+      const spans = [...css.matchAll(allowed)].map((m) => [m.index, m.index + m[0].length]);
+      for (const at of animations)
+        expect(
+          spans.some(([a, b]) => at > a && at < b),
+          `${name}: animation at ${at}`,
+        ).toBe(true);
+    }
     expect(styles).toContain('@media (prefers-reduced-motion:reduce){*{transition:none!important}}');
   });
 

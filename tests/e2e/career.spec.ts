@@ -174,6 +174,72 @@ test('keeps the note the mouse put up while the pointer moves onto it, and pins 
   await expect(tip.locator('[data-tip="close"]')).toBeVisible();
 });
 
+test('reads out a month under the mouse, holds it for a click, and an hour of the clock from the keyboard', async ({
+  visitor,
+}) => {
+  const { page } = await visitor();
+  await page.goto(`${NEW}?sample&pass=preview`);
+  await expect(page.locator('#report')).toBeVisible({ timeout: 60_000 });
+  await drawn(page);
+  const river = page.locator('.cr-river-box');
+  await river.scrollIntoViewIfNeeded();
+  const box = (await river.boundingBox())!;
+  const tip = river.locator('.cr-rtip');
+  // The mouse, moved a few pixels at a time from below the chart, over its last month.
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height + 30);
+  await page.mouse.move(box.x + box.width - 2, box.y + box.height / 2, { steps: 10 });
+  await expect(tip).toBeVisible();
+  const month = await tip.locator('.cr-tip-t').innerText();
+  expect(month).toMatch(/^[A-Z][a-z]{2} \d{4}: [\d,]+ games?$/);
+  // The note is inside the chart, to the left of its line, which is on the last month.
+  const at = (await tip.boundingBox())!;
+  const line = (await river.locator('.cr-guide').boundingBox())!;
+  expect(at.x).toBeGreaterThanOrEqual(box.x - 0.5);
+  expect(at.x + at.width).toBeLessThanOrEqual(line.x);
+  expect(line.x).toBeGreaterThan(box.x + box.width * 0.9);
+  // Held by a click, it stays while the mouse crosses other months onto it.
+  await page.mouse.down();
+  await page.mouse.up();
+  await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2, { steps: 20 });
+  await expect(tip.locator('.cr-tip-t')).toHaveText(month);
+  // Escape lets it go.
+  await page.keyboard.press('Escape');
+  await expect(tip).toBeHidden();
+  await expect(river.locator('.cr-guide')).toBeHidden();
+
+  // The clock, unlocked in the preview, from the keyboard: its busiest hour first.
+  await page.locator('#cr-buy').click();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.cr-full:not(.cr-locked)')).toBeVisible();
+  const clock = page.locator('.cr-clock-box');
+  await clock.focus();
+  await page.keyboard.press('ArrowRight');
+  const note = clock.locator('.cr-rtip');
+  await expect(note).toBeVisible();
+  const hour = await note.innerText();
+  expect(await clock.getAttribute('aria-label')).toContain(`The busiest hour was ${hour}.`);
+  await expect(page.locator('[data-say="clock"]')).toHaveText(`${hour}.`);
+  // The cell it is about is outlined, and the note is clear of it, for every hour of a day.
+  for (let h = 0; h < 24; h++) {
+    const cell = (await clock.locator('path.hot').boundingBox())!;
+    const n = (await note.boundingBox())!;
+    const apart =
+      cell.x + cell.width <= n.x ||
+      n.x + n.width <= cell.x ||
+      cell.y + cell.height <= n.y ||
+      n.y + n.height <= cell.y;
+    expect(apart, await note.innerText()).toBe(true);
+    await page.keyboard.press('ArrowRight');
+  }
+  await page.keyboard.press('ArrowDown');
+  await expect(note).toBeVisible();
+  // The table it replaces is still there, folded, for a screen reader or a reader of numbers.
+  await expect(page.locator('#cr-week details.cr-table summary')).toHaveText(
+    'Every hour of the week, as a table',
+  );
+  await expect(page.locator('#cr-week table.cr-week tbody tr')).toHaveCount(7);
+});
+
 test('follows the filters', async ({ visitor }) => {
   const { page } = await visitor();
   await openReport(page, NEW, USERS[3000]);
