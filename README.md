@@ -45,7 +45,7 @@ runs everything CI runs on a pull request: lint, type checks, unit and character
 
 A merge to `main` is a deploy, to two hosts while the site moves from GitHub Pages to Cloudflare.
 
-- Cloudflare builds `main` and publishes it by itself, as static files, with the settings in `wrangler.jsonc`. Its builds are set up in Cloudflare's dashboard (Workers & Pages → chess-insights), and every other branch gets a Preview there, at an address of its own.
+- Cloudflare builds `main` and publishes it by itself, as static files, with the settings in `wrangler.jsonc`. Its builds are set up in Cloudflare's dashboard (Workers & Pages → chess-insights), and every other branch gets a Preview there, which publishes nothing to the site.
 - The workflow in `.github/workflows/ci.yml` tests the commit, publishes `dist/` to GitHub Pages, then loads the site on both hosts and checks each against the build it tested. In the repository's settings, Pages must publish from GitHub Actions (Settings → Pages → Build and deployment → Source → GitHub Actions).
 
 "Deploy" in [CLAUDE.md](CLAUDE.md) has the details, and how to go back.

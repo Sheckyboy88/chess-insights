@@ -24,13 +24,13 @@
   // The site's address at Cloudflare, https://chess-insights.sheckyboy88.workers.dev/, until it
   // has a domain of its own.
   "workers_dev": true,
-  // Every version Cloudflare holds gets an address of its own too,
-  // <version>-chess-insights.sheckyboy88.workers.dev.
+  // Every version Cloudflare holds gets an address of its own on workers.dev too, and so does a
+  // Preview of a branch (below), once `npx wrangler deploy` has set this from main.
   "preview_urls": true,
   // Cloudflare builds every other branch as a Preview, with `npx wrangler preview` (its command for
-  // a branch), which refuses to run without this block, even an empty one. A Preview is served
-  // from its branch's build, with the static-file settings above, at an address of its own, and
-  // leaves the site's own address as it is.
+  // a branch), which will not run without this block. An empty one is enough. A Preview is served
+  // from its branch's build, with the static-file settings above, and leaves the site's own
+  // address as it is.
   "previews": {},
   // wrangler sends Cloudflare no figures about its own use from this project, whoever runs it.
   "send_metrics": false,
