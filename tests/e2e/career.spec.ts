@@ -8,7 +8,7 @@
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import type { Page } from '@playwright/test';
-import { expect, lose, NEW, note, openReport, PARTS, test, USERS } from './support/site.ts';
+import { expect, LICHESS_USERS, lose, NEW, note, openReport, PARTS, test, USERS } from './support/site.ts';
 
 /** Wait until the picture has filled in. */
 const drawn = (page: Page): Promise<void> =>
@@ -238,6 +238,185 @@ test('reads out a month under the mouse, holds it for a click, and an hour of th
     'Every hour of the week, as a table',
   );
   await expect(page.locator('#cr-week table.cr-week tbody tr')).toHaveCount(7);
+});
+
+test('names a band inside the river only where its name fits in the band, wide and on a phone', async ({
+  visitor,
+}) => {
+  for (const look of ['desktop', 'phone'] as const) {
+    const { page } = await visitor({ look });
+    await page.goto(`${NEW}?sample`);
+    await expect(page.locator('#report')).toBeVisible({ timeout: 60_000 });
+    await drawn(page);
+    const river = page.locator('.cr-river-box');
+    await river.scrollIntoViewIfNeeded();
+    // The river runs in from the left once (career.css), and what it has not reached yet is
+    // clipped away, from the eye and from the pointer alike: wait for it to end.
+    await river.evaluate((box) =>
+      Promise.all(
+        box
+          .querySelector('.cr-river')!
+          .getAnimations()
+          .map((a) => a.finished),
+      ).then(() => undefined),
+    );
+    // What is under each corner of a name's pill is its own band. The pill lets the pointer
+    // through, so the band is what the browser finds there.
+    const names = await river.evaluate((box) =>
+      [...box.querySelectorAll<HTMLElement>('.cr-in')].map((s) => {
+        const r = s.getBoundingClientRect();
+        const corners = [
+          [r.left + 1, r.top + 1],
+          [r.right - 1, r.top + 1],
+          [r.left + 1, r.bottom - 1],
+          [r.right - 1, r.bottom - 1],
+        ];
+        return {
+          k: [...s.classList].find((c) => c.startsWith('k-'))!,
+          shown: !s.hidden && r.width > 0,
+          fits: box.clientWidth >= Number(s.dataset.w),
+          under: s.hidden
+            ? []
+            : corners.map(
+                ([x, y]) =>
+                  document
+                    .elementsFromPoint(x, y)
+                    .find((e) => e.tagName.toLowerCase() === 'path')
+                    ?.getAttribute('class') ?? 'nothing',
+              ),
+        };
+      }),
+    );
+    expect(names.length, look).toBeGreaterThan(0);
+    for (const n of names) {
+      expect(n.shown, `${look}: ${n.k}`).toBe(n.fits);
+      if (n.shown) expect(n.under, `${look}: ${n.k}`).toEqual([n.k, n.k, n.k, n.k]);
+    }
+    if (look === 'desktop') expect(names.some((n) => n.shown)).toBe(true);
+    note(
+      test.info(),
+      'river',
+      `${look}: ${names.filter((n) => n.shown).length} of ${names.length} names shown`,
+    );
+  }
+});
+
+test('draws each number of the rating scale over the lines that pass under it', async ({ visitor }) => {
+  const { page } = await visitor();
+  await page.goto(`${NEW}?sample`);
+  await expect(page.locator('#report')).toBeVisible({ timeout: 60_000 });
+  await drawn(page);
+  const box = page.locator('.cr-lines-box').first();
+  await box.scrollIntoViewIfNeeded();
+  // The lines run in once, clipped while they do (career.css): wait for them to end.
+  await box.evaluate((el) =>
+    Promise.all(
+      el
+        .querySelector('.cr-lines')!
+        .getAnimations()
+        .map((a) => a.finished),
+    ).then(() => undefined),
+  );
+  // Every point of every number, read from the top: the number comes before any line there.
+  const seen = await box.evaluate((el) => {
+    let crossed = 0;
+    let under = 0;
+    for (const span of el.querySelectorAll<HTMLElement>('.cr-ticks span')) {
+      const r = span.getBoundingClientRect();
+      for (let x = Math.ceil(r.left); x < r.right; x++)
+        for (let y = Math.ceil(r.top); y < r.bottom; y++) {
+          const at = document.elementsFromPoint(x, y);
+          const line = at.findIndex((e) => e.tagName.toLowerCase() === 'path');
+          if (line < 0) continue;
+          crossed++;
+          // Read from the top, the number is there, and before the line.
+          const number = at.indexOf(span);
+          if (number === -1 || number > line) under++;
+        }
+    }
+    return { crossed, under };
+  });
+  // The sample's lines cross the numbers at the left of the chart, so the test has something to see.
+  expect(seen.crossed).toBeGreaterThan(0);
+  expect(seen.under).toBe(0);
+});
+
+test("heads each site's ratings in a career on two sites, under the card's own title", async ({
+  visitor,
+}) => {
+  const { page } = await visitor();
+  await page.goto(`${NEW}?u=${USERS[300]}&l=${LICHESS_USERS[800]}`);
+  await expect(page.locator('#report')).toBeVisible({ timeout: 60_000 });
+  await drawn(page);
+  const card = page.locator('#cr-ratings');
+  // In the order of each site's first game: the Lichess career began first.
+  await expect(card.locator('h4.cr-site')).toHaveText(['Lichess', 'chess.com']);
+  // A heading inside the card, smaller than the card's title and in the text's face: the rule
+  // for the titles of the cards in the full career, which are h4s too, leaves it alone.
+  const looks = await card.evaluate((el) => {
+    const look = (e: Element): { size: number; face: string } => {
+      const s = getComputedStyle(e);
+      return { size: parseFloat(s.fontSize), face: s.fontFamily };
+    };
+    return {
+      title: look(el.querySelector(':scope > h3')!),
+      sites: [...el.querySelectorAll('h4.cr-site')].map(look),
+    };
+  });
+  expect(looks.sites).toHaveLength(2);
+  for (const site of looks.sites) {
+    expect(site.size).toBeLessThan(looks.title.size * 0.8);
+    expect(site.face).toMatch(/^Inter\b/);
+  }
+});
+
+test('holds a month for a tap, and nothing for a finger that scrolls the page', async ({ visitor }) => {
+  const { page } = await visitor({ look: 'phone' });
+  await page.goto(`${NEW}?sample`);
+  await expect(page.locator('#report')).toBeVisible({ timeout: 60_000 });
+  await drawn(page);
+  const river = page.locator('.cr-river-box');
+  await river.scrollIntoViewIfNeeded();
+  const tip = river.locator('.cr-rtip');
+  const cdp = await page.context().newCDPSession(page);
+  const touch = async (type: string, x?: number, y?: number): Promise<void> => {
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: type as 'touchStart',
+      touchPoints: x === undefined ? [] : [{ x, y: y! }],
+    });
+  };
+  const box = (await river.boundingBox())!;
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+  // A tap holds the month under it.
+  await touch('touchStart', x, y);
+  await touch('touchEnd');
+  await expect(tip).toBeVisible();
+  const month = await tip.locator('.cr-tip-t').innerText();
+  // A tap elsewhere lets it go.
+  const head = (await page.locator('#cr-h').boundingBox())!;
+  await touch('touchStart', head.x + 5, head.y + 5);
+  await touch('touchEnd');
+  await expect(tip).toBeHidden();
+  // A finger drawn up the chart scrolls the page, and leaves no note behind.
+  const before = await page.evaluate(() => window.scrollY);
+  await touch('touchStart', x, y);
+  for (let step = 1; step <= 10; step++) await touch('touchMove', x, y - step * 15);
+  await touch('touchEnd');
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(before + 50);
+  await expect(tip).toBeHidden();
+  // And a finger drawn across it reads the months it passes, and holds the last.
+  await river.scrollIntoViewIfNeeded();
+  const now = (await river.boundingBox())!;
+  const mid = now.y + now.height / 2;
+  await touch('touchStart', now.x + 4, mid);
+  for (let step = 1; step <= 10; step++)
+    await touch('touchMove', now.x + 4 + step * ((now.width - 8) / 10), mid);
+  await touch('touchEnd');
+  await expect(tip).toBeVisible();
+  const last = await tip.locator('.cr-tip-t').innerText();
+  expect(last).not.toBe(month);
+  expect(last).toMatch(/^[A-Z][a-z]{2} \d{4}: /);
+  expect(await page.evaluate(() => window.scrollX)).toBe(0);
 });
 
 test('follows the filters', async ({ visitor }) => {

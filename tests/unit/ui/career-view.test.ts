@@ -1109,9 +1109,15 @@ const pointer = (
     }),
   );
 
-/** A key pressed with the focus on `el`: true when the page took it. */
-const press = (p: Page, el: Element, key: string): boolean =>
-  !el.dispatchEvent(new p.window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+/** A pointer pressed on `el` and lifted again where it is: a click or a tap. */
+const tap = (p: Page, el: Element, pointerType: string, at = { x: 0, y: 0 }) => {
+  pointer(p, el, 'pointerdown', pointerType, at);
+  pointer(p, el, 'pointerup', pointerType, at);
+};
+
+/** A key pressed with the focus on `el`, with Alt, Control or Command if asked: true when the page took it. */
+const press = (p: Page, el: Element, key: string, mod: Partial<KeyboardEventInit> = {}): boolean =>
+  !el.dispatchEvent(new p.window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...mod }));
 
 /** What a chart's note says, a line at a time, or nothing while it is hidden. */
 const noteOf = (el: Element): string[] => {
@@ -1209,8 +1215,16 @@ describe('the charts that read out a month or an hour', () => {
     expect(at()).toBe(name(Math.min(12, n - 1)));
     press(p, river, 'End');
     expect(at()).toBe(name(n - 1));
-    press(p, river, 'ArrowRight');
-    expect(at()).toBe(name(n - 1));
+    // The same words said again, past the last month, change by a space that no screen reader
+    // reads, so that they are read again: every press changes the text.
+    const words = `${noteOf(river).join('. ')}.`;
+    for (let k = 0; k < 2; k++) {
+      const before = say.textContent;
+      press(p, river, 'ArrowRight');
+      expect(at()).toBe(name(n - 1));
+      expect(say.textContent).not.toBe(before);
+      expect([words, `${words}\u00a0`]).toContain(say.textContent);
+    }
     // Escape takes the note away, and is left to the page once there is none.
     expect(press(p, river, 'Escape')).toBe(true);
     expect(tip.hidden).toBe(true);
@@ -1232,20 +1246,35 @@ describe('the charts that read out a month or an hour', () => {
     const { n, name } = MONTHS;
     const tip = river.querySelector<HTMLElement>('.cr-rtip')!;
     const at = () => noteOf(river)[0]?.split(':')[0];
-    // A finger drawn across before a tap shows nothing: the page may be scrolling under it.
-    pointer(p, river, 'pointermove', 'touch', { x: 5, y: 100 });
+    // A pointer that is not pressed, a pen held over the screen, shows nothing.
+    pointer(p, river, 'pointermove', 'pen', { x: 5, y: 100 });
     expect(tip.hidden).toBe(true);
     pointer(p, river, 'pointerdown', 'touch', { x: 5, y: 100 });
     expect(at()).toBe(name(0));
     pointer(p, river, 'pointermove', 'touch', { x: 699, y: 100 });
     expect(at()).toBe(name(n - 1));
-    // The finger lifted, the note stays, and a tap on the note leaves it as it is.
+    // The finger lifted, the note stays where it was lifted, and a tap on the note leaves it as it is.
+    pointer(p, river, 'pointerup', 'touch', { x: 699, y: 100 });
     pointer(p, river, 'pointerout', 'touch', { x: 699, y: 100 }, null);
-    expect(tip.hidden).toBe(false);
-    pointer(p, tip, 'pointerdown', 'touch', { x: 5, y: 100 });
     expect(at()).toBe(name(n - 1));
+    tap(p, tip, 'touch', { x: 5, y: 100 });
+    pointer(p, tip, 'pointerout', 'touch', { x: 5, y: 100 }, null);
+    expect(at()).toBe(name(n - 1));
+    // A finger that scrolls the page holds nothing: the browser takes the touch, and the note goes
+    // at once, before the pointer is said to leave.
+    pointer(p, river, 'pointerdown', 'touch', { x: 5, y: 100 });
+    expect(at()).toBe(name(0));
+    pointer(p, river, 'pointercancel', 'touch', { x: 5, y: 100 });
+    expect(tip.hidden).toBe(true);
+    pointer(p, river, 'pointerout', 'touch', { x: 5, y: 100 }, null);
+    expect(tip.hidden).toBe(true);
+    // Nor is the next finger drawn across taken for the one before.
+    pointer(p, river, 'pointermove', 'touch', { x: 699, y: 100 });
+    pointer(p, river, 'pointerup', 'touch', { x: 699, y: 100 });
+    expect(tip.hidden).toBe(true);
     // A pen is a pointer like a finger.
-    pointer(p, river, 'pointerdown', 'pen', { x: 5, y: 100 });
+    tap(p, river, 'pen', { x: 5, y: 100 });
+    pointer(p, river, 'pointerout', 'pen', { x: 5, y: 100 }, null);
     expect(at()).toBe(name(0));
     // A tap elsewhere on the page takes it away.
     pointer(p, p.$('#cr-h')!, 'pointerdown', 'touch');
@@ -1262,9 +1291,10 @@ describe('the charts that read out a month or an hour', () => {
     pointer(p, river, 'pointermove', 'mouse', { x: 699, y: 100 });
     // Any button but the first leaves it to follow the mouse.
     pointer(p, river, 'pointerdown', 'mouse', { x: 699, y: 100 }, null, 2);
+    pointer(p, river, 'pointerup', 'mouse', { x: 699, y: 100 }, null, 2);
     pointer(p, river, 'pointermove', 'mouse', { x: 1, y: 100 });
     expect(at()).toBe(name(0));
-    pointer(p, river, 'pointerdown', 'mouse', { x: 699, y: 100 });
+    tap(p, river, 'mouse', { x: 699, y: 100 });
     expect(at()).toBe(name(n - 1));
     // Held, it stays as the mouse crosses other months, and as it leaves the chart.
     pointer(p, river, 'pointermove', 'mouse', { x: 350, y: 30 });
@@ -1272,16 +1302,65 @@ describe('the charts that read out a month or an hour', () => {
     pointer(p, river, 'pointerout', 'mouse', { x: 350, y: 300 }, p.$('#cr-h'));
     expect(at()).toBe(name(n - 1));
     // A click on another month holds that one.
-    pointer(p, river, 'pointerdown', 'mouse', { x: 1, y: 100 });
+    tap(p, river, 'mouse', { x: 1, y: 100 });
     expect(at()).toBe(name(0));
+    // Pressed and drawn across, the note goes with the mouse, and is held where the button is let go.
+    pointer(p, river, 'pointerdown', 'mouse', { x: 1, y: 100 });
+    pointer(p, river, 'pointermove', 'mouse', { x: 699, y: 100 });
+    expect(at()).toBe(name(n - 1));
+    pointer(p, river, 'pointerup', 'mouse', { x: 699, y: 100 });
+    pointer(p, river, 'pointermove', 'mouse', { x: 350, y: 30 });
+    expect(at()).toBe(name(n - 1));
+    // Pressed and drawn off the chart, its note goes as it leaves, and nothing is held.
+    pointer(p, river, 'pointerdown', 'mouse', { x: 1, y: 100 });
+    pointer(p, river, 'pointerout', 'mouse', { x: 1, y: 300 }, p.$('#cr-h'));
+    expect(tip.hidden).toBe(true);
+    pointer(p, p.$('#cr-h')!, 'pointerup', 'mouse', { x: 1, y: 300 });
+    pointer(p, river, 'pointermove', 'mouse', { x: 699, y: 100 });
+    pointer(p, river, 'pointerout', 'mouse', { x: 699, y: 300 }, p.$('#cr-h'));
+    expect(tip.hidden).toBe(true);
     // Over another chart, the mouse shows that chart's note in its place.
+    tap(p, river, 'mouse', { x: 1, y: 100 });
     pointer(p, lines, 'pointermove', 'mouse', { x: 699, y: 100 });
     expect(tip.hidden).toBe(true);
     expect(noteOf(lines)[0]).toBe(`End of ${name(n - 1)}`);
     // A click elsewhere on the page lets go of a held note.
-    pointer(p, lines, 'pointerdown', 'mouse', { x: 699, y: 100 });
+    tap(p, lines, 'mouse', { x: 699, y: 100 });
     pointer(p, p.$('#cr-h')!, 'pointerdown', 'mouse');
     expect(noteOf(lines)).toEqual([]);
+  });
+
+  it('comes back to where the keyboard was on a chart, and leaves a key with Alt, Control or Command alone', async () => {
+    const p = await drawnPage();
+    const river = sized(p.$('.cr-river-box'), 700, 220);
+    const lines = sized(p.$('[data-read="rating-0"]'), 700, 240);
+    const { n, name } = MONTHS;
+    const at = () => noteOf(river)[0]?.split(':')[0];
+    river.focus();
+    press(p, river, 'ArrowLeft');
+    press(p, river, 'ArrowLeft');
+    expect(at()).toBe(name(n - 2));
+    for (const mod of [{ altKey: true }, { ctrlKey: true }, { metaKey: true }])
+      for (const key of ['ArrowLeft', 'Home', 'PageUp']) expect(press(p, river, key, mod)).toBe(false);
+    expect(at()).toBe(name(n - 2));
+    // The focus leaves, and the note with it. Back on the chart, the first key shows the month the
+    // keyboard was on, and the next goes on from there.
+    river.dispatchEvent(new p.window.FocusEvent('focusout', { bubbles: true, relatedTarget: lines }));
+    expect(noteOf(river)).toEqual([]);
+    lines.focus();
+    press(p, lines, 'Home');
+    expect(noteOf(lines)[0]).toBe(`End of ${name(0)}`);
+    river.focus();
+    press(p, river, 'ArrowRight');
+    expect(at()).toBe(name(n - 2));
+    press(p, river, 'ArrowRight');
+    expect(at()).toBe(name(n - 1));
+    // So does Escape.
+    press(p, river, 'PageUp');
+    press(p, river, 'Escape');
+    expect(noteOf(river)).toEqual([]);
+    press(p, river, 'ArrowLeft');
+    expect(at()).toBe(name(Math.max(0, n - 13)));
   });
 
   it('reads out each class’s rating at the end of a month, one chart’s note at a time', async () => {
@@ -1387,6 +1466,28 @@ describe('the charts that read out a month or an hour', () => {
     pointer(p, clock, 'pointermove', 'mouse', { x: SIZE / 2, y: SIZE / 2 });
     expect(tip.hidden).toBe(true);
     expect(hot.getAttribute('d')).toBe('');
+  });
+
+  it('shows a band’s name inside the river only where the river is wide enough for it', async () => {
+    const p = await drawnPage();
+    const names = () =>
+      [...p.doc.querySelectorAll<HTMLElement>('.cr-river-box .cr-in')].map((s) => ({
+        name: s.textContent,
+        w: Number(s.dataset.w),
+        shown: !s.hidden,
+      }));
+    // Each asks for a width of its own: some fit the box, 700 pixels wide, and some do not.
+    expect(names().length).toBeGreaterThan(1);
+    expect(names().some((n) => n.w <= 700)).toBe(true);
+    expect(names().some((n) => n.w > 700)).toBe(true);
+    for (const n of names()) expect(n.shown, n.name ?? '').toBe(n.w <= 700);
+    // The page narrower, fewer fit, and wider, they all do.
+    p.width = Math.min(...names().map((n) => n.w)) - 1;
+    p.resize();
+    expect(names().every((n) => !n.shown)).toBe(true);
+    p.width = Math.max(...names().map((n) => n.w));
+    p.resize();
+    expect(names().every((n) => n.shown)).toBe(true);
   });
 
   it('forgets its note when the section is drawn again, and starts from the latest month', async () => {

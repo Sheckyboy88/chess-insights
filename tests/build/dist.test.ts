@@ -503,11 +503,13 @@ describe('the weight of a first visit', () => {
   });
 
   // The new charts of 21 December 2026 (the river of games by time class, every rating, and the
-  // clock of when a player plays) are written by the section's worker, which took it from 11,437
-  // bytes to 16,038, past the 12.5 KB it had been held to.
-  it('the career section costs two more files, fetched when the first report is drawn: each under 20 KB compressed', () => {
+  // clock of when a player plays) are written by the section's worker, which took it from 11,451
+  // bytes to 16,855, past the 12.5 KB it had been held to. The page's side of them, the notes
+  // that answer the pointer and the keyboard and the charts' styles, took the script from 14,844
+  // to 18,272.
+  it('the career section costs two more files, fetched when the first report is drawn: under 20 KB and 17.5 KB compressed', () => {
     expect(gzip(CAREER)).toBeLessThan(20_000);
-    expect(gzip(CAREER_WORKER)).toBeLessThan(20_000);
+    expect(gzip(CAREER_WORKER)).toBeLessThan(17_500);
     // The page fetches neither up front, and the section's script fetches its worker.
     expect(html).not.toContain(CAREER.replace('assets/', ''));
     expect(html).not.toContain(CAREER_WORKER.replace('assets/', ''));

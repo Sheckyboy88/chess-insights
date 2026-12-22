@@ -3,7 +3,7 @@
 // the pointer or the keyboard. Pure functions: the view that puts them in a page, and answers the
 // pointer and the keyboard with them, is tested in career-view.test.ts.
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { career, type Tz } from '../../../src/core/records.ts';
 import type { GameRecord } from '../../../src/core/types.ts';
 import {
@@ -20,12 +20,19 @@ import { moveBy } from '../../../src/ui/career/readout.ts';
 import {
   classOf,
   CLASSES,
+  curveOf,
+  curvePath,
   flowOf,
+  gutterOf,
+  highest,
   monthX,
+  NAME_W,
+  PILL_H,
+  pillW,
   riverHtml,
   scaleOf,
-  smooth,
   yearAxis,
+  type Flow,
 } from '../../../src/ui/career/river.ts';
 import { download, loadNew, standardPlayer } from '../../support/archives.ts';
 import { record } from '../../support/records.ts';
@@ -85,25 +92,88 @@ describe('the river', () => {
     expect(flowOf(career(g, g, UTC, null), UTC)!.m0).toBe(2024 * 12 + 1);
   });
 
-  it('draws bands that never cross, however the months go up and down', () => {
-    // Every point of a band's edge is an average of the months around it with weights the same for
-    // every edge, so an edge that is below another at every month is below it everywhere. Read
-    // both curves at the same places along them and compare.
-    const months = 40;
+  it('draws each band through every month, as thick as its games, with none at a month without them', () => {
+    // Four classes over 40 months, a month without games in each now and then, and the river
+    // read along each band's two edges, at the same places along both.
+    const M = 40;
     let seed = 7;
-    const rand = (): number => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 30;
-    const low = Array.from({ length: months }, rand);
-    const high = low.map((v) => v + rand() * (seed % 3 === 0 ? 0 : 1));
-    const a = sample(smooth(low, months));
-    const b = sample(smooth(high, months));
-    expect(a.length).toBe(b.length);
-    for (let i = 0; i < a.length; i++) {
-      expect(a[i][0]).toBeCloseTo(b[i][0], 0);
-      expect(a[i][1]).toBeLessThanOrEqual(b[i][1] + 0.11);
-    }
+    const rand = (): number => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const n = [0, 1, 2, 3].map(() =>
+      Array.from({ length: M }, () => (rand() < 0.25 ? 0 : Math.round(rand() * 40))),
+    );
+    const total = n[0].map((_v, i) => n.reduce((a, row) => a + row[i], 0));
+    const fl: Flow = { m0: 2020 * 12, M, ks: ['bullet', 'blitz', 'rapid', 'daily'], n, total };
+    const paths = [...riverHtml(fl)!.html.matchAll(/<path class="k-(\w+)" d="M([^"]+)Z"/g)];
+    expect(paths).toHaveLength(4);
+    let perGame = 0;
+    paths.forEach(([, , d], j) => {
+      const [there, back] = halves(d);
+      const top = sample(there);
+      const bottom = sample(back).reverse();
+      expect(top.length).toBe(bottom.length);
+      for (let p = 0; p < top.length; p++) {
+        expect(top[p][0]).toBeCloseTo(bottom[p][0], 5);
+        // Never thinner than nothing.
+        expect(bottom[p][1] - top[p][1]).toBeGreaterThanOrEqual(-0.11);
+      }
+      // At each month, as thick as its games, the same height a game in every band, and nothing
+      // at a month without them.
+      for (let i = 0; i < M; i++) {
+        const x = Math.round(monthX(i, M) * 10) / 10;
+        const at = top.findIndex(([tx]) => Math.abs(tx - x) < 1e-6);
+        expect(at, `month ${i}`).toBeGreaterThan(-1);
+        const thick = bottom[at][1] - top[at][1];
+        if (!perGame && n[j][i] >= 20) perGame = thick / n[j][i];
+        if (perGame) expect(thick).toBeCloseTo(n[j][i] * perGame, 0);
+        if (!n[j][i]) expect(thick).toBeCloseTo(0, 0);
+      }
+      // Inside the box, from top to bottom.
+      for (const [, y] of [...top, ...bottom]) {
+        expect(y).toBeGreaterThanOrEqual(0);
+        expect(y).toBeLessThanOrEqual(100);
+      }
+    });
+    expect(perGame).toBeGreaterThan(0);
+    // The curve itself: through every value, and its control values never below the lesser of
+    // the two months they join, so a band never goes below nothing.
+    const c = curveOf([0, 10, 0, 0, 5, 30, 30, 2]);
+    expect(c.v).toEqual([0, 10, 0, 0, 5, 30, 30, 2]);
+    for (let i = 0; i < 7; i++)
+      for (const v of [c.a[i], c.b[i]]) {
+        expect(v).toBeGreaterThanOrEqual(Math.min(c.v[i], c.v[i + 1]) - 1e-9);
+        expect(v).toBeLessThanOrEqual(Math.max(c.v[i], c.v[i + 1]) + 1e-9);
+      }
+    // Level at a month higher or lower than both its neighbours, and at the ends.
+    expect([c.a[0], c.b[0], c.a[1], c.b[5], c.a[6]]).toEqual([0, 10, 10, 30, 30]);
     // The ends run flat to the edges of the box.
-    expect(a[0]).toEqual([0, Math.round(low[0] * 10) / 10]);
-    expect(a[a.length - 1][0]).toBe(1000);
+    expect(curvePath(c).startsWith('0 0L62.5 0C')).toBe(true);
+    expect(curvePath(c).endsWith('L1000 2')).toBe(true);
+    expect(curvePath(c, true).startsWith('1000 2L937.5 2C')).toBe(true);
+  });
+
+  it('draws a river over centuries, as a file with a year mistyped can make, in a call Safari can make', () => {
+    // A file's dates run from the year 100 to 9999. The months of a career that long, or its river
+    // read every eighth of a month, are more numbers than an engine takes as the arguments of one
+    // call: Safari's takes 65,536, and the stand-in for Math.max here holds the river to that.
+    const M = 70_000;
+    const n = [new Array<number>(M).fill(0)];
+    n[0][0] = 3;
+    n[0][M - 1] = 5;
+    const fl: Flow = { m0: 1000 * 12, M, ks: ['blitz'], n, total: n[0].slice() };
+    const max = Math.max;
+    const most = vi.spyOn(Math, 'max').mockImplementation((...xs: number[]) => {
+      if (xs.length > 65_536) throw new RangeError('Maximum call stack size exceeded.');
+      return max(...xs);
+    });
+    try {
+      const r = riverHtml(fl)!;
+      expect(r.desc).toContain('The busiest month was Apr 6833, with 5 games.');
+      expect(r.reads).toHaveLength(M);
+    } finally {
+      most.mockRestore();
+    }
+    expect(highest([])).toBe(1);
+    expect(highest([0.5, 7, 3])).toBe(7);
   });
 
   it('puts each month in the middle of its share of the width', () => {
@@ -114,7 +184,7 @@ describe('the river', () => {
   it('names the years along the bottom, as many as fit, and the first only when it has room', () => {
     const spans = (h: string) => [...h.matchAll(/left:([\d.]+)%">(\d+)</g)].map((m) => [+m[1], +m[2]]);
     // May 2022 to December 2026: 2022 has eight months of room, so it is named at the left edge.
-    expect(spans(yearAxis(2022 * 12 + 4, 56))).toEqual([
+    expect(spans(yearAxis(2022 * 12 + 4, 56, 66))).toEqual([
       [0, 2022],
       [14.29, 2023],
       [35.71, 2024],
@@ -122,15 +192,50 @@ describe('the river', () => {
       [78.57, 2026],
     ]);
     // November 2022 on: two months of 2022 are too few to hold its number.
-    expect(spans(yearAxis(2022 * 12 + 10, 50)).map((s) => s[1])).toEqual([2023, 2024, 2025, 2026]);
+    expect(spans(yearAxis(2022 * 12 + 10, 50, 66)).map((s) => s[1])).toEqual([2023, 2024, 2025, 2026]);
     // A long career names every second, fifth or tenth year.
-    expect(spans(yearAxis(2000 * 12, 26 * 12)).map((s) => s[1])).toEqual([2000, 2005, 2010, 2015, 2020]);
-    expect(spans(yearAxis(2010 * 12, 12 * 12)).map((s) => s[1])).toEqual([
+    expect(spans(yearAxis(2000 * 12, 26 * 12, 66)).map((s) => s[1])).toEqual([2000, 2005, 2010, 2015, 2020]);
+    expect(spans(yearAxis(2010 * 12, 12 * 12, 66)).map((s) => s[1])).toEqual([
       2010, 2012, 2014, 2016, 2018, 2020,
     ]);
+    // Over centuries, as a file with a year mistyped can make, every 20th, 50th, 200th year.
+    expect(spans(yearAxis(1900 * 12, 127 * 12, 66)).map((s) => s[1])).toEqual([
+      1900, 1920, 1940, 1960, 1980, 2000,
+    ]);
+    expect(spans(yearAxis(1724 * 12, 301 * 12, 66)).map((s) => s[1])).toEqual([
+      1750, 1800, 1850, 1900, 1950, 2000,
+    ]);
+    expect(spans(yearAxis(1024 * 12 + 4, 12_000, 66)).map((s) => s[1])).toEqual([1200, 1400, 1600, 1800]);
     // A year that would begin at the right edge is not named: February 2023 to January 2025.
-    expect(spans(yearAxis(2023 * 12 + 1, 24)).map((s) => s[1])).toEqual([2023, 2024]);
-    expect(yearAxis(2023 * 12, 3)).toContain('aria-hidden="true"');
+    expect(spans(yearAxis(2023 * 12 + 1, 24, 66)).map((s) => s[1])).toEqual([2023, 2024]);
+    expect(yearAxis(2023 * 12, 3, 66)).toContain('aria-hidden="true"');
+    // Beside the gutter of the chart above it, so that the years line up with its months.
+    expect(yearAxis(2023 * 12, 3, 92)).toContain('style="margin-right:92px"');
+  });
+
+  it('leaves a gutter beside the charts of months as wide as the longest name at the end of a line', () => {
+    // Room for the river's scale at least, and for each name 10 pixels from its line.
+    expect(gutterOf(['bullet', 'blitz', 'rapid', 'daily'])).toBe(66);
+    expect(gutterOf(['ultrabullet', 'blitz'])).toBe(NAME_W.ultrabullet + 14);
+    expect(gutterOf(['blitz', 'other'])).toBe(NAME_W.other + 14);
+    // The river, every rating and their years share it.
+    const g = [
+      record({ t: at(2024, 0, 5), k: 'blitz', me: 1200 }),
+      record({ t: at(2024, 2, 2), k: '', me: 1300 }),
+    ];
+    const c = career(g, g, UTC, null);
+    const fl = flowOf(c, UTC)!;
+    const html = riverHtml(fl)!.html + ratingsHtml(c, UTC, fl)!.html;
+    expect(
+      [...html.matchAll(/class="(cr-read [\w-]+|cr-years-axis)" style="margin-right:(\d+)px"/g)].map(
+        (m) => `${m[1]} ${m[2]}`,
+      ),
+    ).toEqual([
+      `cr-read cr-river-box ${NAME_W.other + 14}`,
+      `cr-years-axis ${NAME_W.other + 14}`,
+      `cr-read cr-lines-box ${NAME_W.other + 14}`,
+      `cr-years-axis ${NAME_W.other + 14}`,
+    ]);
   });
 
   it('measures the river with the roundest number of games that fits', () => {
@@ -155,10 +260,10 @@ describe('the river', () => {
     const entries = legend(r.html);
     expect(entries.map((e) => e.replace(/ [\d,]+$/, ''))).toEqual(['Bullet', 'Blitz', 'Rapid', 'Daily']);
     expect(entries.reduce((a, e) => a + +e.split(' ')[1].replace(',', ''), 0)).toBe(300);
-    // A band's name goes inside it only where it is wide enough to hold it.
-    const names = [...r.html.matchAll(/<span class="cr-in k-(\w+)"/g)].map((m) => m[1]);
+    // A band's name goes inside it, in a pill the page shows where the river is wide enough.
+    const names = [...r.html.matchAll(/<span class="cr-in k-(\w+)"[^>]* data-w="(\d+)" hidden/g)];
     expect(names.length).toBeGreaterThan(0);
-    expect(names).not.toContain('daily');
+    expect(names.map((m) => m[1])).not.toContain('daily');
     const busiest = fl.total.indexOf(Math.max(...fl.total));
     expect(r.desc).toContain(`with ${Math.max(...fl.total)} games.`);
     expect(r.html).toContain(`data-read="river" data-n="${fl.M}"`);
@@ -180,13 +285,28 @@ describe('the river', () => {
     const fl = flowOf(C300, UTC)!;
     const paths = [...riverHtml(fl)!.html.matchAll(/<path class="k-(\w+)" d="([^"]+)"/g)];
     expect(paths.map((p) => p[1])).toEqual(fl.ks);
-    // Each month is a control point of the curves: along the band's top edge, then back along
-    // its bottom edge from the last month.
+    // The curves go through each month: along the band's top edge, then back along its bottom
+    // edge from the last month.
+    const xs = new Set(
+      Array.from({ length: fl.M }, (_v, i) => String(Math.round(monthX(i, fl.M) * 10) / 10)),
+    );
     const bands = paths.map(([, , d]) => {
-      const ys = [...d.matchAll(/Q[\d.]+ ([\d.]+)/g)].map((m) => +m[1]);
+      const ys = [...d.matchAll(/(-?[\d.]+) (-?[\d.]+)/g)].filter((m) => xs.has(m[1])).map((m) => +m[2]);
       expect(ys).toHaveLength(2 * fl.M);
       return { top: ys.slice(0, fl.M), bottom: ys.slice(fl.M).reverse() };
     });
+    // The river where it is widest, between two months as one band thins and the next grows, fills
+    // the box less a margin of 2 at the top and the bottom.
+    let widest = 0;
+    for (const [, , d] of paths) {
+      const [there, back] = halves(d.slice(1, -1));
+      for (const [, y] of [...sample(there), ...sample(back)]) {
+        expect(y).toBeGreaterThanOrEqual(2 - 0.11);
+        expect(y).toBeLessThanOrEqual(98 + 0.11);
+        widest = Math.max(widest, Math.abs(y - 50));
+      }
+    }
+    expect(widest).toBeGreaterThanOrEqual(48 - 0.11);
     const last = bands[bands.length - 1];
     const busiest = fl.total.indexOf(Math.max(...fl.total));
     const perGame = (last.bottom[busiest] - bands[0].top[busiest]) / fl.total[busiest];
@@ -201,6 +321,60 @@ describe('the river', () => {
     }
   });
 
+  it('fits the river in its box where it is widest, which can be between two months', () => {
+    // Blitz falls from its peak as rapid climbs to its own: the two are 42 games together in the
+    // busiest month, and more than 44 between it and the next.
+    const n = [
+      [4, 26, 11, 2],
+      [2, 16, 30, 4],
+    ];
+    const fl: Flow = { m0: 2024 * 12, M: 4, ks: ['blitz', 'rapid'], n, total: [6, 42, 41, 6] };
+    const paths = [...riverHtml(fl)!.html.matchAll(/<path class="k-(\w+)" d="M([^"]+)Z"/g)];
+    const ys = paths.flatMap(([, , d]) => halves(d).flatMap((half) => sample(half).map(([, y]) => y)));
+    expect(Math.min(...ys)).toBeGreaterThanOrEqual(2 - 0.11);
+    expect(Math.max(...ys)).toBeLessThanOrEqual(98 + 0.11);
+    expect(Math.max(...ys) - Math.min(...ys)).toBeGreaterThanOrEqual(96 - 0.22);
+  });
+
+  it('puts a pill with a band’s name where it keeps inside the band, once the river is wide enough', () => {
+    // Read each band of the 3,000-game fixture's river along the width of its name's pill, with
+    // the river as narrow as the page shows it at: the pill stays clear of both edges of its band.
+    const games = loadNew(download(standardPlayer(3000))).games;
+    const c = career(games, games, UTC, null);
+    const fl = flowOf(c, UTC)!;
+    const html = riverHtml(fl)!.html;
+    const paths = new Map(
+      [...html.matchAll(/<path class="k-(\w+)" d="M([^"]+)Z"/g)].map(([, k, d]) => {
+        const [there, back] = halves(d);
+        return [k, { top: sample(there), bottom: sample(back).reverse() }];
+      }),
+    );
+    const names = [
+      ...html.matchAll(
+        /<span class="cr-in k-(\w+)" style="left:([\d.]+)%;top:([\d.]+)%" data-w="(\d+)" hidden aria-hidden="true">([^<]+)<\/span>/g,
+      ),
+    ];
+    expect(names.length).toBeGreaterThan(1);
+    for (const [, k, left, top, w, text] of names) {
+      expect(text).toBe(k === 'other' ? 'No time class' : k.charAt(0).toUpperCase() + k.slice(1));
+      const band = paths.get(k)!;
+      // Half the pill's width, in the river's units, at a box of the width it asks for.
+      const half = ((pillW(k) / 2) * 1000) / Number(w);
+      const x0 = Number(left) * 10;
+      expect(x0 - half).toBeGreaterThanOrEqual(0);
+      expect(x0 + half).toBeLessThanOrEqual(1000);
+      for (let x = x0 - half; x <= x0 + half; x += half / 20) {
+        expect(yAt(band.top, x), `${k} top at ${x}`).toBeLessThanOrEqual(Number(top) - PILL_H + 0.11);
+        expect(yAt(band.bottom, x), `${k} bottom at ${x}`).toBeGreaterThanOrEqual(
+          Number(top) + PILL_H - 0.11,
+        );
+      }
+    }
+    // A pill is its name's width and its padding, and a name too wide for the narrowest band is
+    // left out.
+    expect(pillW('blitz')).toBe(NAME_W.blitz + 16);
+  });
+
   it('draws one band, and says one game, for the smallest river: a game in each of two months', () => {
     const one = [record({ t: at(2024, 4, 1) })];
     expect(riverHtml(flowOf(career(one, one, UTC, null), UTC))).toBeNull();
@@ -213,10 +387,20 @@ describe('the river', () => {
   });
 });
 
-/** The points of a path written by `smooth`, its curves read at eight places each. */
+/**
+ * A band's path, less its M and Z, as its two edges: along the top from the left, and back along
+ * the bottom from the right. The top ends at the right edge of the box, where the bottom begins.
+ */
+function halves(d: string): [string, string] {
+  const end = d.indexOf('L1000 ');
+  const cut = d.indexOf('L1000 ', end + 1);
+  return [d.slice(0, cut), d.slice(cut + 1)];
+}
+
+/** The points of a path written by `curvePath`, its curves read at eight places each. */
 function sample(d: string): [number, number][] {
   const nums = (s: string): number[] => s.trim().split(/\s+/).map(Number);
-  const parts = d.split(/(?=[LQ])/);
+  const parts = d.split(/(?=[LC])/);
   const out: [number, number][] = [];
   let [x, y] = nums(parts[0]);
   out.push([x, y]);
@@ -227,15 +411,28 @@ function sample(d: string): [number, number][] {
       out.push([x, y]);
       continue;
     }
-    const [cx, cy, ex, ey] = v;
+    const [ax, ay, bx, by, ex, ey] = v;
     for (let k = 1; k <= 8; k++) {
       const t = k / 8;
       const u = 1 - t;
-      out.push([u * u * x + 2 * u * t * cx + t * t * ex, u * u * y + 2 * u * t * cy + t * t * ey]);
+      const at = (p0: number, p1: number, p2: number, p3: number): number =>
+        u * u * u * p0 + 3 * u * u * t * p1 + 3 * u * t * t * p2 + t * t * t * p3;
+      out.push([at(x, ax, bx, ex), at(y, ay, by, ey)]);
     }
     [x, y] = [ex, ey];
   }
   return out;
+}
+
+/** A path's curves read at `x`, where it crosses it. */
+function yAt(points: [number, number][], x: number): number {
+  for (let k = 1; k < points.length; k++) {
+    const [x0, y0] = points[k - 1];
+    const [x1, y1] = points[k];
+    if (x >= Math.min(x0, x1) && x <= Math.max(x0, x1))
+      return x1 === x0 ? Math.min(y0, y1) : y0 + ((x - x0) / (x1 - x0)) * (y1 - y0);
+  }
+  throw new Error(`No point of the path at ${x}.`);
 }
 
 // ---------- every rating ----------
@@ -284,7 +481,7 @@ describe('every rating', () => {
       'Daily',
     ]);
     expect(r.html).toContain(`data-read="rating-0" data-n="${fl.M}"`);
-    expect(r.html).not.toContain('<h5 class="cr-site">');
+    expect(r.html).not.toContain('class="cr-site"');
     expect(r.html).not.toContain('NaN');
   });
 
@@ -333,7 +530,8 @@ describe('every rating', () => {
     ];
     const c = career(g, g, UTC, 'blitz', pool, 'chess.com');
     const r = ratingsHtml(c, UTC, flowOf(c, UTC))!;
-    expect([...r.html.matchAll(/<h5 class="cr-site">([^<]+)<\/h5>/g)].map((m) => m[1])).toEqual([
+    // Each under a heading of its own, one level below the card's.
+    expect([...r.html.matchAll(/<h4 class="cr-site">([^<]+)<\/h4>/g)].map((m) => m[1])).toEqual([
       'chess.com',
       'Lichess',
     ]);
@@ -341,10 +539,56 @@ describe('every rating', () => {
     expect(r.reads['rating-0'][1]).toBe('End of Feb 2024\nBlitz: 1,250');
     expect(r.reads['rating-1'][1]).toBe('End of Feb 2024\nBlitz: 1,650');
     // The peak the records give is chess.com's, the rating card's site, so only its chart names it.
-    const charts = r.html.split('<h5 class="cr-site">');
+    const charts = r.html.split('<h4 class="cr-site">');
     expect(charts[1]).toContain('>Peak 1,250<');
     expect(charts[2]).not.toContain('cr-peak');
     expect(r.desc).toContain('Each site rates on a scale of its own');
+    // Each chart's name says its site as the records say it.
+    expect(r.html).toContain('aria-label="Ratings on chess.com, by time class,');
+    expect(r.html).toContain('aria-label="Ratings on Lichess, by time class,');
+    // A PGN file's games are rated on a scale of the file's.
+    const filed = (g: GameRecord): string => (g.u.startsWith('https://lichess.org/') ? 'file' : 'chess.com');
+    const cf = career(g, g, UTC, 'blitz', filed, 'chess.com');
+    const rf = ratingsHtml(cf, UTC, flowOf(cf, UTC))!;
+    expect(rf.html).toContain('<h4 class="cr-site">PGN files</h4>');
+    expect(rf.html).toContain('aria-label="Ratings in the PGN files, by time class,');
+  });
+
+  it('reaches a peak that came in the middle of a day, with the line and the scale', () => {
+    // Up to 1,450 in the first game of a day that ends at 1,380: the day's rating is 1,380, and
+    // its peak 1,450.
+    const g = [
+      record({ t: at(2024, 0, 3, 9), me: 1300 }),
+      record({ t: at(2024, 0, 9, 9), me: 1450 }),
+      record({ t: at(2024, 0, 9, 18), me: 1380 }),
+      record({ t: at(2024, 2, 1), me: 1350 }),
+    ];
+    const c = career(g, g, UTC, 'blitz');
+    const r = ratingsHtml(c, UTC, flowOf(c, UTC))!;
+    const dot = /<i class="cr-dot k-blitz" style="left:([\d.]+)%;top:([\d.]+)%">/.exec(r.html)!;
+    // Inside the chart: the scale reaches the peak, not only the ratings the days ended on.
+    expect(+dot[2]).toBeGreaterThanOrEqual(0);
+    const ticks = [...r.html.matchAll(/<span style="top:[\d.]+%">([\d,]+)<\/span>/g)].map((m) =>
+      Number(m[1].replace(',', '')),
+    );
+    expect(Math.max(...ticks)).toBeGreaterThanOrEqual(1450);
+    // The line goes up to it on its day and back down to where the day ended.
+    const d = /<path class="k-blitz" d="([^"]+)"/.exec(r.html)![1];
+    const ys = [...d.matchAll(/V([\d.]+)/g)].map((m) => +m[1]);
+    expect(Math.min(...ys)).toBeCloseTo(+dot[2], 0);
+    // As steps: a spike where the peak is not where its slot ends.
+    const X = (day: number) => day;
+    const Y = (v: number) => v / 10;
+    expect(stepLine({ days: [0, 10, 20], vs: [1000, 1010, 990], peak: { v: 1040, day: 10 } }, X, Y).on).toBe(
+      'M0 100H10V101V104V101H20V99',
+    );
+    // and none where it is.
+    expect(stepLine({ days: [0, 10, 20], vs: [1000, 1040, 990], peak: { v: 1040, day: 10 } }, X, Y).on).toBe(
+      'M0 100H10V104H20V99',
+    );
+    expect(stepLine({ days: [0, 10], vs: [1000, 990], peak: { v: 1030, day: 0 } }, X, Y).on).toBe(
+      'M0 100V103V100H10V99',
+    );
   });
 });
 
@@ -417,7 +661,13 @@ describe('the clock', () => {
     expect([...k.html.matchAll(/<div class="cr-vbars"[^>]*>(.*?)<\/div>/g)][0][1].match(/<i /g)).toHaveLength(
       24,
     );
-    expect(k.html).toMatch(/Most begin between \d+ [AP]M and \d+ [AP]M: [\d,]+ games\./);
+    // The busiest hour of the day, with its games, as the bars beside it show it.
+    const byHour = weekTotals(C300.week).byHour;
+    const busy = byHour.indexOf(Math.max(...byHour));
+    const h12 = (h: number) => `${h % 12 || 12} ${h < 12 ? 'AM' : 'PM'}`;
+    expect(k.html).toContain(
+      `The busiest hour of the day: ${h12(busy)} to ${h12((busy + 1) % 24)}, with ${byHour[busy].toLocaleString('en-US')} games.`,
+    );
     expect(k.html).not.toContain('NaN');
   });
 

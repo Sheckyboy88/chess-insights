@@ -139,7 +139,7 @@ export function clockHtml(c: Career): Clock | null {
     .join(
       '',
     )}</div><div class="cr-vbars-x" aria-hidden="true"><span>12 AM</span><span>6 AM</span><span>Noon</span><span>6 PM</span></div>`;
-  const most = `<p class="cr-k">Most begin between ${hourTxt(busy)} and ${hourTxt((busy + 1) % 24)}: ${count(byHour[busy], 'game')}.</p>`;
+  const most = `<p class="cr-k">The busiest hour of the day: ${hourTxt(busy)} to ${hourTxt((busy + 1) % 24)}, with ${count(byHour[busy], 'game')}.</p>`;
   const html =
     `<div class="cr-when"><div>${legendShades(cuts, 'Games in an hour')}${clock}</div>` +
     `<div class="cr-margins"><h5>Games each day of the week</h5>${dayBars}<h5>Games each hour of the day</h5>${hourBars}${most}</div></div>` +

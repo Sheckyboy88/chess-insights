@@ -594,6 +594,7 @@ class Section {
     }
     const streaks = this.$('#cr-streaks-box');
     if (streaks && !streaks.firstChild) this.mountStreaks();
+    this.fitNames();
     // The line of the download came with the markup as it was written: what it says may have
     // changed while the pieces went in.
     this.showKeep();
@@ -626,6 +627,7 @@ class Section {
   }
 
   private resize(): void {
+    this.fitNames();
     if (!this.d || !this.pictured) return;
     // Nothing changed for the section when its box kept its width: a scrollbar elsewhere, say.
     if (this.$('#cr-pic-box')?.clientWidth === this.laidOut) return;
@@ -635,6 +637,20 @@ class Section {
     if (this.pinned && this.cursor >= 0) this.showTip(this.cursor);
     else this.hideTip();
     this.mountStreaks();
+  }
+
+  /**
+   * Show each band's name inside the river where the river is wide enough for its pill to keep
+   * inside the band, as the section's worker worked out (`data-w`, in CSS pixels).
+   */
+  private fitNames(): void {
+    const names = this.box.querySelectorAll<HTMLElement>('.cr-in[data-w]');
+    if (!names.length) return;
+    const w = names[0].parentElement!.clientWidth;
+    for (const name of names) {
+      const fits = w >= Number(name.dataset.w);
+      if (name.hidden === fits) name.hidden = !fits;
+    }
   }
 
   private mountStreaks(): void {

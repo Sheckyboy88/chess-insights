@@ -56,8 +56,11 @@ const CSS = [
   '/* No @font-face { here */ .after-font { color: blue; }',
 ].join('\n');
 
-/** The career section much as the page leaves it for a buyer: the picture, a record, the full career, the download. */
-const CAREER = `<header class="cr-head"><h2 id="cr-h" tabindex="-1">300 games, Jan 2024 to Dec 2026</h2></header><figure class="cr-pic"><p class="cr-hl" id="cr-hl" hidden></p><div class="cr-pic-box" id="cr-pic-box"><canvas id="cr-c" tabindex="0" role="application" aria-label="Every game as one square."></canvas><div class="cr-tip" id="cr-tip" hidden></div></div><p class="sr" id="cr-say" aria-live="polite"></p></figure><ul class="cr-recs cr-free"><li class="cr-rec"><b>12</b> wins in a row <button class="cr-show" type="button" data-show="win" aria-pressed="false">Show on the picture</button> <a href="https://www.chess.com/game/live/1" target="_blank" rel="noopener">The last game</a></li></ul><div class="cr-rest" id="cr-rest"><section class="cr-full" aria-labelledby="cr-full-h"><h3 class="cr-full-h" id="cr-full-h" tabindex="-1">The full career</h3><p class="cr-kept">Unlocked with your key, which this browser keeps.</p>${keepHtml('Handed to your browser to save.', false)}<ul class="cr-recs cr-wall"><li class="cr-rec">Longest unbeaten run</li></ul></section></div><p class="cr-about">Records follow the filters above.</p>`;
+/**
+ * The career section much as the page leaves it for a buyer: the picture, a record, the river with
+ * a band's name shown in it and another's hidden, the full career, the download.
+ */
+const CAREER = `<header class="cr-head"><h2 id="cr-h" tabindex="-1">300 games, Jan 2024 to Dec 2026</h2></header><figure class="cr-pic"><p class="cr-hl" id="cr-hl" hidden></p><div class="cr-pic-box" id="cr-pic-box"><canvas id="cr-c" tabindex="0" role="application" aria-label="Every game as one square."></canvas><div class="cr-tip" id="cr-tip" hidden></div></div><p class="sr" id="cr-say" aria-live="polite"></p></figure><ul class="cr-recs cr-free"><li class="cr-rec"><b>12</b> wins in a row <button class="cr-show" type="button" data-show="win" aria-pressed="false">Show on the picture</button> <a href="https://www.chess.com/game/live/1" target="_blank" rel="noopener">The last game</a></li></ul><div class="grid cr-cards"><article class="card cr-card wide" id="cr-river"><h3>Month by month</h3><div class="cr-legend cr-ks"><span><i class="k-blitz"></i>Blitz 280</span><span><i class="k-rapid"></i>Rapid 20</span></div><div class="cr-read cr-river-box" style="margin-right:66px" tabindex="0" role="application" data-read="river" data-n="36" aria-label="Games each month by time class."><svg class="cr-river" viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true"><path class="k-blitz" d="M0 20L1000 20L1000 70L0 70Z"/><path class="k-rapid" d="M0 70L1000 70L1000 80L0 80Z"/></svg><span class="cr-in k-blitz" style="left:50.00%;top:45.00%" data-w="300" aria-hidden="true">Blitz</span><span class="cr-in k-rapid" style="left:20.00%;top:75.00%" data-w="900" hidden aria-hidden="true">Rapid</span></div></article></div><div class="cr-rest" id="cr-rest"><section class="cr-full" aria-labelledby="cr-full-h"><h3 class="cr-full-h" id="cr-full-h" tabindex="-1">The full career</h3><p class="cr-kept">Unlocked with your key, which this browser keeps.</p>${keepHtml('Handed to your browser to save.', false)}<ul class="cr-recs cr-wall"><li class="cr-rec">Longest unbeaten run</li></ul></section></div><p class="cr-about">Records follow the filters above.</p>`;
 
 /** The cards: an engine check not run, and one with what needs the page. */
 const BODY = `<div class="card" id="c-eng"><h3>Engine check</h3><div id="eng"><label>Losses to check <select id="eng-n"><option>10</option></select></label><button class="btn pri" type="button" id="eng-go">Run engine check</button></div></div><div class="card" id="c-open" tabindex="-1" onclick="steal()"><h3 aria-expanded="false" role="button">Openings</h3><p>Add <a href="?u=hikaru&amp;l=ben">ben on Lichess</a> to compare.</p><details><summary>More</summary><p>Italian Game</p></details><p hidden>Not shown</p><div role="radiogroup" aria-describedby="c-open"><span role="radio" aria-checked="true">All</span></div><svg width="40" height="20"><a href="?u=x&amp;l=y"><text x="0" y="10">here</text></a><a href="https://www.chess.com/game/live/2"><text x="20" y="10">there</text></a></svg></div><p class="warn" id="not-kept">This browser isn't keeping these games, so the next visit downloads them again.</p>`;
@@ -142,8 +145,8 @@ describe('the copy of a report', () => {
     // A link in a chart is cleaned as any other: within the site it is its words, out of it it
     // sends no referrer.
     expect(d.querySelector('svg a[href^="?"]')).toBeNull();
-    expect(d.querySelector('svg')!.textContent).toBe('herethere');
-    expect(d.querySelector('svg a')!.getAttribute('rel')).toBe('noopener noreferrer');
+    expect(d.querySelector('#c-open svg')!.textContent).toBe('herethere');
+    expect(d.querySelector('#c-open svg a')!.getAttribute('rel')).toBe('noopener noreferrer');
     // The fonts stay with the site, and a style element in the stylesheet is not one in the file.
     const style = d.querySelector('style')!.textContent;
     expect(style).not.toMatch(/@font-face|url\(/);
@@ -189,6 +192,11 @@ describe('the copy of a report', () => {
     // The player's picture is chess.com's: their initial instead.
     expect(d.querySelector('#who .ph')!.textContent).toBe('H');
     expect(d.querySelector('#who img')).toBeNull();
+    // The river stays, and its legend, but no band's name in it: each is shown where it fits at
+    // the page's width and in its font, which a file opened elsewhere may not have.
+    expect(d.querySelectorAll('#cr-river .cr-river path')).toHaveLength(2);
+    expect(d.querySelector('#cr-river .cr-legend')!.textContent).toBe('Blitz 280Rapid 20');
+    expect(d.querySelectorAll('.cr-in')).toHaveLength(0);
   });
 
   it('keeps an engine check that was run, without its buttons or the paragraph they leave empty', () => {

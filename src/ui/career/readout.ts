@@ -5,10 +5,11 @@
 // a screen reader.
 //
 // The mouse shows the note of the place it is over. A click, a tap, a finger drawn across the
-// chart and the keyboard hold the note, which then stays while the pointer goes onto it across
-// other places, until a click or a tap elsewhere, Escape, or the focus leaving the chart. Escape
-// takes away any note (WCAG 1.4.13): the one the mouse shows follows it, and the way onto it is
-// to hold it.
+// chart and lifted, and the keyboard hold the note, which then stays while the pointer goes onto
+// it across other places, until a click or a tap elsewhere, Escape, or the focus leaving the
+// chart. Escape takes away any note (WCAG 1.4.13): the one the mouse shows follows it, and the
+// way onto it is to hold it. A finger that scrolls the page or zooms it holds nothing: the browser
+// takes the touch (`pointercancel`), and the note it put up goes.
 
 import { esc } from '../esc.ts';
 import { cellAt, cellBox, cellPath, SIZE } from './clock.ts';
@@ -46,11 +47,15 @@ export function placeAt(el: HTMLElement, x: number, y: number): number {
 
 /**
  * Make the charts in `box` answer the pointer and the keyboard. `reads` gives what the career on
- * the page says of each place, or null while there is none. Returns what takes the note away, for
- * when the section is written again.
+ * the page says of each place, or null while there is none. Returns what takes the note away and
+ * forgets where the keyboard was, for when the section is written again.
  */
 export function readouts(box: HTMLElement, reads: () => Record<string, string[]> | null): () => void {
   let now: { el: HTMLElement; i: number; held: boolean } | null = null;
+  /** The pointer pressed on a chart, until it is lifted: its note is held then, where it is. */
+  let pressed: { el: HTMLElement; id: number } | null = null;
+  /** Where the keyboard was on each chart, so that it comes back there. */
+  const places = new Map<string, number>();
 
   const hide = (): void => {
     if (!now) return;
@@ -104,7 +109,12 @@ export function readouts(box: HTMLElement, reads: () => Record<string, string[]>
     tip.style.left = `${left.toFixed(1)}px`;
     tip.style.top = `${top.toFixed(1)}px`;
     const p = say && box.querySelector(`[data-say="${key}"]`);
-    if (p) p.textContent = `${lines.join('. ')}.`;
+    if (p) {
+      // The same words said again, as at the end of the months or back after Escape, end with a
+      // space no screen reader reads: a live region whose text has not changed may not be read.
+      const text = `${lines.join('. ')}.`;
+      p.textContent = p.textContent === text ? `${text}\u00a0` : text;
+    }
   };
 
   // Read without `instanceof`, which would ask the global scope and not the box's own window.
@@ -119,18 +129,18 @@ export function readouts(box: HTMLElement, reads: () => Record<string, string[]>
     if (t.closest?.('.cr-rtip')) return;
     const el = chartOf(t);
     const i = el ? placeAt(el, e.clientX, e.clientY) : -1;
-    const mine = !!el && !!now && now.held && now.el === el;
-    if (e.pointerType === 'mouse') {
-      // A note held stays while the mouse is over its chart. Over another chart, the mouse shows
-      // that chart's note in its place.
-      if (mine) return;
-      if (el && i >= 0) show(el, i, false, false);
-      else if (now && !now.held) hide();
-    } else if (mine && i >= 0) {
-      // A finger drawn across a chart moves the note it holds along with it: the page scrolls
-      // only up and down over a chart (`touch-action` in career.css).
-      show(el, i, true, false);
+    if (pressed && pressed.id === e.pointerId) {
+      // Pressed and drawn across the chart, the note goes with the pointer: the page scrolls only
+      // up and down over a chart (`touch-action` in career.css).
+      if (el === pressed.el && i >= 0) show(el, i, false, false);
+      return;
     }
+    if (e.pointerType !== 'mouse') return;
+    // A note held stays while the mouse is over its chart. Over another chart, the mouse shows
+    // that chart's note in its place.
+    if (el && now && now.held && now.el === el) return;
+    if (el && i >= 0) show(el, i, false, false);
+    else if (now && !now.held) hide();
   });
 
   box.addEventListener('pointerdown', (e) => {
@@ -139,7 +149,9 @@ export function readouts(box: HTMLElement, reads: () => Record<string, string[]>
     if (e.button !== 0 || (e.target as Element).closest?.('.cr-rtip')) return;
     const el = chartOf(e.target);
     const i = el ? placeAt(el, e.clientX, e.clientY) : -1;
-    if (el && i >= 0) show(el, i, true, false);
+    if (!el || i < 0) return;
+    pressed = { el, id: e.pointerId };
+    show(el, i, false, false);
   });
 
   box.addEventListener('pointerout', (e) => {
@@ -156,7 +168,8 @@ export function readouts(box: HTMLElement, reads: () => Record<string, string[]>
 
   box.addEventListener('keydown', (e) => {
     const el = e.target as HTMLElement;
-    if (!el.dataset?.read) return;
+    const key = el.dataset?.read;
+    if (!key) return;
     if (e.key === 'Escape') {
       if (now) {
         hide();
@@ -164,16 +177,19 @@ export function readouts(box: HTMLElement, reads: () => Record<string, string[]>
       }
       return;
     }
+    // A key pressed with Alt, Control or Command is the browser's or the system's.
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
     const n = Number(el.dataset.n);
-    const clock = el.dataset.read === 'clock';
+    const clock = key === 'clock';
     if (moveBy(e.key, 0, n, clock) < 0) return;
     const at = now && now.el === el ? now.i : -1;
-    // The first key goes to the latest month, or to the busiest hour of the clock, unless it is
-    // Home or End.
-    const start = clock ? Number(el.dataset.start) || 0 : n - 1;
+    // The first key goes back to where the keyboard was on this chart, and on a chart it has not
+    // been on, to the latest month or to the busiest hour of the clock, unless it is Home or End.
+    const start = Math.min(n - 1, places.get(key) ?? (clock ? Number(el.dataset.start) || 0 : n - 1));
     const i =
       at < 0 && e.key !== 'Home' && e.key !== 'End' ? start : moveBy(e.key, at < 0 ? start : at, n, clock);
     e.preventDefault();
+    places.set(key, i);
     show(el, i, true, true);
   });
 
@@ -182,8 +198,26 @@ export function readouts(box: HTMLElement, reads: () => Record<string, string[]>
   doc.addEventListener('pointerdown', (e) => {
     if (now && now.held && !now.el.contains(e.target as Node)) hide();
   });
+  // Lifted, a pointer pressed on a chart holds the note it shows there. One that went off the
+  // chart first has nothing to hold: its note went as it left.
+  doc.addEventListener('pointerup', (e) => {
+    if (!pressed || pressed.id !== e.pointerId) return;
+    const { el } = pressed;
+    pressed = null;
+    if (now && now.el === el) now.held = true;
+  });
+  // The browser took the touch, to scroll the page or to zoom it.
+  doc.addEventListener('pointercancel', (e) => {
+    if (!pressed || pressed.id !== e.pointerId) return;
+    pressed = null;
+    if (now && !now.held) hide();
+  });
   doc.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && now && !(e.target as Element)?.closest?.('[data-read]')) hide();
   });
-  return hide;
+  return () => {
+    pressed = null;
+    places.clear();
+    hide();
+  };
 }

@@ -3,7 +3,13 @@
    report has shared since the new look of 21 December 2026 (--win, --draw and --loss), and a test
    holds the two to the same colours. Each is at least 3:1 against the picture's background and
    the page's, and a win and a loss stay apart in simulations of protanopia and deuteranopia, in
-   light and in dark. */
+   light and in dark.
+   Each time class has a colour of its own (--k-*), fastest first, and a game of none a grey.
+   Each is 3:1 or more against the card, and every two of them, not only neighbours, are 15 or
+   more apart (ΔE in OKLab, times 100) to normal sight and 8 or more in simulations of protanopia
+   and deuteranopia, in light and in dark: chosen with the dataviz validator, and held by a test
+   (tests/characterisation/static.test.ts). Each band and line is also named, in the legend and in
+   the chart or beside it. */
 .career {
   --cw: #036639;
   --cd: #858b9c;
@@ -14,25 +20,13 @@
   --q3: #338ced;
   --q4: #1b64be;
   --q5: #0e3d7e;
-  /* A colour for each time class, fastest first, and the ink of a name written on it (4.5:1 or
-     more). The order is what keeps neighbours apart: checked with the dataviz validator, every pair
-     next to each other is 15 or more apart (ΔE in OKLab) to normal sight and 8 or more in
-     simulations of protanopia and deuteranopia, in light and dark. Each band and line is also
-     named, in the legend and in the chart or beside it. */
-  --k-ultrabullet: #1c7eab;
-  --k-bullet: #e9a03e;
-  --k-blitz: #3346d3;
-  --k-rapid: #3dbbae;
-  --k-classical: #aa167d;
-  --k-daily: #bca1ed;
-  --k-other: #9aa0b3;
-  --ki-ultrabullet: #fff;
-  --ki-bullet: #141a3a;
-  --ki-blitz: #fff;
-  --ki-rapid: #141a3a;
-  --ki-classical: #fff;
-  --ki-daily: #141a3a;
-  --ki-other: #141a3a;
+  --k-ultrabullet: #019dda;
+  --k-bullet: #cb8200;
+  --k-blitz: #5068ff;
+  --k-rapid: #007952;
+  --k-classical: #f92fba;
+  --k-daily: #8c15d3;
+  --k-other: #81758d;
   padding: 34px 0 30px;
   border-bottom: 1px solid var(--line);
 }
@@ -46,17 +40,13 @@
     --q3: #338ced;
     --q4: #84b9f3;
     --q5: #cce3fd;
-    --k-ultrabullet: #3f99c8;
-    --k-bullet: #ce871b;
-    --k-blitz: #4366e8;
-    --k-rapid: #2baea1;
-    --k-classical: #b42486;
-    --k-daily: #ad74ff;
-    --k-other: #5d6482;
-    --ki-ultrabullet: #141a3a;
-    --ki-blitz: #fff;
-    --ki-classical: #fff;
-    --ki-other: #fff;
+    --k-ultrabullet: #02a9ea;
+    --k-bullet: #cc8205;
+    --k-blitz: #3b4fff;
+    --k-rapid: #13a46d;
+    --k-classical: #fb41c0;
+    --k-daily: #9632ca;
+    --k-other: #736f7f;
   }
 }
 .career[hidden] {
@@ -535,11 +525,12 @@
   fill: var(--q5);
   stroke: var(--q5);
 }
+/* The table of the week is wide enough for each hour's games, written under it: narrower screens
+   scroll the table. */
 .cr-week {
   border-collapse: separate;
   border-spacing: 2px;
   width: 100%;
-  /* Wide enough for each hour's games, written under it: narrower screens scroll the table. */
   min-width: 760px;
   table-layout: fixed;
   font-size: 12px;
@@ -610,31 +601,24 @@
 /* the charts of months and hours, which answer the pointer and the keyboard (readout.ts) */
 .k-ultrabullet {
   --k: var(--k-ultrabullet);
-  --ki: var(--ki-ultrabullet);
 }
 .k-bullet {
   --k: var(--k-bullet);
-  --ki: var(--ki-bullet);
 }
 .k-blitz {
   --k: var(--k-blitz);
-  --ki: var(--ki-blitz);
 }
 .k-rapid {
   --k: var(--k-rapid);
-  --ki: var(--ki-rapid);
 }
 .k-classical {
   --k: var(--k-classical);
-  --ki: var(--ki-classical);
 }
 .k-daily {
   --k: var(--k-daily);
-  --ki: var(--ki-daily);
 }
 .k-other {
   --k: var(--k-other);
-  --ki: var(--ki-other);
 }
 .cr-ks i {
   background: var(--k);
@@ -645,24 +629,25 @@
   border-radius: 2px;
   vertical-align: 3px;
 }
-/* Months run across the box, and a gutter on its right holds the scale beside the river and the
-   names at the ends of the lines, the same width in both, so that their months line up. */
+/* A finger drawn across a chart reads its months, and the page still scrolls up and down and
+   zooms. A browser that does not know pinch-zoom (Firefox before 85, Chrome before 56) keeps the
+   first line, so that the page zooms there too: a finger drawn across a chart is then the
+   browser's, and reads nothing, and a tap still reads a month. */
 .cr-read {
   position: relative;
-  touch-action: pan-y;
+  touch-action: manipulation;
+  touch-action: pan-y pinch-zoom;
   -webkit-tap-highlight-color: transparent;
 }
-.cr-river-box,
-.cr-lines-box {
-  margin-right: 66px;
-}
 .cr-read:focus {
-  outline: none;
-}
-.cr-read:focus-visible {
   outline: 3px solid var(--focus);
   outline-offset: 6px;
   border-radius: 4px;
+}
+/* A click puts the focus on a chart too, and the ring is for the keyboard. A browser that does not
+   know :focus-visible drops this rule whole, and rings the chart however the focus came. */
+.cr-read:focus:not(:focus-visible) {
+  outline: none;
 }
 .cr-river,
 .cr-lines {
@@ -688,16 +673,24 @@
   stroke-linejoin: round;
   vector-effect: non-scaling-stroke;
 }
+/* A band's name, in a pill of the card's colour inside the band, which the page shows where the
+   river is wide enough for it to fit (`nameAt` in river.ts). */
 .cr-in {
   position: absolute;
   transform: translate(-50%, -50%);
-  color: var(--ki);
+  padding: 1px 6px;
+  border-radius: 9px;
+  background: var(--bg);
+  color: var(--ink);
   font:
-    600 12px Inter,
+    600 12px/16px Inter,
     sans-serif;
   white-space: nowrap;
   pointer-events: none;
 }
+/* Months run across the box, and a gutter on its right holds the scale beside the river and the
+   names at the ends of the lines. The section's worker sets its width on each chart and on its
+   years, the same for the river and every rating, so that their months line up (`gutterOf`). */
 .cr-scale {
   position: absolute;
   left: 100%;
@@ -746,8 +739,9 @@
   stroke-dasharray: 1 5;
   stroke-linecap: round;
 }
-/* The scale's numbers sit on their lines, inside the chart, ringed in the card's colour so that
-   a line passing under one leaves it readable. */
+/* The scale's numbers sit on their lines, inside the chart, ringed in the card's colour, a pixel
+   all round and softer beyond, so that a line passing under one leaves it readable and is still
+   seen round it. */
 .cr-ticks span {
   position: absolute;
   left: 0;
@@ -756,8 +750,14 @@
   font-size: 11px;
   color: var(--mute);
   text-shadow:
-    0 0 2px var(--bg),
-    0 0 3px var(--bg),
+    -1px -1px 0 var(--bg),
+    0 -1px 0 var(--bg),
+    1px -1px 0 var(--bg),
+    -1px 0 0 var(--bg),
+    1px 0 0 var(--bg),
+    -1px 1px 0 var(--bg),
+    0 1px 0 var(--bg),
+    1px 1px 0 var(--bg),
     0 0 4px var(--bg);
 }
 .cr-dot {
@@ -769,6 +769,8 @@
   background: var(--k);
   box-shadow: 0 0 0 2px var(--bg);
 }
+/* The number beside the peak the records name. On a phone the legend gives each peak, and the
+   chart only marks it (the query for phones, below). */
 .cr-peak {
   position: absolute;
   transform: translate(10px, -50%);
@@ -819,7 +821,6 @@
 .cr-years-axis {
   position: relative;
   height: 20px;
-  margin-right: 66px;
   font-size: 11px;
   color: var(--mute);
 }
@@ -889,7 +890,6 @@
 .cr-vbars {
   display: flex;
   align-items: flex-end;
-  gap: 2px;
   height: 90px;
   border-bottom: 1px solid var(--line);
 }
@@ -898,6 +898,10 @@
   min-height: 0;
   border-radius: 3px 3px 0 0;
   background: var(--q4);
+}
+/* A gap between two bars. Not gap, which a flex box takes only from Chrome 84 and Safari 14.1. */
+.cr-vbars i + i {
+  margin-left: 2px;
 }
 .cr-vbars-x {
   display: flex;
@@ -970,11 +974,15 @@
   font-size: 9px;
 }
 /* The river and the lines run in from the first month to the last, and the clock turns into
-   place, once each, for a visitor whose system does not ask for less motion. */
+   place, once each, for a visitor whose system does not ask for less motion. The names in the
+   river's bands wait for the river to run in under them, and come as it ends. */
 @media (prefers-reduced-motion: no-preference) {
   .cr-river,
   .cr-lines {
     animation: cr-run 1.3s cubic-bezier(0.3, 0.7, 0.2, 1) both;
+  }
+  .cr-in {
+    animation: cr-name 0.5s 0.8s ease-out both;
   }
   .cr-clock .cells {
     transform-origin: 50% 50%;
@@ -989,6 +997,11 @@
   to {
     -webkit-clip-path: inset(-12px 0 -12px 0);
     clip-path: inset(-12px 0 -12px 0);
+  }
+}
+@keyframes cr-name {
+  from {
+    opacity: 0;
   }
 }
 @keyframes cr-turn {
@@ -1015,15 +1028,16 @@
   justify-items: start;
 }
 /* The cards' titles and the offer's sit under "The full career", an h3, so they are h4s. They
-   look like the report's h3s. */
-.card.cr-card > h4,
+   look like the report's h3s. A site's name over its ratings is an h4 too, under the free card's
+   h3, and keeps the look of a heading inside a card (.cr-site). */
+.card.cr-card > h4:not(.cr-site),
 .cr-pass h4 {
   font-family: 'Space Grotesk', Inter, system-ui, sans-serif;
   line-height: 1.1;
   margin: 0;
   font-weight: 700;
 }
-.card.cr-card > h4 {
+.card.cr-card > h4:not(.cr-site) {
   font-size: 21px;
   margin-bottom: 6px;
 }
@@ -1226,12 +1240,6 @@
   .cr-cal-m span:nth-child(even) {
     display: none;
   }
-  .cr-river-box,
-  .cr-lines-box,
-  .cr-years-axis {
-    margin-right: 56px;
-  }
-  /* On a phone the legend gives each peak, and the chart only marks it. */
   .cr-peak {
     display: none;
   }
