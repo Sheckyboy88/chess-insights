@@ -1,0 +1,111 @@
+# For this pull request only: the commit after the one that adds this file takes it out again.
+#
+# Before the merge, a check of the site Cloudflare serves today, from GitHub's runner, as
+# verify-cloudflare will make after every merge. Cloudflare serves its own build of a commit of
+# main, made before wrangler.jsonc existed. This job asks which commit, builds the same commit
+# here as CI builds it, and runs this branch's check of the live site against Cloudflare with
+# that build as what to expect. It also tries tools/cloudflare-commit.ts against Cloudflare and
+# GitHub's API, and the check's new test against GitHub Pages, which verify-live will run after
+# the merge.
+name: Cloudflare, before the merge
+
+on:
+  push:
+    branches: [claude/project-thread-5wgk14]
+
+permissions:
+  contents: read
+
+jobs:
+  today:
+    name: The site on Cloudflare today, against GitHub's build of the same commit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      LIVE_URL: https://chess-insights.sheckyboy88.workers.dev/
+      PAGES_URL: https://sheckyboy88.github.io/chess-insights/
+    steps:
+      - name: Wait for the account's new workers.dev address to answer
+        # The owner renamed the account's subdomain minutes before this push, and Cloudflare says
+        # the new one can take a few minutes to accept requests.
+        run: |
+          for i in $(seq 1 60); do
+            code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "${LIVE_URL}version.json?trial=$(date +%s)" || true)
+            echo "$(date -u +%T) $code"
+            [ "$code" = 200 ] && exit 0
+            sleep 10
+          done
+          echo "::error::${LIVE_URL} did not answer within ten minutes"
+          exit 1
+      - name: What Cloudflare and GitHub Pages answer, as they are
+        run: |
+          for site in "$LIVE_URL" "$PAGES_URL"; do
+            for path in "" version.json no-such-file index.html; do
+              echo "== ${site}${path}"
+              curl -sS -o /dev/null -D - --max-time 20 "${site}${path}" | grep -iE '^(HTTP|content-type|cache-control|location|cf-cache-status|etag)' || true
+            done
+            curl -sS --max-time 20 "${site}version.json?trial=$(date +%s)"; echo
+          done
+      - name: Which commit Cloudflare serves
+        id: served
+        run: |
+          commit=$(curl -sS --max-time 20 "${LIVE_URL}version.json?trial=$(date +%s)" | jq -r '.commit // ""')
+          echo "Cloudflare serves the build of ${commit:-no commit}"
+          [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Cloudflare's version.json names no commit"; exit 1; }
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        with:
+          path: branch
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.served.outputs.commit }}
+          path: published
+          fetch-depth: 2
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: branch/.nvmrc
+      - name: Build the commit Cloudflare serves, as CI built it
+        working-directory: published
+        # Without GITHUB_SHA, which names this branch's commit here, the build asks git, which
+        # names the commit checked out.
+        run: |
+          npm ci
+          env -u GITHUB_SHA npm run build
+          cat dist/version.json; echo
+          (cd dist && find . -type f | sort | xargs sha256sum) | tee ../expected.txt
+          echo "SERVED=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+          echo "BEFORE=$(git rev-parse HEAD~1)" >> "$GITHUB_ENV"
+      - name: Install this branch
+        working-directory: branch
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: Which commit Cloudflare serves, as verify-cloudflare will ask
+        working-directory: branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "== as the run of the commit Cloudflare serves: this commit"
+          EXPECT_COMMIT=$SERVED node tools/cloudflare-commit.ts wait
+          echo "== as the run of the commit before it on main: a later commit of main"
+          EXPECT_COMMIT=$BEFORE node tools/cloudflare-commit.ts wait
+          echo "== after a failed check, as the run of this branch's commit: an earlier commit"
+          EXPECT_COMMIT=$GITHUB_SHA node tools/cloudflare-commit.ts failed || echo "exit $? (an error is what this case should give)"
+      - name: The check of the live site, against Cloudflare
+        working-directory: branch
+        run: |
+          export EXPECT_COMMIT="$SERVED" EXPECT_FILES="$(cat ../expected.txt)"
+          npx playwright test --config playwright.live.config.ts --grep-invert "names no file"
+      - name: The check's new test, against Cloudflare
+        # Cloudflare serves a build it configured for itself, before wrangler.jsonc existed, so
+        # what it answers here is not yet what this pull request sets.
+        continue-on-error: true
+        working-directory: branch
+        run: |
+          export EXPECT_COMMIT="$SERVED" EXPECT_FILES="$(cat ../expected.txt)"
+          npx playwright test --config playwright.live.config.ts --grep "names no file"
+      - name: The check's new test, against GitHub Pages, as verify-live will run it
+        working-directory: branch
+        run: |
+          export LIVE_URL="$PAGES_URL" EXPECT_COMMIT="$SERVED" EXPECT_FILES="$(cat ../expected.txt)"
+          npx playwright test --config playwright.live.config.ts --grep "names no file"
