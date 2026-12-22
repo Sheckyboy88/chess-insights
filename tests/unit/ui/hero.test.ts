@@ -1,6 +1,8 @@
 // The logo and the picture in the hero: the new look of 21 December 2026, and the logo the owner
 // chose on 22 December 2026, the long diagonal.
 
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { coil, drawHeroArt, madeUpCareer } from '../../../src/ui/hero-art.ts';
 import { diagonal, iconHref, LOGO_COLOURS, logoHtml } from '../../../src/ui/logo.ts';
@@ -119,8 +121,13 @@ describe('the logo', () => {
 
   it('is drawn for the page without its tile, which is the hero, at the size the stylesheet gives it, and hidden from screen readers, whom the name beside it tells', () => {
     const svg = logoHtml();
+    const [, width, height] = /\n\.brand \.logo\{width:(\d+)px;height:(\d+)px;/.exec(
+      readFileSync(fileURLToPath(new URL('../../../src/styles.css', import.meta.url)), 'utf8'),
+    )!;
     expect(
-      svg.startsWith('<svg class="logo" width="44" height="44" aria-hidden="true" viewBox="0 0 64 64">'),
+      svg.startsWith(
+        `<svg class="logo" width="${width}" height="${height}" aria-hidden="true" viewBox="0 0 64 64">`,
+      ),
     ).toBe(true);
     expect(svg).not.toContain('rx="15"');
     // The board first, and the line's squares after it, each an element of its own, so that the

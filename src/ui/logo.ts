@@ -1,10 +1,11 @@
 // The logo: the long diagonal. On a chessboard the long diagonal runs from one corner to the
 // other. This one runs on past the board's corner, each square smaller than the one before, and
 // reads as a line that climbs: one long game. The owner chose it on 22 December 2026, among six.
-// The logo is drawn here and nowhere else, so another mark is this one file. It never changes, so
-// the build writes it into the page (tools/page.ts), beside the name in the hero and as the
-// browser's icon. Its night blue and gold are the stylesheet's, and a test holds them to the same
-// colours (tests/characterisation/static.test.ts).
+// The logo is drawn here and nowhere else, and its motion is in the stylesheet (`climb`), so
+// another mark is this file, those rules and their tests. It never changes, so the build writes
+// it into the page (tools/page.ts), beside the name in the hero and as the browser's icon. Its
+// night blue and gold are the stylesheet's, and a test holds them to the same colours
+// (tests/characterisation/static.test.ts).
 
 /** The night blue and the gold, as `--brand` and `--gold`, and the quiet blue of the board. */
 export const LOGO_COLOURS = { night: '#141a3a', gold: '#f5b83d', board: '#2e3768' } as const;

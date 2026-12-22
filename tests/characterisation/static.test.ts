@@ -187,9 +187,10 @@ describe('the stylesheet', () => {
     expect(styles).toMatch(/\n\.go button\{[^}]*background:var\(--gold\);color:#141a3a;/);
     expect(contrast('#141a3a', light.gold)).toBeGreaterThanOrEqual(4.5);
     // The logo, which the build draws, in the same night blue and gold, on a board of a blue of
-    // its own: quiet on the night blue, under 2:1, so that the gold line is what is seen, and the
-    // gold 3:1 or more against both.
+    // its own: seen on the night blue but quiet, from 1.4:1 to 2:1, so that the gold line is what
+    // stands out, and the gold 3:1 or more against both.
     expect([LOGO_COLOURS.night, LOGO_COLOURS.gold]).toEqual([light.brand, light.gold]);
+    expect(contrast(LOGO_COLOURS.board, night)).toBeGreaterThan(1.4);
     expect(contrast(LOGO_COLOURS.board, night)).toBeLessThan(2);
     for (const ground of [night, LOGO_COLOURS.board])
       expect(contrast(LOGO_COLOURS.gold, ground)).toBeGreaterThanOrEqual(3);
@@ -305,24 +306,34 @@ describe('the stylesheet', () => {
     expect(styles).toContain('@media (prefers-reduced-motion:reduce){*{transition:none!important}}');
   });
 
-  it("climbs the logo's line a square at a time, in the order the logo draws them, with the board", () => {
+  it("climbs the logo's line a square at a time, once, in the order the logo draws them, with the board", () => {
     // The logo writes the board and then the line's squares, each a rect of its own, in the order
     // the line climbs (tests/unit/ui/hero.test.ts). Each square after the first begins a little
     // after the one before, so that the line climbs from the board's corner and on past it.
     expect(styles).toContain('\n@keyframes climb{from{opacity:0;transform:translate(-5px,5px)}}\n');
     const motion = /\n@media \(prefers-reduced-motion:no-preference\)\{(.*)\}\n/.exec(styles)![1];
-    expect(motion).toContain('.logo path,.logo rect{animation:climb .5s ');
-    const delays = [...motion.matchAll(/\.logo rect:nth-child\((\d+)\)\{animation-delay:([\d.]+)s\}/g)];
-    expect(delays.map((m) => Number(m[1]))).toEqual(
-      diagonal()
-        .map((_, i) => i + 1)
-        .slice(1),
+    const [all, ...rest] = [...motion.matchAll(/([^{}]*\.logo\b[^{}]*)\{([^{}]*)\}/g)].map((m) => [
+      m[1],
+      m[2],
+    ]);
+    // Once, as no count is given. A square is out of sight until its turn (`backwards`), and
+    // nothing holds it once it is there, so the logo rests as it is drawn.
+    expect(all).toEqual(['.logo path,.logo rect', 'animation:climb .5s cubic-bezier(.2,.8,.2,1) backwards']);
+    // A wait for each square after the first, and no other rule for the logo.
+    const squares = diagonal().length;
+    expect(rest.map(([selector]) => selector)).toEqual(
+      Array.from({ length: squares - 1 }, (_, i) => `.logo rect:nth-child(${i + 2})`),
     );
-    const waits = delays.map((m) => Number(m[2]));
+    const waits = rest.map(([, body]) => Number(/^animation-delay:([\d.]+)s$/.exec(body)![1]));
     expect(waits[0]).toBeGreaterThan(0);
     for (let i = 1; i < waits.length; i++) expect(waits[i]).toBeGreaterThan(waits[i - 1]);
     // All of it within a second.
     expect(waits.at(-1)! + 0.5).toBeLessThanOrEqual(1);
+    // And nothing outside that block moves the logo, or gives it a look of its own but its size.
+    const outside = styles.replace(motion, '').replace(/\/\*[\s\S]*?\*\//g, '');
+    expect(outside.match(/[^{}\n]*\.logo\b[^{}]*\{[^{}]*\}/g)).toEqual([
+      '.brand .logo{width:44px;height:44px;flex:none}',
+    ]);
   });
 
   it("keeps the place of the hero's picture empty until the script draws in it", () => {
