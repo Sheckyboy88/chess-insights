@@ -50,5 +50,5 @@ startApp({
 });
 
 // The picture in the hero, on the home page only: a lookup folds the hero away before this runs.
-const art = document.getElementById('coil') as HTMLCanvasElement | null;
+const art = document.getElementById('hero-art') as HTMLCanvasElement | null;
 if (art && !document.getElementById('hero')?.classList.contains('compact')) drawHeroArt(art, window);

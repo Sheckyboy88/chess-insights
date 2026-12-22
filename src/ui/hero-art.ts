@@ -1,12 +1,18 @@
-// The picture in the hero: a career drawn as one coil of squares, a game each, from the first in
-// the middle to the latest, in gold, at the end. The career is made up on the spot from a fixed
-// seed, so every visitor sees the same one, and the caption under it says so.
+// The picture in the hero: a career drawn along the long diagonal of a chessboard, as the logo
+// draws its line (logo.ts), with a small square for each game. The board lies tilted away from
+// the reader, so the line gets smaller as it goes, leaves the board at its far corner and goes on.
+// The career is made up on the spot from a fixed seed, so every visitor sees the same one, and the
+// caption under it says so.
 //
-// It winds out once, in about two seconds, and stops. A visitor who asks for less motion is shown
-// it whole at once. It is drawn again, whole, when its box changes size.
+// It is laid down once, from the near corner to the end of the line, in about two seconds, and
+// stops. A visitor who asks for less motion is shown it whole at once. It is drawn again, whole,
+// when its box changes size.
 
-/** Wins are 1, draws 0.5, losses 0. A player who slowly gets better, and runs a little hot and cold. */
-export function madeUpCareer(games: number, seed = 20261221): number[] {
+/**
+ * Wins are 1, draws 0.5, losses 0. A player who slowly gets better, and runs a little hot and cold.
+ * The seed is one whose career on show does get better, each third of it scoring more than the last.
+ */
+export function madeUpCareer(games: number, seed = 20261203): number[] {
   let s = seed >>> 0;
   const next = (): number => {
     s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
@@ -23,110 +29,126 @@ export function madeUpCareer(games: number, seed = 20261221): number[] {
   return out;
 }
 
-/** Where each square goes: its centre, its side and its turn, in a box `size` wide. */
-export interface Square {
-  x: number;
-  y: number;
-  side: number;
-  turn: number;
+/** The board's squares a side. */
+const BOARD = 8;
+/** How many squares long the line is: the board's long diagonal, and ten more past its far corner. */
+const LINE = 18;
+/** Each square of the line holds this many games a side. */
+const SIDE = 5;
+export const GAMES = LINE * SIDE * SIDE;
+/** A game's side, and the way from one game to the next, as parts of a square of the board. */
+const GAME = 0.144;
+const STEP = 0.172;
+/** What is left between the games of a square and its edge. */
+const EDGE = (1 - (SIDE - 1) * STEP - GAME) / 2;
+/**
+ * How fast the board gets smaller with distance: as fast as puts its two side corners in two
+ * corners of the picture, and the last square of the line, whole, in a third.
+ */
+const TILT = (LINE - BOARD) / (BOARD * (LINE - 1));
+
+/** A square of the board, or a game: its four corners in the picture. */
+export interface Tile {
+  corners: [number, number][];
+  /** A game is gold, and a square of the board blue. */
+  game: boolean;
+  /** How strongly it is drawn: the board fades as it goes, and a win is twice as strong as a loss. */
+  strength: number;
 }
 
 /**
- * The coil of `games` squares, fitted into a box `size` wide. The squares grow as the coil winds
- * out, and so does the space between its turns, so that it reads as one coil and not as rings.
+ * The picture of a career in a box `size` wide, in the order it is laid down: for each square of
+ * the line, the board's squares that are as far away, and then its games, back and forth across it
+ * from its near corner to its far one, so that each game lies beside the one before.
  */
-export function coil(games: number, size: number): Square[] {
-  const out: Square[] = [];
-  let th = 0;
-  let r = 1.6;
-  let edge = 0;
-  for (let i = 0; i < games; i++) {
-    const side = 0.5 + 1.5 * (i / games) ** 1.2;
-    out.push({ x: r * Math.sin(th), y: -r * Math.cos(th), side, turn: th });
-    edge = Math.max(edge, r + side);
-    const step = (side * 1.3 + 0.25) / r;
-    th += step;
-    r += ((side * 2.3) / (2 * Math.PI)) * step;
-  }
-  const k = (size / 2 - 2) / edge;
-  for (const q of out) {
-    q.x = size / 2 + q.x * k;
-    q.y = size / 2 + q.y * k;
-    q.side *= k;
+export function longDiagonal(results: number[], size: number): Tile[] {
+  /** Where a point of the board is in the picture: `u` squares along from its near corner, and `v` up. */
+  const at = (u: number, v: number): [number, number] => {
+    const k = (size * (1 + BOARD * TILT)) / BOARD / (1 + TILT * (u + v));
+    return [u * k, size - v * k];
+  };
+  const out: Tile[] = [];
+  const put = (u: number, v: number, side: number, game: boolean, strength: number): void => {
+    const corners = [at(u, v), at(u + side, v), at(u + side, v + side), at(u, v + side)];
+    out.push({ corners, game, strength });
+  };
+  let i = 0;
+  for (let k = 0; k < LINE; k++) {
+    // Only the squares of the long diagonal's colour: the others are the night blue under them.
+    for (let u = 0; u < BOARD; u++) {
+      const v = 2 * k - u;
+      if (u !== k && v >= 0 && v < BOARD) put(u, v, 1, false, 1 - 0.06 * k);
+    }
+    const near = k + EDGE;
+    for (let d = 0; d < 2 * SIDE - 1; d++)
+      for (let j = 0; j <= d; j++) {
+        const a = d % 2 ? j : d - j;
+        const b = d - a;
+        if (a < SIDE && b < SIDE) put(near + a * STEP, near + b * STEP, GAME, true, 0.5 + results[i++] / 2);
+      }
   }
   return out;
 }
 
-const GAMES = 420;
-
-/** Draw the coil into `canvas`, winding it out unless the visitor asks for less motion. */
+/** Draw the picture into `canvas`, laying it down unless the visitor asks for less motion. */
 export function drawHeroArt(canvas: HTMLCanvasElement, win: Window): void {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
   const results = madeUpCareer(GAMES);
   const css = win.getComputedStyle(canvas);
-  const colour = (name: string): string => css.getPropertyValue(name).trim();
-  const paint = { 1: colour('--gold'), 0.5: colour('--draw-art'), 0: colour('--pale') } as Record<
-    number,
-    string
-  >;
+  const [gold, blue] = ['--gold', '--board'].map((name) => css.getPropertyValue(name).trim());
   const still = win.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-  let width = 0;
-  let squares: Square[] = [];
+  let side = 0;
+  let tiles: Tile[] = [];
   let shown = 0;
   let started = 0;
 
+  /** Tell the stylesheet how far the picture has got, on the figure it is in with its caption. */
+  const say = (name: string): void => canvas.parentElement?.classList.add(name);
+
   const put = (from: number, to: number): void => {
-    for (let i = from; i < to; i++) {
-      const q = squares[i];
-      const latest = i === GAMES - 1;
-      const side = latest ? q.side * 1.6 : q.side;
-      ctx.save();
-      ctx.translate(q.x, q.y);
-      ctx.rotate(q.turn);
-      ctx.fillStyle = latest ? paint[1] : paint[results[i]];
-      ctx.globalAlpha = latest ? 1 : (0.3 + 0.7 * (i / GAMES)) * (results[i] === 0 ? 0.6 : 1);
-      ctx.fillRect(-side / 2, -side / 2, side, side);
-      ctx.restore();
+    for (const { corners, game, strength } of tiles.slice(from, to)) {
+      ctx.fillStyle = game ? gold : blue;
+      ctx.globalAlpha = strength;
+      ctx.beginPath();
+      for (const [x, y] of corners) ctx.lineTo(x, y);
+      ctx.fill();
     }
   };
 
-  // Said on the canvas once every square is in, for the pictures a pull request shows.
-  const done = (): void => canvas.setAttribute('data-drawn', '1');
-
+  /** Fit the canvas to its box, a pixel of its own for each of the screen's. Setting its size clears it. */
   const size = (): boolean => {
-    const box = canvas.getBoundingClientRect();
-    if (!box.width || Math.round(box.width) === width) return false;
-    width = Math.round(box.width);
-    const ratio = win.devicePixelRatio || 1;
-    canvas.width = canvas.height = Math.round(width * ratio);
-    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-    squares = coil(GAMES, width);
+    const pixels = Math.round(canvas.getBoundingClientRect().width * (win.devicePixelRatio || 1));
+    if (!pixels || pixels === side) return false;
+    canvas.width = canvas.height = side = pixels;
+    tiles = longDiagonal(results, side);
     return true;
   };
 
+  // The line goes at one speed, which the tilt makes slower to the eye the further away it is.
   const frame = (now: number): void => {
     if (!started) started = now;
-    const t = Math.min(1, (now - started) / 2200);
-    const upTo = Math.round(GAMES * (1 - (1 - t) ** 3));
+    const upTo = Math.round(tiles.length * Math.min(1, (now - started) / 2200));
     put(shown, upTo);
     shown = upTo;
-    if (shown < GAMES) win.requestAnimationFrame(frame);
-    else done();
+    if (shown < tiles.length) win.requestAnimationFrame(frame);
+    // Every square is in: the light comes up where the line ends.
+    else say('lit');
   };
 
   if (!size()) return;
   // The picture's place, with its caption, stays empty until there is a picture in it.
-  canvas.parentElement?.classList.add('on');
+  say('on');
   if (still) {
-    put(0, GAMES);
-    shown = GAMES;
-    done();
+    shown = tiles.length;
+    put(0, shown);
+    say('lit');
   } else win.requestAnimationFrame(frame);
 
-  win.addEventListener('resize', () => {
-    if (!size()) return;
-    ctx.clearRect(0, 0, width, width);
-    put(0, shown);
-  });
+  // A page without its stylesheet makes the canvas's box as wide as the canvas has pixels, and
+  // fitting one to the other would make it grow at every change.
+  if (gold)
+    win.addEventListener('resize', () => {
+      if (size()) put(0, shown);
+    });
 }
