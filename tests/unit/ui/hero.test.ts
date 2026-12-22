@@ -1,75 +1,120 @@
-// The logo and the picture in the hero, the new look of 21 December 2026.
+// The logo and the picture in the hero: the new look of 21 December 2026, and the logo the owner
+// chose on 22 December 2026, the long diagonal.
 
 import { describe, expect, it } from 'vitest';
 import { coil, drawHeroArt, madeUpCareer } from '../../../src/ui/hero-art.ts';
-import { iconHref, logoHtml } from '../../../src/ui/logo.ts';
+import { diagonal, iconHref, LOGO_COLOURS, logoHtml } from '../../../src/ui/logo.ts';
 
-/** The squares of a path written as the logo writes them: four corners each, closed. */
-const squaresOf = (d: string): number[][][] =>
-  d
-    .split('Z')
-    .filter(Boolean)
-    .map((one) =>
-      one
-        .slice(1)
-        .split('L')
-        .map((pair) => pair.split(' ').map(Number)),
-    );
-const centre = (q: number[][]): number[] => [
-  q.reduce((a, p) => a + p[0], 0) / 4,
-  q.reduce((a, p) => a + p[1], 0) / 4,
-];
-const side = (q: number[][]): number => Math.hypot(q[1][0] - q[0][0], q[1][1] - q[0][1]);
-
-/**
- * The squares of an SVG the logo wrote, in the order of the coil. They are written as two paths,
- * the pale squares and then the gold, each in the order of the coil, and the colours take turns
- * counting back from the last square, which is gold: so the coil is read back from its end.
- */
-function coilOf(svg: string): { colour: string; centre: number[]; side: number; corners: number[][] }[] {
-  const paths = [...svg.matchAll(/<path fill="(#[0-9a-f]{6})" stroke="\1" d="([^"]+)"\/>/g)];
-  expect(paths.map(([, colour]) => colour)).toEqual(['#c9d1f5', '#f5b83d']);
-  const [pale, gold] = paths.map(([, colour, d]) =>
-    squaresOf(d).map((q) => ({ colour, centre: centre(q), side: side(q), corners: q })),
-  );
-  const coil = [];
-  for (let g = gold.length - 1, p = pale.length - 1; g >= 0 || p >= 0; g--, p--) {
-    if (g >= 0) coil.unshift(gold[g]);
-    if (p >= 0) coil.unshift(pale[p]);
-  }
-  // Each colour has its share, the gold one more when the count is odd.
-  expect(gold.length - pale.length).toBe(coil.length % 2);
-  return coil;
+/** A square as the logo writes it: its top-left corner, its side, and the radius of its corners. */
+interface Drawn {
+  x: number;
+  y: number;
+  side: number;
+  round: number;
 }
 
-/** What every coil the logo draws must be, at any size: the squares grow, take turns, end on gold, and sit in the middle of the box. */
-function expectCoil(squares: ReturnType<typeof coilOf>): void {
-  for (let i = 1; i < squares.length; i++) {
-    expect(squares[i].side).toBeGreaterThan(squares[i - 1].side);
-    expect(squares[i].colour).not.toBe(squares[i - 1].colour);
-  }
-  expect(squares.at(-1)!.colour).toBe('#f5b83d');
-  const xs = squares.flatMap((q) => q.corners.map((c) => c[0]));
-  const ys = squares.flatMap((q) => q.corners.map((c) => c[1]));
-  // Every square inside the 64 by 64 box, with room for its rounded edge, and the coil in the
-  // middle of the box: the corners are written to a tenth, so to within a tenth.
-  expect(Math.min(...xs, ...ys)).toBeGreaterThan(1);
-  expect(Math.max(...xs, ...ys)).toBeLessThan(63);
-  expect(Math.abs((Math.min(...xs) + Math.max(...xs)) / 2 - 32)).toBeLessThanOrEqual(0.1);
-  expect(Math.abs((Math.min(...ys) + Math.max(...ys)) / 2 - 32)).toBeLessThanOrEqual(0.1);
-  // Each square is turned with the coil: no two of them alike.
-  const turns = squares.map((q) =>
-    Math.atan2(q.corners[1][1] - q.corners[0][1], q.corners[1][0] - q.corners[0][0]),
-  );
-  expect(new Set(turns.map((t) => t.toFixed(2))).size).toBe(squares.length);
+/** The squares of the board, which the logo writes as one path in the board's blue, and nothing else in that path. */
+function boardOf(svg: string): Drawn[] {
+  const path = new RegExp(`<path fill="${LOGO_COLOURS.board}" d="([^"]+)"/>`).exec(svg);
+  expect(path).not.toBeNull();
+  const squares = [...path![1].matchAll(/M([\d.]+) ([\d.]+)h([\d.]+)v\3h-\3Z/g)];
+  expect(squares.map((m) => m[0]).join('')).toBe(path![1]);
+  return squares.map(([, x, y, side]) => ({ x: +x, y: +y, side: +side, round: 0 }));
 }
+
+/** The squares of the line, in gold, in the order the logo writes them, and nothing else in the group. */
+function lineOf(svg: string): Drawn[] {
+  const group = new RegExp(`<g fill="${LOGO_COLOURS.gold}">(.*?)</g>`).exec(svg);
+  expect(group).not.toBeNull();
+  const squares = [
+    ...group![1].matchAll(/<rect x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="\3" rx="([\d.]+)"\/>/g),
+  ];
+  expect(squares.map((m) => m[0]).join('')).toBe(group![1]);
+  return squares.map(([, x, y, side, round]) => ({ x: +x, y: +y, side: +side, round: +round }));
+}
+
+/** Where a square's centre is. */
+const centre = (q: Drawn): number[] => [q.x + q.side / 2, q.y + q.side / 2];
+
+/** The logo writes each number to a tenth, so two of them can differ by that much from what was worked out. */
+const TENTH = 0.11;
 
 describe('the logo', () => {
-  it('is a coil of squares that grow as it winds out, every other one gold, ending on gold, in the middle of its box', () => {
-    const squares = coilOf(logoHtml());
-    // The coil as the owner was shown it at the size of the hero: twelve squares.
-    expect(squares).toHaveLength(12);
-    expectCoil(squares);
+  it("is the long diagonal: five gold squares from the board's bottom-left corner to its top-right, and three more past the corner, each smaller, climbing on the same line", () => {
+    const line = lineOf(logoHtml());
+    expect(line).toHaveLength(8);
+    const on = line.slice(0, 5);
+    const past = line.slice(5);
+    // On the board, the squares are all one size, each a square of the board up and to the right
+    // of the one before.
+    for (let i = 1; i < on.length; i++) {
+      expect(on[i].side).toBe(on[0].side);
+      expect(Math.abs(centre(on[i])[0] - centre(on[i - 1])[0] - 7.8)).toBeLessThanOrEqual(TENTH);
+      expect(Math.abs(centre(on[i - 1])[1] - centre(on[i])[1] - 7.8)).toBeLessThanOrEqual(TENTH);
+    }
+    // Past the corner, each is smaller than the one before, and further up and to the right, with
+    // a space between the two.
+    for (let i = 5; i < line.length; i++) {
+      expect(line[i].side).toBeLessThan(line[i - 1].side);
+      expect(line[i].x).toBeGreaterThan(line[i - 1].x + line[i - 1].side);
+      expect(line[i].y + line[i].side).toBeLessThan(line[i - 1].y);
+    }
+    expect(past.at(-1)!.side).toBeLessThan(on[0].side / 2);
+    // Every centre is on the one diagonal.
+    const sums = line.map((q) => centre(q)[0] + centre(q)[1]);
+    for (const sum of sums) expect(Math.abs(sum - sums[0])).toBeLessThanOrEqual(2 * TENTH);
+    // Each square's corners are rounded, but it is still a square, and every one is inside the box.
+    for (const q of line) {
+      expect(q.round).toBeGreaterThan(0);
+      expect(q.round).toBeLessThan(q.side / 4);
+      expect(Math.min(q.x, q.y)).toBeGreaterThan(1);
+      expect(Math.max(q.x + q.side, q.y + q.side)).toBeLessThan(63);
+    }
+    // The line is worked out once, in the order it climbs, for the page and the icon alike.
+    const worked = diagonal();
+    expect(worked).toHaveLength(line.length);
+    worked.forEach((q, i) => {
+      expect(Math.abs(centre(line[i])[0] - q.x)).toBeLessThanOrEqual(TENTH);
+      expect(Math.abs(centre(line[i])[1] - q.y)).toBeLessThanOrEqual(TENTH);
+      expect(Math.abs(line[i].side - q.side)).toBeLessThanOrEqual(TENTH);
+    });
+  });
+
+  it('stands on a board five squares a side, and takes the squares of its long diagonal', () => {
+    const svg = logoHtml();
+    const board = boardOf(svg);
+    const line = lineOf(svg);
+    // The board's squares of one colour are drawn, and those of the other are the night blue under
+    // them. Its corner at the bottom left, and its size, are those of its squares.
+    const left = Math.min(...board.map((q) => q.x));
+    const top = Math.min(...board.map((q) => q.y));
+    const cells = board.map((q) => {
+      expect(q.side).toBe(7.8);
+      const file = (q.x - left) / 7.8;
+      const row = (q.y - top) / 7.8;
+      expect(Math.abs(file - Math.round(file))).toBeLessThan(0.02);
+      expect(Math.abs(row - Math.round(row))).toBeLessThan(0.02);
+      return [Math.round(file), Math.round(row)];
+    });
+    // Every square of the long diagonal's colour, but the long diagonal's own five: eight of them.
+    const expected = [];
+    for (let row = 0; row < 5; row++)
+      for (let file = 0; file < 5; file++)
+        if ((row + file) % 2 === 0 && row + file !== 4) expected.push([file, row]);
+    expect(cells).toEqual(expected);
+    // The board sits at the bottom left of the box, as far from its left edge as from its bottom.
+    expect(left).toBeCloseTo(64 - (top + 5 * 7.8), 5);
+    // Each of the first five gold squares sits in the middle of a square of the long diagonal, the
+    // first at the bottom left, and the three past the corner sit above and to the right of the board.
+    line.slice(0, 5).forEach((q, file) => {
+      const row = 4 - file;
+      expect(Math.abs(centre(q)[0] - (left + (file + 0.5) * 7.8))).toBeLessThanOrEqual(TENTH);
+      expect(Math.abs(centre(q)[1] - (top + (row + 0.5) * 7.8))).toBeLessThanOrEqual(TENTH);
+    });
+    for (const q of line.slice(5)) {
+      expect(q.x).toBeGreaterThan(left + 5 * 7.8);
+      expect(q.y + q.side).toBeLessThan(top);
+    }
   });
 
   it('is drawn for the page without its tile, which is the hero, at the size the stylesheet gives it, and hidden from screen readers, whom the name beside it tells', () => {
@@ -77,23 +122,30 @@ describe('the logo', () => {
     expect(
       svg.startsWith('<svg class="logo" width="44" height="44" aria-hidden="true" viewBox="0 0 64 64">'),
     ).toBe(true);
-    expect(svg).not.toContain('<rect');
+    expect(svg).not.toContain('rx="15"');
+    // The board first, and the line's squares after it, each an element of its own, so that the
+    // stylesheet can bring them in one after another (tests/characterisation/static.test.ts).
+    expect(svg.indexOf('<path')).toBeLessThan(svg.indexOf('<rect'));
   });
 
-  it("is the browser's icon too, in its small cut, on its night-blue tile, as an address", () => {
+  it("is the browser's icon too, the same drawing on its night-blue tile, every square inside the tile's round corners, as an address", () => {
     const href = iconHref();
     expect(href.startsWith('data:image/svg+xml,')).toBe(true);
     const svg = decodeURIComponent(href.slice('data:image/svg+xml,'.length)).replace(/'/g, '"');
     expect(svg).toContain('xmlns="http://www.w3.org/2000/svg"');
-    expect(svg).toContain('<rect width="64" height="64" rx="15" fill="#141a3a"/>');
-    // The small cut the owner was shown at 16 pixels: seven squares, each larger than the
-    // hero's, so that the coil still reads at the size of a tab.
-    const small = coilOf(svg);
-    const large = coilOf(logoHtml());
-    expect(small).toHaveLength(7);
-    expectCoil(small);
-    expect(small[0].side).toBeGreaterThan(large[0].side);
-    expect(small.at(-1)!.side).toBeGreaterThan(large.at(-1)!.side);
+    expect(svg).toContain(`<rect width="64" height="64" rx="15" fill="${LOGO_COLOURS.night}"/>`);
+    const line = lineOf(svg);
+    expect(line).toEqual(lineOf(logoHtml()));
+    expect(boardOf(svg)).toEqual(boardOf(logoHtml()));
+    // The tile is the square 64 wide with corners of radius 15, so a circle is inside it when its
+    // centre is no further than 15 less its radius from the square 15 to 49 in the middle. A square
+    // with round corners is inside when the circles of its four corners are.
+    const inside = (x: number, y: number, r: number): boolean =>
+      Math.hypot(x - Math.min(49, Math.max(15, x)), y - Math.min(49, Math.max(15, y))) <= 15 - r;
+    for (const q of [...line, ...boardOf(svg)])
+      for (const x of [q.x + q.round, q.x + q.side - q.round])
+        for (const y of [q.y + q.round, q.y + q.side - q.round])
+          expect(inside(x, y, q.round), JSON.stringify(q)).toBe(true);
     // Nothing in the address that would end the attribute it is written in, or start a tag.
     expect(href).not.toMatch(/["<>#]/);
   });

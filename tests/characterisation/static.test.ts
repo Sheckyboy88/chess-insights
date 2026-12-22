@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { describe, expect, it } from 'vitest';
 import { SITE_NAME } from '../../src/config/site.ts';
-import { iconHref, LOGO_COLOURS } from '../../src/ui/logo.ts';
+import { diagonal, iconHref, LOGO_COLOURS } from '../../src/ui/logo.ts';
 import { fillPage } from '../../tools/page.ts';
 import { LEGACY_SHA256, legacyHtml, sha256 } from '../support/legacy.ts';
 
@@ -186,8 +186,13 @@ describe('the stylesheet', () => {
     expect(contrast('#5b6180', '#fff')).toBeGreaterThanOrEqual(4.5);
     expect(styles).toMatch(/\n\.go button\{[^}]*background:var\(--gold\);color:#141a3a;/);
     expect(contrast('#141a3a', light.gold)).toBeGreaterThanOrEqual(4.5);
-    // The logo, which the build draws, in the same three colours.
-    expect(LOGO_COLOURS).toEqual({ night: light.brand, gold: light.gold, pale: hero.pale });
+    // The logo, which the build draws, in the same night blue and gold, on a board of a blue of
+    // its own: quiet on the night blue, under 2:1, so that the gold line is what is seen, and the
+    // gold 3:1 or more against both.
+    expect([LOGO_COLOURS.night, LOGO_COLOURS.gold]).toEqual([light.brand, light.gold]);
+    expect(contrast(LOGO_COLOURS.board, night)).toBeLessThan(2);
+    for (const ground of [night, LOGO_COLOURS.board])
+      expect(contrast(LOGO_COLOURS.gold, ground)).toBeGreaterThanOrEqual(3);
   });
 
   it("gives the career section the report's colours for a win, a draw and a loss, and its offer the hero's night blue and gold", () => {
@@ -298,6 +303,26 @@ describe('the stylesheet', () => {
         `animation at ${at}`,
       ).toBe(true);
     expect(styles).toContain('@media (prefers-reduced-motion:reduce){*{transition:none!important}}');
+  });
+
+  it("climbs the logo's line a square at a time, in the order the logo draws them, with the board", () => {
+    // The logo writes the board and then the line's squares, each a rect of its own, in the order
+    // the line climbs (tests/unit/ui/hero.test.ts). Each square after the first begins a little
+    // after the one before, so that the line climbs from the board's corner and on past it.
+    expect(styles).toContain('\n@keyframes climb{from{opacity:0;transform:translate(-5px,5px)}}\n');
+    const motion = /\n@media \(prefers-reduced-motion:no-preference\)\{(.*)\}\n/.exec(styles)![1];
+    expect(motion).toContain('.logo path,.logo rect{animation:climb .5s ');
+    const delays = [...motion.matchAll(/\.logo rect:nth-child\((\d+)\)\{animation-delay:([\d.]+)s\}/g)];
+    expect(delays.map((m) => Number(m[1]))).toEqual(
+      diagonal()
+        .map((_, i) => i + 1)
+        .slice(1),
+    );
+    const waits = delays.map((m) => Number(m[2]));
+    expect(waits[0]).toBeGreaterThan(0);
+    for (let i = 1; i < waits.length; i++) expect(waits[i]).toBeGreaterThan(waits[i - 1]);
+    // All of it within a second.
+    expect(waits.at(-1)! + 0.5).toBeLessThanOrEqual(1);
   });
 
   it("keeps the place of the hero's picture empty until the script draws in it", () => {

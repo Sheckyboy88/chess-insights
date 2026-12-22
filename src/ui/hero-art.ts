@@ -1,6 +1,6 @@
-// The picture in the hero: a career drawn as the logo is, one coil of squares, a game each, from
-// the first in the middle to the latest, in gold, at the end. The career is made up on the spot
-// from a fixed seed, so every visitor sees the same one, and the caption under it says so.
+// The picture in the hero: a career drawn as one coil of squares, a game each, from the first in
+// the middle to the latest, in gold, at the end. The career is made up on the spot from a fixed
+// seed, so every visitor sees the same one, and the caption under it says so.
 //
 // It winds out once, in about two seconds, and stops. A visitor who asks for less motion is shown
 // it whole at once. It is drawn again, whole, when its box changes size.
