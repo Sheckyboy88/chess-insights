@@ -2,7 +2,7 @@
 
 The status board for the run-book in [PLAYBOOK.md](PLAYBOOK.md). Read it at the start of every session, after [CLAUDE.md](../CLAUDE.md) and the playbook.
 
-Last updated on 22 December 2026 by the home page's new picture: the logo's line, drawn large.
+Last updated on 30 December 2026 by the home page's new picture: the logo's line, drawn large, which the owner picked over the coil.
 
 ## How to keep this file true
 
@@ -62,7 +62,7 @@ In the order the playbook runs them.
 | The new look: the name One Long Game, the long diagonal for a logo, a night-blue and gold theme in light and dark, a new home page with a picture of a made-up career, and motion where the visitor's system allows it. The owner asked on 21 December 2026 for a colour theme, a logo that signifies one long game, and a spectacular site with tasteful animation. New charts for the career section follow in a pull request of their own. | merged | [#8](https://github.com/Sheckyboy88/chess-insights/pull/8) | The owner chose the logo, the long diagonal, among six on 22 December 2026, and allowed the look's heavier first visit the same day. Whether this look stands in for decision B (art direction), or step 9a still renders three directions, is the owner's call. |
 | Serving the site from Cloudflare, which the owner chose and set up on 21 December 2026 (decision C): Cloudflare's own builds publish `main` from `wrangler.jsonc`, every pull request opens the build as Cloudflare serves it, and every merge checks Cloudflare's copy against the build that was tested. GitHub Pages goes on serving the site until the owner switches it off. | merged | [#9](https://github.com/Sheckyboy88/chess-insights/pull/9) | For the owner: the domain, then switching GitHub Pages off. See "Moving to Cloudflare", below. |
 | New charts for the career section: "Month by month", a river of the games of each month by time class; "Every rating", each time class's rating at the end of each day it was played; and a clock of when you play, in place of the table of the week, which is folded under it. Each says what a month or an hour holds, under the pointer or the keyboard. The owner asked on 21 December 2026 for new analytics, spectacular and in different kinds of charts. | merged | [#10](https://github.com/Sheckyboy88/chess-insights/pull/10) | Which charts are free is the owner's choice, of 22 December 2026: the river and every rating. The clock is in the part a visitor would pay for. |
-| The home page's picture, drawn again to match the logo: a chessboard tilted away, with a made-up career in gold up its long diagonal and on past the far corner, in place of the coil. The owner chose the logo on 22 December 2026, and the picture was still the coil that went with the logo before it. | in review | [#11](https://github.com/Sheckyboy88/chess-insights/pull/11) | The owner picks between this picture and the coil, with both in front of them, before it merges. |
+| The home page's picture, drawn again to match the logo: a chessboard tilted away, with a made-up career in gold up its long diagonal and on past the far corner, in place of the coil. The owner chose the logo on 22 December 2026, and the picture was still the coil that went with the logo before it. | merged | [#11](https://github.com/Sheckyboy88/chess-insights/pull/11) | The owner picked it over the coil on 30 December 2026. |
 
 ### Step 14, at three checkpoints
 
