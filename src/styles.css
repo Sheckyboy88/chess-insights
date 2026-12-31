@@ -12,8 +12,8 @@ button,select,input{font:inherit}
 .sr,.hero.compact h1{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .wrap{max-width:1240px;margin:0 auto;padding:0 20px}
 /* hero: night blue in both schemes, so its own colours are written here */
-.hero{--focus:var(--gold);--soft:#c3c8e0;--pale:#c9d1f5;--draw-art:#7d87bd;position:relative;background:var(--brand);color:#fff;overflow:hidden}
-.hero::before{content:"";position:absolute;top:0;right:0;bottom:0;left:0;pointer-events:none;background:radial-gradient(42% 60% at 80% 50%,rgba(245,184,61,.15),transparent 70%),repeating-conic-gradient(rgba(201,209,245,.05) 0 25%,transparent 0 50%) 0 0/56px 56px;-webkit-mask-image:linear-gradient(100deg,transparent 35%,#000 80%);mask-image:linear-gradient(100deg,transparent 35%,#000 80%)}
+.hero{--focus:var(--gold);--soft:#c3c8e0;--board:#2e3768;position:relative;background:var(--brand);color:#fff;overflow:hidden}
+.hero::before{content:"";position:absolute;top:0;right:0;bottom:0;left:0;pointer-events:none;background:radial-gradient(42% 60% at 80% 50%,rgba(141,156,255,.15),transparent 70%)}
 .hero .in{position:relative;max-width:1240px;margin:0 auto;padding:22px 20px 64px;display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr);gap:48px;align-items:center}
 .brand{display:inline-flex;align-items:center;gap:11px;min-height:44px;margin-bottom:44px;color:#fff;text-decoration:none;font:700 21px/1 "Space Grotesk",Inter,sans-serif;letter-spacing:-.015em}
 .brand .logo{width:44px;height:44px;flex:none}
@@ -35,7 +35,9 @@ button,select,input{font:inherit}
 .note.sample a,.note.file label{color:#fff;font-weight:600}
 .note.file label{text-decoration:underline;cursor:pointer}
 .note.file input:focus+label{outline:3px solid var(--focus);outline-offset:2px}
-.art{margin:0;justify-self:end;width:100%;max-width:460px}
+.art{position:relative;margin:0;justify-self:end;width:100%;max-width:480px}
+.hero .lit::before{content:"";position:absolute;top:0;right:0;width:44%;padding-top:44%;margin:-20%;pointer-events:none;background:radial-gradient(closest-side,#ffe8aa,rgba(245,184,61,.5) 9%,rgba(245,184,61,.2) 28%,rgba(245,184,61,.06) 60%,transparent)}
+@media print{.hero .lit::before{display:none}}
 .art:not(.on){visibility:hidden}
 .art canvas{display:block;width:100%;height:auto}
 .art figcaption{margin:8px 0 0;text-align:center;font-size:13px;color:var(--soft)}
@@ -45,7 +47,7 @@ button,select,input{font:inherit}
 .hero.compact .brand{margin:0}
 .hero.compact .go{margin:0;flex:1 1 420px}
 .hero.compact #recent{flex-basis:100%;margin:0}
-@media (max-width:820px){.hero .in{grid-template-columns:minmax(0,1fr);gap:32px;padding:14px 20px 40px}.brand{margin-bottom:30px}.art{justify-self:center;max-width:340px}}
+@media (max-width:820px){.hero .in{grid-template-columns:minmax(0,1fr);gap:32px;padding:14px 20px 40px}.brand{margin-bottom:30px}.art{justify-self:center;max-width:340px}.hero::before{top:60%;left:-150%}}
 .what .wrap{padding-top:48px;padding-bottom:52px}
 .what h2{font-size:28px;margin-bottom:22px}
 .what ul{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));gap:14px}
@@ -183,5 +185,6 @@ footer ul{padding-left:20px}
 /* motion: the logo's line climbs once, a square at a time, from the board's corner and on past it, and a report's tiles, findings and cards rise into place as they are first put on the page. None of it for a visitor who asks for less motion. */
 @keyframes climb{from{opacity:0;transform:translate(-5px,5px)}}
 @keyframes rise{from{opacity:0;transform:translateY(12px)}}
-@media (prefers-reduced-motion:no-preference){.logo path,.logo rect{animation:climb .5s cubic-bezier(.2,.8,.2,1) backwards}.logo rect:nth-child(2){animation-delay:.06s}.logo rect:nth-child(3){animation-delay:.12s}.logo rect:nth-child(4){animation-delay:.18s}.logo rect:nth-child(5){animation-delay:.24s}.logo rect:nth-child(6){animation-delay:.3s}.logo rect:nth-child(7){animation-delay:.36s}.logo rect:nth-child(8){animation-delay:.42s}.kpi,.finds li,.grid>.card{animation:rise .5s cubic-bezier(.2,.8,.2,1) backwards}.kpi:nth-child(2),.finds li:nth-child(2),.grid>.card:nth-child(2){animation-delay:.05s}.kpi:nth-child(3),.finds li:nth-child(3),.grid>.card:nth-child(3){animation-delay:.1s}.kpi:nth-child(n+4),.finds li:nth-child(n+4),.grid>.card:nth-child(n+4){animation-delay:.15s}}
+@keyframes glow{from{opacity:0}}
+@media (prefers-reduced-motion:no-preference){.lit::before{animation:glow .9s backwards}.logo path,.logo rect{animation:climb .5s cubic-bezier(.2,.8,.2,1) backwards}.logo rect:nth-child(2){animation-delay:.06s}.logo rect:nth-child(3){animation-delay:.12s}.logo rect:nth-child(4){animation-delay:.18s}.logo rect:nth-child(5){animation-delay:.24s}.logo rect:nth-child(6){animation-delay:.3s}.logo rect:nth-child(7){animation-delay:.36s}.logo rect:nth-child(8){animation-delay:.42s}.kpi,.finds li,.grid>.card{animation:rise .5s cubic-bezier(.2,.8,.2,1) backwards}.kpi:nth-child(2),.finds li:nth-child(2),.grid>.card:nth-child(2){animation-delay:.05s}.kpi:nth-child(3),.finds li:nth-child(3),.grid>.card:nth-child(3){animation-delay:.1s}.kpi:nth-child(n+4),.finds li:nth-child(n+4),.grid>.card:nth-child(n+4){animation-delay:.15s}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}

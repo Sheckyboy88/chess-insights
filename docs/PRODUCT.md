@@ -12,7 +12,7 @@ This is the career retrospective for online chess players. A player types a user
 
 We analyse whole histories and never one game at a time.
 
-Single-game review already belongs to chess.com and Lichess. They have the board, the engine and the player's attention at the moment a game ends, and we would lose to them there. Today's home page still leads with it: the hero shows one position with an evaluation bar, which is the look of single-game review.
+Single-game review already belongs to chess.com and Lichess. They have the board, the engine and the player's attention at the moment a game ends, and we would lose to them there. The home page led with it until 21 December 2026: the hero showed one position with an evaluation bar, which is the look of single-game review.
 
 Looking at the whole history is not enough of a difference by itself either, because several free dashboards already claim "whole history". The same averages over more games are not a reason to choose us. We win on three things.
 
