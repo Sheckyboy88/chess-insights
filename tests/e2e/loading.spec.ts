@@ -270,6 +270,65 @@ test('two months in a row that do not load end the download, and say so', async 
   );
 });
 
+// Seen on 31 December 2026 (docs/DATA.md): once a browser has asked for about 75 months in a
+// short time, chess.com answers every month 429 for about a minute, without the CORS headers its
+// other answers carry, so that the page sees no answer at all.
+test("chess.com's limit on months, which the page sees as no answer: the month is asked for again a minute later, and every game gets in", async ({
+  visitor,
+}, info) => {
+  test.setTimeout(180_000);
+  const { context, page, net } = await visitor();
+  const heads: number[] = [];
+  context.on('request', (r) => {
+    if (r.method() === 'HEAD') heads.push(Date.now());
+  });
+  // From the fourth month asked for, September 2026, chess.com refuses every month for a minute.
+  let asked = 0;
+  let from = 0;
+  net.fail = (path) => {
+    if (!MONTH.test(path)) return undefined;
+    if (++asked === 4) from = Date.now();
+    return from && Date.now() - from < 60_000 ? 'limit' : undefined;
+  };
+  await page.goto(`${NEW}?u=${USERS[300]}`);
+  await expect
+    .poll(() => stripText(page), { timeout: 30_000 })
+    .toContain(
+      "chess.com didn't answer. It stops answering for about a minute once a browser has asked for many months in a short time. Asking again in a minute.",
+    );
+  // The three months that are in are drawn meanwhile, and nothing is said to be missing.
+  expect(await stripText(page)).toContain('3 of 12 months');
+  await expect(page.locator('#report')).toBeVisible();
+  await reportDone(page, 150_000);
+  await expect(page.locator('#who p')).toContainText('300 games from Jan 2026 to Dec 2026');
+  // The note under the headline names the fixture's variants, and no month missing.
+  await expect(page.locator('#report .warn')).toHaveText('9 variant games (like Chess960) are left out.');
+  // September four times, 1, 2 and 4 seconds apart, all refused, then the site's own server once,
+  // which answered, then September once more, a minute after the fourth, and then the rest.
+  expect(monthsAsked(net)).toEqual([
+    '2026/12',
+    '2026/11',
+    '2026/10',
+    ...Array<string>(5).fill('2026/09'),
+    '2026/08',
+    '2026/07',
+    '2026/06',
+    '2026/05',
+    '2026/04',
+    '2026/03',
+    '2026/02',
+    '2026/01',
+  ]);
+  const september = net.sent.filter((s) => s.path.endsWith('/games/2026/09'));
+  expect(heads).toHaveLength(1);
+  expect(heads[0]).toBeGreaterThanOrEqual(september[3].at);
+  expect(september[4].at - september[3].at).toBeGreaterThanOrEqual(60_000);
+  note(info, 'wait', `${september[4].at - september[3].at} ms from the fourth request to the fifth`);
+  expect(net.most[HOSTS.chessCom]).toBe(1);
+  // Nothing is paused.
+  expect(await pausesKept(page)).toEqual([]);
+});
+
 /** An account the stand-in for chess.com never answers: every request is cut off (src/fixtures/dev-server.ts). */
 const SILENT = 'synthetic-never-answers';
 /** The pauses the browser keeps (src/data/breaker.ts): each site's, as [key, value] pairs. */

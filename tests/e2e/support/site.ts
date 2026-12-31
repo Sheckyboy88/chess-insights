@@ -78,6 +78,29 @@ export interface Sent {
   headers: Record<string, string>;
 }
 
+/**
+ * What chess.com answered a browser on 31 December 2026, for every month it asked for during about
+ * a minute, once it had asked for about 75 in a short time (docs/DATA.md): 429, with a wait in
+ * `Retry-After`, and without the `Access-Control-Allow-Origin: *` its other answers carry. A page
+ * on another origin cannot read it: to the page it is no answer at all. Playwright gives a
+ * fulfilled answer that has no such header one that names the page's origin (its issue 12929), so
+ * this one names another origin, which the browser refuses the same way.
+ */
+export const LIMITED = {
+  status: 429,
+  headers: {
+    'content-type': 'application/json',
+    'retry-after': '27',
+    'cache-control': 'private, max-age=0, no-store, no-cache, must-revalidate, post-check=0, pre-check=0',
+    'access-control-allow-origin': 'https://www.chess.com',
+  },
+  body: JSON.stringify({
+    status: 'error',
+    message:
+      'Too Many Requests — PubAPI monthly game archives allow serial requests; please back off and retry.',
+  }),
+} as const;
+
 export interface Net {
   /** The stand-in for api.chess.com. `api.log` lists every path asked for, in order. */
   api: MockApi;
@@ -104,11 +127,12 @@ export interface Net {
   instead: ((path: string, nth: number) => unknown) | null;
   /**
    * Answer a request for the API with a failure: a status, which comes with an empty JSON body
-   * as chess.com's own errors do, or 'network' for a connection that drops. Undefined lets the
-   * stand-in answer. `nth` counts the requests for this path, from 1. A test may set this at
-   * any time.
+   * as chess.com's own errors do, 'network' for a connection that drops, or 'limit' for what
+   * chess.com answers once a browser has asked for many months in a short time (`LIMITED`).
+   * Undefined lets the stand-in answer. `nth` counts the requests for this path, from 1. A test
+   * may set this at any time.
    */
-  fail: ((path: string, nth: number) => number | 'network' | undefined) | null;
+  fail: ((path: string, nth: number) => number | 'network' | 'limit' | undefined) | null;
   /**
    * Hold back the answer to a request for chess.com or Lichess until the promise this gives is
    * kept. `path` is the address's path ("/pub/player/…" for chess.com, "/api/…" or "/oauth" for
@@ -279,6 +303,7 @@ export async function surround(context: BrowserContext, options: VisitorOptions 
           if (failure !== undefined || other !== undefined) {
             net.api.log.push(url.pathname);
             if (failure === 'network') await route.abort('connectionreset');
+            else if (failure === 'limit') await route.fulfill(LIMITED);
             else
               await route.fulfill({
                 status: failure ?? 200,

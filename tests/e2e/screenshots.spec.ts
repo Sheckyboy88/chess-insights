@@ -6,7 +6,8 @@
 // arrive, a report of a chess.com account and a Lichess account together, the same report while
 // Lichess's games load with the offer to sign in, the form that adds an account, a Lichess account
 // that was told to slow down, the report of a PGN file, the home page with Lichess chosen, and a
-// report in a browser that keeps nothing; and the career section, on its own, as every report has
+// report in a browser that keeps nothing; a report while the page waits out chess.com's limit on
+// months; and the career section, on its own, as every report has
 // it, in the preview of the lock, unlocked for a career on two sites, for a career with months
 // missing, and when its script does not arrive; and a report sold through the stand-in for Polar,
 // in development, since a build sells nothing while payments are off: the offer, its terms of
@@ -270,6 +271,23 @@ for (const look of Object.keys(NAMES) as Look[]) {
     await expect(page.locator('.kpi b').first()).toHaveText(games, { timeout: 10_000 });
     await save(page, `loading-${NAMES[look]}-after`);
     release();
+  });
+
+  // New with the wait for chess.com's limit on months, 31 December 2026.
+  test(`a report while chess.com's limit on months is waited out, ${NAMES[look]}`, async ({ visitor }) => {
+    const { page, net } = await visitor({ look, scale: scale(look) });
+    // June 2024 is refused as chess.com refuses months for about a minute once a browser has asked
+    // for many, so the picture is of the thirty months from July 2024 to December 2026, while the
+    // page waits the minute before it asks again.
+    net.fail = (path) => (path.endsWith('/games/2024/06') ? 'limit' : undefined);
+    await page.goto(`${NEW}?u=${USERS[3000]}`);
+    await expect
+      .poll(() => stripText(page), { timeout: 60_000 })
+      .toContain("chess.com didn't answer. It stops answering for about a minute");
+    // The report is drawn again at most every two seconds: wait for the drawing of all thirty.
+    const games = /([\d,]+) games/.exec(await page.locator('#strip-line').innerText())![1];
+    await expect(page.locator('.kpi b').first()).toHaveText(games, { timeout: 10_000 });
+    await save(page, `limit-wait-${NAMES[look]}-after`);
   });
 
   test(`a chess.com account and a Lichess account in one report, ${NAMES[look]}`, async ({ visitor }) => {
