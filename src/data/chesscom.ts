@@ -48,9 +48,9 @@ export const LIMIT_MS = 60 * 1000;
  * Whether a lookup still waits for a month that gets no answer (LIMIT_MS), by the signal the
  * lookup gives chess.com: the host gives every chess.com account of a lookup the same one
  * (`siteSignal` in host.ts), and each lookup its own, "Try now" and "Resume" included. Lost once a
- * wait has been in vain, until chess.com answers something again: it is then silent for longer
- * than its limit, and two months in a row end each download as before, a minute later in all and
- * not a minute later for each account.
+ * wait has been in vain, until chess.com answers a request for a month with anything, a month or
+ * an error: it is then silent for longer than its limit, and two months in a row end each download
+ * as before, a minute later in all and not a minute later for each account.
  */
 const patience = new WeakMap<AbortSignal, { patient: boolean }>();
 
