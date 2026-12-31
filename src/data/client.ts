@@ -113,9 +113,11 @@ export interface Waiting {
   /**
    * What is waited for. Trouble with the last attempt, before the next one; or, before the first:
    * 'tab', another tab's turn at the site, or 'quiet', the wait the site asked for after a 429,
-   * which every tab keeps.
+   * which every tab keeps. 'limit' is a source's own wait, not the client's: a chess.com month
+   * that got no answer after every attempt, waited for before it is asked for once more
+   * (`LIMIT_MS` in chesscom.ts).
    */
-  trouble: 'slow-down' | 'server' | 'no-answer' | 'unreadable' | 'tab' | 'quiet';
+  trouble: 'slow-down' | 'server' | 'no-answer' | 'unreadable' | 'tab' | 'quiet' | 'limit';
   /** How long, in ms. 0 for 'tab': another tab's turn lasts as long as its request. */
   ms: number;
   /** The attempts made so far, from 1; 0 before the first. */

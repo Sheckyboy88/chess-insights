@@ -5,7 +5,7 @@
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
 import { describe, expect, it } from 'vitest';
 import type { ArchiveGame, GameDetail } from '../../../src/core/types.ts';
-import { readMonth, syncChessCom } from '../../../src/data/chesscom.ts';
+import { LIMIT_MS, readMonth, syncChessCom } from '../../../src/data/chesscom.ts';
 import {
   CHESS_COM_POLICY,
   createClient,
@@ -483,13 +483,19 @@ describe('a month that cannot be loaded', () => {
     const { end, feed } = await sync(s);
     expect(end.value).toEqual({ end: 'done' });
     expect(feed.failures).toEqual(['2026/11', '2026/09', '2026/07']);
-    // No answer and no JSON are asked again after each wait. "Not found" is not.
-    expect(s.waits).toEqual([...CHESS_COM_POLICY.retry, ...CHESS_COM_POLICY.retry]);
+    // No answer and no JSON are asked again after each wait, and no answer once more after a
+    // minute too (see "chess.com's limit on months"). "Not found" is not asked again.
+    expect(s.waits).toEqual([
+      ...CHESS_COM_POLICY.retry,
+      LIMIT_MS,
+      ...CHESS_COM_POLICY.retry,
+      ...CHESS_COM_POLICY.retry,
+    ]);
     expect([
       asked(s, monthUrl('2026/11')),
       asked(s, monthUrl('2026/09')),
       asked(s, monthUrl('2026/07')),
-    ]).toEqual([4, 1, 4]);
+    ]).toEqual([8, 1, 4]);
     expect(feed.order).toHaveLength(9);
   });
 
@@ -509,7 +515,7 @@ describe('a month that cannot be loaded', () => {
     expect(urls(s).at(-1)).toBe(monthUrl('2026/10', 'synthetic-offline'));
   });
 
-  it('is counted as failed when it gets no answer while the site’s own server does answer, and the download goes on', async () => {
+  it('is counted as failed when it gets no answer while the site’s own server does answer, a minute later too, and the download goes on', async () => {
     const s = site(
       [
         account('silent-month', {
@@ -522,6 +528,8 @@ describe('a month that cannot be loaded', () => {
     expect(end.value).toEqual({ end: 'done' });
     expect(feed.failures).toEqual(['2026/10']);
     expect(feed.order).toHaveLength(11);
+    expect(asked(s, monthUrl('2026/10', 'synthetic-silent-month'))).toBe(8);
+    expect(s.waits).toEqual([...CHESS_COM_POLICY.retry, LIMIT_MS, ...CHESS_COM_POLICY.retry]);
   });
 
   it('is asked again after a dropped connection, and the download goes on', async () => {
@@ -568,6 +576,258 @@ describe('a month that cannot be loaded', () => {
     expect(failed.message).toContain('/games/2026/09');
     expect(feed.failures).toEqual(['2026/10', '2026/09']);
     expect(urls(s).at(-1)).toBe(monthUrl('2026/09'));
+  });
+});
+
+// chess.com stops answering a browser's months for about a minute once it has asked for about 75
+// in a short time, one at a time or not. Its 429 carries no CORS header, so a page sees no answer
+// at all (LIMIT_MS in src/data/chesscom.ts, and docs/DATA.md).
+describe("chess.com's limit on months", () => {
+  /** An account whose months in `yms` get no answer the first `n` times each is asked for. */
+  const silentAt = (name: string, n: number, ...yms: string[]): MockPlayer =>
+    account(name, {
+      fault: (what, m, attempt) =>
+        what === 'month' && m !== null && yms.includes(m) && attempt <= n ? 'network' : null,
+    });
+  /** The waits a source told of, leaving out each time it said a wait was over. */
+  const waitsTold = (feed: Told): string[] =>
+    feed.log.filter((l) => l.startsWith('waiting') && l !== 'waiting over');
+
+  it('asks once more for a month that got no answer, a minute after its last attempt, says so while it waits, and the download goes on', async () => {
+    const s = site([silentAt('limited', 4, '2026/10')], { probe: () => Promise.resolve(true) });
+    const { end, feed } = await sync(s, 'synthetic-limited');
+    expect(end.value).toEqual({ end: 'done' });
+    expect(feed.failures).toEqual([]);
+    expect(feed.order).toEqual(MONTHS);
+    expect(s.waits).toEqual([...CHESS_COM_POLICY.retry, LIMIT_MS]);
+    // Four attempts, 1, 2 and 4 seconds apart, each answered after 0.1 seconds, and a fifth a
+    // minute after the fourth's end.
+    const october = s.requests.filter((r) => r.url === monthUrl('2026/10', 'synthetic-limited'));
+    expect(october.map((r) => r.at - october[0].at)).toEqual([0, 1100, 3200, 7300, 67400]);
+    // The client's three waits, then the minute, which is over before the fifth attempt.
+    expect(waitsTold(feed)).toEqual([
+      'waiting no-answer 1000 1',
+      'waiting no-answer 2000 2',
+      'waiting no-answer 4000 3',
+      `waiting limit ${LIMIT_MS} 0`,
+    ]);
+    expect(feed.log[feed.log.indexOf(`waiting limit ${LIMIT_MS} 0`) + 1]).toBe('waiting over');
+    expect(s.most).toBe(1);
+  });
+
+  it('waits for it once, and not again until chess.com answers: two months in a row that get no answer end the download as before', async () => {
+    const s = site([silentAt('gone-quiet', Infinity, '2026/10', '2026/09')], {
+      probe: () => Promise.resolve(true),
+    });
+    const { end, feed } = await sync(s, 'synthetic-gone-quiet');
+    expect(end.value).toMatchObject({ end: 'trouble', why: 'twice' });
+    const failed = (end.value as Outcome & { failed: Failed }).failed;
+    expect([failed.trouble, failed.connection]).toEqual(['no-answer', true]);
+    expect(feed.failures).toEqual(['2026/10', '2026/09']);
+    expect(s.waits).toEqual([
+      ...CHESS_COM_POLICY.retry,
+      LIMIT_MS,
+      ...CHESS_COM_POLICY.retry,
+      ...CHESS_COM_POLICY.retry,
+    ]);
+    expect([
+      asked(s, monthUrl('2026/10', 'synthetic-gone-quiet')),
+      asked(s, monthUrl('2026/09', 'synthetic-gone-quiet')),
+    ]).toEqual([8, 4]);
+    expect(urls(s).at(-1)).toBe(monthUrl('2026/09', 'synthetic-gone-quiet'));
+  });
+
+  it('waits again for a later month once chess.com has answered in between, as often as it takes', async () => {
+    const s = site([silentAt('limited-twice', 4, '2026/10', '2026/05')], {
+      probe: () => Promise.resolve(true),
+    });
+    const { end, feed } = await sync(s, 'synthetic-limited-twice');
+    expect(end.value).toEqual({ end: 'done' });
+    expect(feed.failures).toEqual([]);
+    expect(feed.order).toEqual(MONTHS);
+    expect(s.waits).toEqual([...CHESS_COM_POLICY.retry, LIMIT_MS, ...CHESS_COM_POLICY.retry, LIMIT_MS]);
+  });
+
+  it('waits again once chess.com has answered anything, a month it no longer has included', async () => {
+    // October gets no answer, even after the minute, and fails: nothing more is waited for until
+    // chess.com answers. September is answered 410, which is an answer. August then gets no answer
+    // four times, is waited for, and answers.
+    const s = site(
+      [
+        account('answered-between', {
+          fault: (what, m, attempt) =>
+            what !== 'month'
+              ? null
+              : m === '2026/10'
+                ? 'network'
+                : m === '2026/09'
+                  ? 410
+                  : m === '2026/08' && attempt <= 4
+                    ? 'network'
+                    : null,
+        }),
+      ],
+      { probe: () => Promise.resolve(true) },
+    );
+    const { end, feed } = await sync(s, 'synthetic-answered-between');
+    expect(end.value).toEqual({ end: 'done' });
+    expect(feed.failures).toEqual(['2026/10']);
+    expect(feed.months.get('2026/09')?.gone).toBe(true);
+    expect(feed.order).toEqual(MONTHS.filter((ym) => ym !== '2026/10'));
+    expect(s.waits).toEqual([
+      ...CHESS_COM_POLICY.retry,
+      LIMIT_MS,
+      ...CHESS_COM_POLICY.retry,
+      ...CHESS_COM_POLICY.retry,
+      LIMIT_MS,
+    ]);
+    expect(asked(s, monthUrl('2026/08', 'synthetic-answered-between'))).toBe(5);
+  });
+
+  it.each([
+    [404, ['2026/10']],
+    [410, []],
+    [500, ['2026/10']],
+  ] as const)(
+    'waits again for a later month when the month asked for once more is answered %i: chess.com is not silent',
+    async (status, failures) => {
+      // October gets no answer four times, and then this status. September gets no answer four
+      // times, and then answers.
+      const s = site(
+        [
+          account('answered-after', {
+            fault: (what, m, attempt) =>
+              what !== 'month'
+                ? null
+                : (m === '2026/10' || m === '2026/09') && attempt <= 4
+                  ? 'network'
+                  : m === '2026/10'
+                    ? status
+                    : null,
+          }),
+        ],
+        { probe: () => Promise.resolve(true) },
+      );
+      const { end, feed } = await sync(s, 'synthetic-answered-after');
+      expect(end.value).toEqual({ end: 'done' });
+      expect(feed.failures).toEqual(failures);
+      expect(feed.order).toContain('2026/09');
+      expect(s.waits.filter((ms) => ms === LIMIT_MS)).toHaveLength(2);
+      expect(asked(s, monthUrl('2026/09', 'synthetic-answered-after'))).toBe(5);
+    },
+  );
+
+  it('is shared by the accounts of one lookup, which the host gives one signal for chess.com: a silent chess.com costs one minute in all', async () => {
+    const quiet: MockPlayer['fault'] = (what) => (what === 'month' ? 'network' : null);
+    const s = site([account('quiet-a', { fault: quiet }), account('quiet-b', { fault: quiet })], {
+      probe: () => Promise.resolve(true),
+    });
+    const lookup = new AbortController();
+    const ends = ['synthetic-quiet-a', 'synthetic-quiet-b'].map((name) =>
+      watch(syncChessCom(name, CHESS_COM, new Map(), s.env(), lookup.signal, told()), s.clock),
+    );
+    await s.clock.runAll();
+    for (const e of ends) expect(e.value).toMatchObject({ end: 'trouble', why: 'twice' });
+    expect(s.waits.filter((ms) => ms === LIMIT_MS)).toHaveLength(1);
+    // The first month to go silent is asked for eight times, every other four.
+    const asks = ['synthetic-quiet-a', 'synthetic-quiet-b'].flatMap((name) =>
+      ['2026/12', '2026/11'].map((ym) => asked(s, monthUrl(ym, name))),
+    );
+    expect(asks.sort()).toEqual([4, 4, 4, 8]);
+  });
+
+  it('is had again by the next lookup, as after "Try now": a wait in vain is not held against it', async () => {
+    const s = site([silentAt('quiet-again', Infinity, '2026/12', '2026/11')], {
+      probe: () => Promise.resolve(true),
+    });
+    const one = await sync(s, 'synthetic-quiet-again');
+    expect(one.end.value).toMatchObject({ end: 'trouble', why: 'twice' });
+    const two = await sync(s, 'synthetic-quiet-again');
+    expect(two.end.value).toMatchObject({ end: 'trouble', why: 'twice' });
+    expect(s.waits.filter((ms) => ms === LIMIT_MS)).toHaveLength(2);
+  });
+
+  it('is not waited for when the site’s own server does not answer either: the browser is offline, and the download ends at once', async () => {
+    const s = site([silentAt('offline-limit', Infinity, '2026/10')], { probe: () => Promise.resolve(false) });
+    const { end } = await sync(s, 'synthetic-offline-limit');
+    expect(end.value).toMatchObject({ end: 'trouble', why: 'no-answer' });
+    expect(s.waits).toEqual([...CHESS_COM_POLICY.retry]);
+    expect(asked(s, monthUrl('2026/10', 'synthetic-offline-limit'))).toBe(4);
+  });
+
+  it('is not waited for after the profile: it ends the download as before', async () => {
+    const s = site([], { probe: () => Promise.resolve(true) });
+    const { end } = await sync(s, 'synthetic-never-answers');
+    expect(end.value).toMatchObject({ end: 'trouble', why: 'no-answer' });
+    expect(s.waits).toEqual([...CHESS_COM_POLICY.retry]);
+    expect(urls(s)).toEqual(Array<string>(4).fill(player('synthetic-never-answers')));
+  });
+
+  it('is not waited for after the list of months: it ends the download as before', async () => {
+    const s = site([account('silent-list', { fault: (what) => (what === 'archives' ? 'network' : null) })], {
+      probe: () => Promise.resolve(true),
+    });
+    const { end } = await sync(s, 'synthetic-silent-list');
+    expect(end.value).toMatchObject({ end: 'trouble', why: 'no-answer' });
+    expect(s.waits).toEqual([...CHESS_COM_POLICY.retry]);
+    const list = `${player('synthetic-silent-list')}/games/archives`;
+    expect(urls(s)).toEqual([player('synthetic-silent-list'), ...Array<string>(4).fill(list)]);
+  });
+
+  it('ends with an AbortError while it waits the minute, at once, says the wait is over, and asks for nothing more', async () => {
+    const s = site([silentAt('stopped-limit', 4, '2026/10')], { probe: () => Promise.resolve(true) });
+    const stop = new AbortController();
+    const feed = told();
+    let asks = 0;
+    let stopped = 0;
+    // Stopped half way through the minute.
+    const october = monthUrl('2026/10', 'synthetic-stopped-limit');
+    s.clock.setTimeout(function check() {
+      if (feed.log.at(-1) === `waiting limit ${LIMIT_MS} 0`) {
+        asks = s.requests.length;
+        s.clock.setTimeout(() => {
+          stopped = s.clock.time;
+          stop.abort();
+        }, LIMIT_MS / 2);
+      } else s.clock.setTimeout(check, 100);
+    }, 100);
+    const { end } = await sync(s, 'synthetic-stopped-limit', { stop, feed });
+    expect(isStop(end.error)).toBe(true);
+    expect(stopped).toBeGreaterThan(0);
+    expect(end.at).toBe(stopped);
+    expect(s.requests).toHaveLength(asks);
+    expect(asked(s, october)).toBe(4);
+    expect(feed.log.at(-1)).toBe('waiting over');
+  });
+
+  it('keeps the turn through the minute, so that another tab asks chess.com nothing meanwhile', async () => {
+    const s = site([silentAt('limited-tab', 4, '2026/10')], { probe: () => Promise.resolve(true) });
+    const idb = new IDBFactory();
+    const stores = [
+      await openStore({ indexedDB: idb, IDBKeyRange }),
+      await openStore({ indexedDB: idb, IDBKeyRange }),
+    ];
+    const names = ['synthetic-limited-tab', ME];
+    const ends = stores.map((store, i) =>
+      watch(
+        syncChessCom(
+          names[i],
+          CHESS_COM,
+          new Map(),
+          { ...s.env(store), client: tab(s, store, `tab-${i}`) },
+          new AbortController().signal,
+          told(),
+        ),
+        s.clock,
+      ),
+    );
+    await s.clock.runAll();
+    expect(ends.map((e) => e.value)).toEqual([{ end: 'done' }, { end: 'done' }]);
+    const october = s.requests.filter((r) => r.url === monthUrl('2026/10', 'synthetic-limited-tab'));
+    expect(october).toHaveLength(5);
+    // Nothing at all is asked between the fourth attempt's end and the fifth.
+    expect(s.requests.filter((r) => r.at > october[3].at && r.at < october[4].at)).toEqual([]);
+    expect(s.most).toBe(1);
   });
 });
 

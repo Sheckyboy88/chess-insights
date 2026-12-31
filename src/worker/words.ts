@@ -100,6 +100,12 @@ export function waitNote(site: Site, w: Waiting): string {
   const s = SITE[site];
   // Another tab of this browser has the site: how long its turn lasts is not known.
   if (w.trouble === 'tab') return `Another tab is asking ${s}, so this one waits its turn.`;
+  // What chess.com does once a browser has asked for many months: the page cannot see that it was
+  // this, only that a month got no answer while this site's own server did (LIMIT_MS in
+  // chesscom.ts), so it says that this may be why. The line can be drawn again during the wait, as
+  // another account loads, so it says "a minute" and does not count the seconds down.
+  if (w.trouble === 'limit')
+    return `${s} didn't answer. It stops answering for about a minute once a browser has asked for many months in a short time, which may be why. Asking again in ${timeLeft(w.ms)}.`;
   const why =
     w.trouble === 'slow-down' || w.trouble === 'quiet'
       ? `${s} asked this browser to slow down.`

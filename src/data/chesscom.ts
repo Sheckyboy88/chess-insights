@@ -19,6 +19,11 @@
 // may be one it kept while the month was still being played, and that copy, handed back without
 // asking, would be kept for good as the finished month. The profile and the list of months are
 // asked for the same way too: they change, but rarely.
+//
+// chess.com limits how many monthly archives one browser may download in a short time, serial
+// requests included (LIMIT_MS). Its refusal carries no CORS header, so the page sees no answer at
+// all. A month that gets no answer while this site's own server answers is asked for once more,
+// after a wait that outlasts the limit, before it counts as failed.
 
 import { fromChessCom } from '../core/record.ts';
 import type { ArchiveGame, GameDetail, GameRecord } from '../core/types.ts';
@@ -26,6 +31,34 @@ import { Failed, type Hold, type Waiting } from './client.ts';
 import { planMonths } from './months.ts';
 import type { MonthEntry } from './store.ts';
 import { cleanProfile, inOrder, keep, trouble, type Feed, type Outcome, type SourceEnv } from './source.ts';
+
+/**
+ * How long a month that got no answer waits, in ms, before it is asked for once more. Seen from a
+ * browser on 31 December 2026: after about 75 months asked for in under 40 seconds, one at a time,
+ * chess.com answers every month 429, "Too Many Requests — PubAPI monthly game archives allow serial
+ * requests; please back off and retry.", with a `Retry-After` that ends about 60 seconds after its
+ * first refusal. The answer carries no Access-Control-Allow-Origin, where its 200s carry `*`, so a
+ * page on another origin can read neither the status nor the wait: to the page it is no answer at
+ * all. The client has asked four times by then, over 7 seconds (`CHESS_COM_POLICY`), so this wait
+ * ends past the minute. The turn is kept through it, so no other tab asks chess.com meanwhile.
+ */
+export const LIMIT_MS = 60 * 1000;
+
+/**
+ * Whether a lookup still waits for a month that gets no answer (LIMIT_MS), by the signal the
+ * lookup gives chess.com: the host gives every chess.com account of a lookup the same one
+ * (`siteSignal` in host.ts), and each lookup its own, "Try now" and "Resume" included. Lost once a
+ * wait has been in vain, until chess.com answers a request for a month with anything, a month or
+ * an error: it is then silent for longer than its limit, and two months in a row end each download
+ * as before, a minute later in all and not a minute later for each account.
+ */
+const patience = new WeakMap<AbortSignal, { patient: boolean }>();
+
+function patienceOf(signal: AbortSignal): { patient: boolean } {
+  let p = patience.get(signal);
+  if (!p) patience.set(signal, (p = { patient: true }));
+  return p;
+}
 
 /**
  * A month as chess.com sent it, read into records and details. Games that are not the player's, or
@@ -93,6 +126,41 @@ export async function syncChessCom(
       feed.waiting(null);
     }
   };
+  /** Whether this lookup still waits for a month that gets no answer (`patience`). */
+  const calm = patienceOf(signal);
+  /**
+   * A month, asked for once more after LIMIT_MS when it gets no answer while this site's own
+   * server answers (`Failed.connection` not false): most likely chess.com's limit, which a page
+   * cannot see. Anything else is thrown as it comes.
+   */
+  const getMonth = async (url: string, within: Hold): Promise<unknown> => {
+    /** Ask, and note whether chess.com answered at all. */
+    const ask = async (): Promise<unknown> => {
+      try {
+        const body = await get(url, within);
+        calm.patient = true;
+        return body;
+      } catch (e) {
+        // An answer, if not the one asked for: chess.com is not silent.
+        if (e instanceof Failed && e.trouble !== 'no-answer') calm.patient = true;
+        throw e;
+      }
+    };
+    try {
+      return await ask();
+    } catch (e) {
+      if (!(e instanceof Failed) || e.trouble !== 'no-answer' || e.connection === false || !calm.patient)
+        throw e;
+      calm.patient = false;
+      try {
+        feed.waiting({ trouble: 'limit', ms: LIMIT_MS, attempt: 0 });
+        await env.sleep(LIMIT_MS, signal);
+      } finally {
+        feed.waiting(null);
+      }
+      return await ask();
+    }
+  };
 
   let profile: unknown;
   let list: unknown;
@@ -137,7 +205,7 @@ export async function syncChessCom(
       }
       let body: unknown;
       try {
-        body = await get(url, held);
+        body = await getMonth(url, held);
       } catch (e) {
         if (!(e instanceof Failed)) throw e;
         // A refusal, or a request to slow down that every wait has not answered, is about the site
