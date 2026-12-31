@@ -410,7 +410,7 @@ describe('what a wait is for', () => {
       'chess.com',
       'limit',
       60000,
-      "chess.com didn't answer. It stops answering for about a minute once a browser has asked for many months in a short time. Asking again in a minute.",
+      "chess.com didn't answer. It stops answering for about a minute once a browser has asked for many months in a short time, which may be why. Asking again in a minute.",
     ],
   ] as const)('%s, %s, %i ms', (site, trouble, ms, said) => {
     expect(waitNote(site, wait(trouble, ms))).toBe(said);
@@ -465,7 +465,7 @@ describe('the line above the report while this tab waits for its turn at a site'
 });
 
 describe("the line above the report while chess.com's limit on months is waited out", () => {
-  it('says it is asking chess.com, counts the months, and says why it waits and for how long', () => {
+  it('counts the months, and says why it may be waiting and for how long', () => {
     const s = stripOf(
       input({
         accounts: [acct({ months: 80, total: 194, wait: { trouble: 'limit', ms: 60_000, attempt: 0 } })],
@@ -476,7 +476,7 @@ describe("the line above the report while chess.com's limit on months is waited 
     expect([s.title, s.line, s.note]).toEqual([
       'Loading games for Hikaru',
       '80 of 194 months: covers 2025 to 2026 so far · 7,120 games',
-      "chess.com didn't answer. It stops answering for about a minute once a browser has asked for many months in a short time. Asking again in a minute.",
+      "chess.com didn't answer. It stops answering for about a minute once a browser has asked for many months in a short time, which may be why. Asking again in a minute.",
     ]);
   });
 });

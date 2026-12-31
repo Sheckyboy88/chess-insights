@@ -45,6 +45,22 @@ import { cleanProfile, inOrder, keep, trouble, type Feed, type Outcome, type Sou
 export const LIMIT_MS = 60 * 1000;
 
 /**
+ * Whether a lookup still waits for a month that gets no answer (LIMIT_MS), by the signal the
+ * lookup gives chess.com: the host gives every chess.com account of a lookup the same one
+ * (`siteSignal` in host.ts), and each lookup its own, "Try now" and "Resume" included. Lost once a
+ * wait has been in vain, until chess.com answers something again: it is then silent for longer
+ * than its limit, and two months in a row end each download as before, a minute later in all and
+ * not a minute later for each account.
+ */
+const patience = new WeakMap<AbortSignal, { patient: boolean }>();
+
+function patienceOf(signal: AbortSignal): { patient: boolean } {
+  let p = patience.get(signal);
+  if (!p) patience.set(signal, (p = { patient: true }));
+  return p;
+}
+
+/**
  * A month as chess.com sent it, read into records and details. Games that are not the player's, or
  * not finished, are not counted. null for a body with no list of games, which says nothing about
  * the month: a month with no games comes as an empty list.
@@ -110,40 +126,40 @@ export async function syncChessCom(
       feed.waiting(null);
     }
   };
-  /**
-   * Whether a month that gets no answer is waited for (LIMIT_MS). Not once a wait has been in vain,
-   * until chess.com answers something again: it is then silent for longer than its limit, and two
-   * months in a row end the download as before, without two more minutes of waiting.
-   */
-  let patient = true;
+  /** Whether this lookup still waits for a month that gets no answer (`patience`). */
+  const calm = patienceOf(signal);
   /**
    * A month, asked for once more after LIMIT_MS when it gets no answer while this site's own
    * server answers (`Failed.connection` not false): most likely chess.com's limit, which a page
    * cannot see. Anything else is thrown as it comes.
    */
   const getMonth = async (url: string, within: Hold): Promise<unknown> => {
-    let body: unknown;
-    try {
-      body = await get(url, within);
-    } catch (e) {
-      if (!(e instanceof Failed)) throw e;
-      if (e.trouble !== 'no-answer') {
+    /** Ask, and note whether chess.com answered at all. */
+    const ask = async (): Promise<unknown> => {
+      try {
+        const body = await get(url, within);
+        calm.patient = true;
+        return body;
+      } catch (e) {
         // An answer, if not the one asked for: chess.com is not silent.
-        patient = true;
+        if (e instanceof Failed && e.trouble !== 'no-answer') calm.patient = true;
         throw e;
       }
-      if (!patient || e.connection === false) throw e;
-      patient = false;
+    };
+    try {
+      return await ask();
+    } catch (e) {
+      if (!(e instanceof Failed) || e.trouble !== 'no-answer' || e.connection === false || !calm.patient)
+        throw e;
+      calm.patient = false;
       try {
         feed.waiting({ trouble: 'limit', ms: LIMIT_MS, attempt: 0 });
         await env.sleep(LIMIT_MS, signal);
       } finally {
         feed.waiting(null);
       }
-      body = await get(url, within);
+      return await ask();
     }
-    patient = true;
-    return body;
   };
 
   let profile: unknown;

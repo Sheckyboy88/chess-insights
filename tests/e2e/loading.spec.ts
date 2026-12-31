@@ -294,7 +294,7 @@ test("chess.com's limit on months, which the page sees as no answer: the month i
   await expect
     .poll(() => stripText(page), { timeout: 30_000 })
     .toContain(
-      "chess.com didn't answer. It stops answering for about a minute once a browser has asked for many months in a short time. Asking again in a minute.",
+      "chess.com didn't answer. It stops answering for about a minute once a browser has asked for many months in a short time, which may be why. Asking again in a minute.",
     );
   // The three months that are in are drawn meanwhile, and nothing is said to be missing.
   expect(await stripText(page)).toContain('3 of 12 months');

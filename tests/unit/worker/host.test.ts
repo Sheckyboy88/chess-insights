@@ -1362,6 +1362,28 @@ describe('months that fail', () => {
       why: 'no-answer',
     });
   });
+
+  it("because chess.com gives two accounts' months no answer, while the page's own server answers, wait one minute for them in all, not one for each", async () => {
+    // A month that gets no answer waits a minute for chess.com's limit on months, once in a
+    // lookup until chess.com answers (LIMIT_MS in src/data/chesscom.ts). The host hands both
+    // accounts one signal for chess.com, so they share it.
+    const quiet: MockPlayer['fault'] = (what) => (what === 'month' ? 'network' : null);
+    const w = world({
+      chessCom: [like300('quiet-a', quiet), like300('quiet-b', quiet)],
+      probe: () => Promise.resolve(true),
+    });
+    const h = w.host();
+    await lookUp(w, h, 1, [onChessCom('quiet-a'), onChessCom('quiet-b')]);
+    const months = paths(w.requests).filter((p) => p.includes('/games/2026/'));
+    const times = (p: string): number => months.filter((m) => m === p).length;
+    // The month that went silent first was asked for four times, then four more a minute later.
+    // Every other month asked for, four times. Then two failed months in a row ended it.
+    const counts = [...new Set(months)].map(times).sort((a, b) => a - b);
+    expect(counts.filter((n) => n === 8)).toHaveLength(1);
+    expect(counts.every((n) => n === 4 || n === 8)).toBe(true);
+    expect(strips(h.posted).at(-1)).toMatchObject({ phase: 'trouble', title: 'chess.com stopped answering' });
+    expect(strips(h.posted).some((x) => x.note?.includes('Asking again in a minute.'))).toBe(true);
+  });
 });
 
 describe('a career of two accounts', () => {
