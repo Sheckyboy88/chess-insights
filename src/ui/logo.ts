@@ -1,8 +1,9 @@
 // The logo: the long diagonal. On a chessboard the long diagonal runs from one corner to the
 // other. This one runs on past the board's corner, each square smaller than the one before, and
 // reads as a line that climbs: one long game. The owner chose it on 22 December 2026, among six,
-// on a board five squares a side, and asked on 31 December for the squares of a real chessboard:
-// eight a side, with a light one in the corner at the bottom right, so the line is a1 to h8.
+// on a board five squares a side, and asked on 31 December for as many squares as a real chessboard
+// has. So it has eight a side, and as on a real one the corner at the bottom right is light: the
+// line is a1 to h8.
 //
 // It is drawn here and nowhere else, and its motion is in the stylesheet (`climb`), so another
 // mark is this file, those rules and their tests. It never changes, so the build writes it into
