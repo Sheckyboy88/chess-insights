@@ -441,10 +441,14 @@ describe('the picture in the hero', () => {
     expect(g.drawn).toEqual(whole(800));
   });
 
-  it('keeps the size it was drawn at on a page without its stylesheet, where its box is as wide as it has pixels and each change would make it grow', () => {
+  it('keeps the size it was drawn at on a page without its stylesheet, where its box is as wide as it has pixels and each change would make it grow, and leaves out the dark squares, where the line would be black on black', () => {
     const f = fakes(true, false);
     f.draw();
-    expect(f.drawn).toHaveLength(picture.length);
+    expect(f.drawn.map((d) => d.corners)).toEqual(
+      longDiagonal(career, 800)
+        .filter((t) => t.colour !== 'dark')
+        .map((t) => t.corners),
+    );
     expect(f.resizes).toHaveLength(0);
   });
 });

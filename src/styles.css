@@ -15,8 +15,9 @@ button,select,input{font:inherit}
 .hero{--focus:var(--gold);--soft:#c3c8e0;--light:#46518c;--dark:#0c1029;position:relative;background:var(--brand);color:#fff;overflow:hidden}
 .hero::before{content:"";position:absolute;top:0;right:0;bottom:0;left:0;pointer-events:none;background:radial-gradient(42% 60% at 80% 50%,rgba(141,156,255,.15),transparent 70%)}
 .hero .in{position:relative;max-width:1240px;margin:0 auto;padding:22px 20px 64px;display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr);gap:48px;align-items:center}
-.brand{display:inline-flex;align-items:flex-end;gap:4px;margin-bottom:40px;color:#fff;text-decoration:none;font:700 21px/32px "Space Grotesk",Inter,sans-serif;letter-spacing:-.015em}
-.brand .logo{width:48px;height:48px;flex:none}
+/* the name stands level with the logo's board, the lower 32 of the logo's 48 pixels: the 16 above, where the line goes on past the board, are in the padding and not in the row */
+.brand{display:inline-flex;align-items:center;gap:4px;padding-top:16px;margin-bottom:40px;color:#fff;text-decoration:none;font:700 21px/32px "Space Grotesk",Inter,sans-serif;letter-spacing:-.015em}
+.brand .logo{width:48px;height:48px;margin-top:-16px;flex:none;overflow:visible}
 .kick{margin:0 0 14px;color:var(--gold);font-size:13px;font-weight:600;letter-spacing:.08em;text-transform:uppercase}
 .hero h1{font-size:clamp(36px,5.2vw,60px);line-height:1.03;letter-spacing:-.025em;max-width:12.5em}
 .hero h1 em{font-style:normal;color:var(--gold);display:inline-block}
@@ -44,6 +45,7 @@ button,select,input{font:inherit}
 .hero.compact::before,.hero.compact .art,.hero.compact .sub,.hero.compact .kick,.hero.compact .note.legal,.hero.compact .note.sample,.hero.compact .note.file,.hero.compact #recent:empty{display:none}
 .hero.compact .in{display:block;padding:12px 20px 16px}
 .hero.compact .copy{display:flex;flex-wrap:wrap;align-items:flex-start;gap:10px 32px}
+/* 5px up, the board and the name are level with the form, and the ring of the focus is still inside the hero */
 .hero.compact .brand{margin:-5px 0 0}
 .hero.compact .go{margin:0;flex:1 1 420px}
 .hero.compact #recent{flex-basis:100%;margin:0}

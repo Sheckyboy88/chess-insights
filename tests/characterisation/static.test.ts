@@ -480,10 +480,12 @@ describe('the stylesheet', () => {
     for (let i = 1; i < waits.length; i++) expect(waits[i]).toBeGreaterThan(waits[i - 1]);
     // All of it within a second.
     expect(waits.at(-1)! + 0.5).toBeLessThanOrEqual(1);
-    // And nothing outside that block moves the logo, or gives it a look of its own but its size.
+    // And nothing outside that block moves the logo, or gives it a look of its own but its size and
+    // its place beside the name. Nor is a square cut off at the edge of the logo's box, which each
+    // of them comes in from outside.
     const outside = styles.replace(motion, '').replace(/\/\*[\s\S]*?\*\//g, '');
     expect(outside.match(/[^{}\n]*\.logo\b[^{}]*\{[^{}]*\}/g)).toEqual([
-      '.brand .logo{width:48px;height:48px;flex:none}',
+      '.brand .logo{width:48px;height:48px;margin-top:-16px;flex:none;overflow:visible}',
     ]);
   });
 

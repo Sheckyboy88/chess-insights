@@ -5,10 +5,12 @@
 // has. So it has eight a side, and as on a real one the corner at the bottom right is light: the
 // line is a1 to h8.
 //
-// It is drawn here and nowhere else, and its motion is in the stylesheet (`climb`), so another
-// mark is this file, those rules and their tests. It never changes, so the build writes it into
-// the page (tools/page.ts), beside the name in the hero and as the browser's icon. Its colours
-// are the stylesheet's, and a test holds them to the same (tests/characterisation/static.test.ts).
+// It is drawn here and nowhere else. The stylesheet has its motion (`climb`), and its place: the
+// name beside it stands level with the board (`.brand`), and above a report so does the form
+// (`.hero.compact .brand`). So another mark is this file, those rules and their tests. It never
+// changes, so the build writes it into the page (tools/page.ts), beside the name in the hero and as
+// the browser's icon. Its colours are the stylesheet's, and a test holds them to the same
+// (tests/characterisation/static.test.ts).
 
 /** The gold, which is `--gold`, and the board's two blues, which are the hero's `--light` and `--dark`. */
 export const LOGO_COLOURS = { gold: '#f5b83d', light: '#46518c', dark: '#0c1029' } as const;

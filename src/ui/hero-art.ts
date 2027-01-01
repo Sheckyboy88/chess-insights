@@ -116,6 +116,8 @@ export function drawHeroArt(canvas: HTMLCanvasElement, win: Window): void {
 
   const put = (from: number, to: number): void => {
     for (const { corners, colour, strength } of tiles.slice(from, to)) {
+      // Without the stylesheet everything is black, and the line would be lost on the dark squares.
+      if (colour === 'dark' && !dark) continue;
       ctx.fillStyle = paint[colour];
       ctx.globalAlpha = strength;
       ctx.beginPath();
