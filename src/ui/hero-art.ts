@@ -1,6 +1,7 @@
 // The picture in the hero: a career drawn along the long diagonal of a chessboard, as the logo
-// draws its line (logo.ts), with a small square for each game. The board lies tilted away from
-// the reader, so the line gets smaller as it goes, leaves the board at its far corner and goes on.
+// draws its line (logo.ts), with a small square for each game. The board is a real one, all 64
+// squares of it, and lies tilted away from the reader, so the line gets smaller as it goes, leaves
+// the board at its far corner and goes on for as long again.
 // The career is made up on the spot from a fixed seed, so every visitor sees the same one, and the
 // caption under it says so.
 //
@@ -31,14 +32,14 @@ export function madeUpCareer(games: number, seed = 20261203): number[] {
 
 /** The board's squares a side. */
 const BOARD = 8;
-/** How many squares long the line is: the board's long diagonal, and ten more past its far corner. */
-const LINE = 18;
-/** Each square of the line holds this many games a side. */
-const SIDE = 5;
+/** How many squares long the line is: the board's long diagonal, and as many again past its far corner. */
+const LINE = 2 * BOARD;
+/** Each square of the line holds this many games a side: 64 in all, as the board has squares. */
+const SIDE = BOARD;
 export const GAMES = LINE * SIDE * SIDE;
 /** A game's side, and the way from one game to the next, as parts of a square of the board. */
-const GAME = 0.144;
-const STEP = 0.172;
+const GAME = 0.094;
+const STEP = 0.113;
 /** What is left between the games of a square and its edge. */
 const EDGE = (1 - (SIDE - 1) * STEP - GAME) / 2;
 /**
@@ -50,16 +51,16 @@ const TILT = (LINE - BOARD) / (BOARD * (LINE - 1));
 /** A square of the board, or a game: its four corners in the picture. */
 export interface Tile {
   corners: [number, number][];
-  /** A game is gold, and a square of the board blue. */
-  game: boolean;
+  /** Its colour, by the stylesheet's name for it: a game is gold, and a square of the board light or dark. */
+  colour: 'gold' | 'light' | 'dark';
   /** How strongly it is drawn: the board fades as it goes, and a win is twice as strong as a loss. */
   strength: number;
 }
 
 /**
  * The picture of a career in a box `size` wide, in the order it is laid down: for each square of
- * the line, the board's squares that are as far away, and then its games, back and forth across it
- * from its near corner to its far one, so that each game lies beside the one before.
+ * the line, the board's squares up to those that are as far away, and then its games, back and
+ * forth across it from its near corner to its far one, so that each game lies beside the one before.
  */
 export function longDiagonal(results: number[], size: number): Tile[] {
   /** Where a point of the board is in the picture: `u` squares along from its near corner, and `v` up. */
@@ -68,23 +69,27 @@ export function longDiagonal(results: number[], size: number): Tile[] {
     return [u * k, size - v * k];
   };
   const out: Tile[] = [];
-  const put = (u: number, v: number, side: number, game: boolean, strength: number): void => {
+  const put = (u: number, v: number, side: number, colour: Tile['colour'], strength: number): void => {
     const corners = [at(u, v), at(u + side, v), at(u + side, v + side), at(u, v + side)];
-    out.push({ corners, game, strength });
+    out.push({ corners, colour, strength });
   };
   let i = 0;
   for (let k = 0; k < LINE; k++) {
-    // Only the squares of the long diagonal's colour: the others are the night blue under them.
-    for (let u = 0; u < BOARD; u++) {
-      const v = 2 * k - u;
-      if (u !== k && v >= 0 && v < BOARD) put(u, v, 1, false, 1 - 0.06 * k);
-    }
+    // Two rows across the board, seen from the near corner. That corner, a1, is a dark square, and
+    // so is every square an even number of steps along and up from it: the line's own are.
+    for (const away of [2 * k - 1, 2 * k])
+      for (let u = 0; u < BOARD; u++) {
+        const v = away - u;
+        if (v < 0 || v >= BOARD) continue;
+        if (away % 2) put(u, v, 1, 'light', 0.7 - 0.018 * away);
+        else put(u, v, 1, 'dark', 1 - 0.02 * away);
+      }
     const near = k + EDGE;
     for (let d = 0; d < 2 * SIDE - 1; d++)
       for (let j = 0; j <= d; j++) {
         const a = d % 2 ? j : d - j;
         const b = d - a;
-        if (a < SIDE && b < SIDE) put(near + a * STEP, near + b * STEP, GAME, true, 0.5 + results[i++] / 2);
+        if (a < SIDE && b < SIDE) put(near + a * STEP, near + b * STEP, GAME, 'gold', 0.5 + results[i++] / 2);
       }
   }
   return out;
@@ -96,7 +101,10 @@ export function drawHeroArt(canvas: HTMLCanvasElement, win: Window): void {
   if (!ctx) return;
   const results = madeUpCareer(GAMES);
   const css = win.getComputedStyle(canvas);
-  const [gold, blue] = ['--gold', '--board'].map((name) => css.getPropertyValue(name).trim());
+  const [gold, light, dark] = ['--gold', '--light', '--dark'].map((name) =>
+    css.getPropertyValue(name).trim(),
+  );
+  const paint = { gold, light, dark };
   const still = win.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   let side = 0;
   let tiles: Tile[] = [];
@@ -107,8 +115,10 @@ export function drawHeroArt(canvas: HTMLCanvasElement, win: Window): void {
   const say = (name: string): void => canvas.parentElement?.classList.add(name);
 
   const put = (from: number, to: number): void => {
-    for (const { corners, game, strength } of tiles.slice(from, to)) {
-      ctx.fillStyle = game ? gold : blue;
+    for (const { corners, colour, strength } of tiles.slice(from, to)) {
+      // Without the stylesheet everything is black, and the line would be lost on the dark squares.
+      if (colour === 'dark' && !dark) continue;
+      ctx.fillStyle = paint[colour];
       ctx.globalAlpha = strength;
       ctx.beginPath();
       for (const [x, y] of corners) ctx.lineTo(x, y);

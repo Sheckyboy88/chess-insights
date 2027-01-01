@@ -1,33 +1,35 @@
 // The logo: the long diagonal. On a chessboard the long diagonal runs from one corner to the
 // other. This one runs on past the board's corner, each square smaller than the one before, and
-// reads as a line that climbs: one long game. The owner chose it on 22 December 2026, among six.
-// The logo is drawn here and nowhere else, and its motion is in the stylesheet (`climb`), so
-// another mark is this file, those rules and their tests. It never changes, so the build writes
-// it into the page (tools/page.ts), beside the name in the hero and as the browser's icon. Its
-// night blue and gold are the stylesheet's, and a test holds them to the same colours
+// reads as a line that climbs: one long game. The owner chose it on 22 December 2026, among six,
+// on a board five squares a side, and asked on 31 December for as many squares as a real chessboard
+// has. So it has eight a side, and as on a real one the corner at the bottom right is light: the
+// line is a1 to h8.
+//
+// It is drawn here and nowhere else. The stylesheet has its motion (`climb`), and its place: the
+// name beside it stands level with the board (`.brand`), and above a report so does the form
+// (`.hero.compact .brand`). So another mark is this file, those rules and their tests. It never
+// changes, so the build writes it into the page (tools/page.ts), beside the name in the hero and as
+// the browser's icon. Its colours are the stylesheet's, and a test holds them to the same
 // (tests/characterisation/static.test.ts).
 
-/** The night blue and the gold, as `--brand` and `--gold`, and the quiet blue of the board. */
-export const LOGO_COLOURS = { night: '#141a3a', gold: '#f5b83d', board: '#2e3768' } as const;
-const { night: NIGHT, gold: GOLD, board: BOARD } = LOGO_COLOURS;
+/** The gold, which is `--gold`, and the board's two blues, which are the hero's `--light` and `--dark`. */
+export const LOGO_COLOURS = { gold: '#f5b83d', light: '#46518c', dark: '#0c1029' } as const;
 
-/** The board, in the 64 by 64 box: five squares a side, each 7.8 wide, 6.5 in from the left and the bottom. */
-const FILES = 5;
-const SQUARE = 7.8;
-const LEFT = 6.5;
-const TOP = 64 - LEFT - FILES * SQUARE;
-/** A gold square sits this far inside its square of the board. */
-const INSET = 0.6;
-/** Past the board's corner, the side of each square, as a part of the side of a gold square on the board. */
-const PAST = [0.72, 0.52, 0.36];
-/** Past the corner, the space between two squares, across and up. */
-const APART = 1.4;
-/** A square's corners are rounded by this part of its side. */
-const ROUND = 0.22;
+/**
+ * The logo's side in the page, in pixels, and in its drawing. One unit of the drawing is one
+ * pixel of the page, so that a square of the board, 4 of them wide, has sharp edges.
+ */
+const BOX = 48;
+const FILES = 8;
+const SQUARE = 4;
+/** The board stands in the bottom left corner of the box. */
+const BOARD = FILES * SQUARE;
+const TOP = BOX - BOARD;
+/** Past the board's corner, the side of each square of the line, and the space before it, across and up. */
+const PAST = [3, 2.5, 2, 1.5, 1];
+const APART = 1;
 
-const n = (v: number): string => String(Math.round(v * 10) / 10);
-
-/** A square of the line: its centre and its side. */
+/** A square of the line: its top left corner and its side. */
 export interface Step {
   x: number;
   y: number;
@@ -35,62 +37,67 @@ export interface Step {
 }
 
 /**
- * The line, in the order it climbs: the board's long diagonal, from its bottom-left corner to its
- * top-right, and on past it.
+ * The line, in the order it climbs: the board's long diagonal, from its bottom left corner to its
+ * top right, and on past it, all of it on the diagonal of the box.
  */
 export function diagonal(): Step[] {
-  const side = SQUARE - 2 * INSET;
   const line: Step[] = [];
-  for (let file = 0; file < FILES; file++)
-    line.push({ x: LEFT + (file + 0.5) * SQUARE, y: TOP + (FILES - file - 0.5) * SQUARE, side });
-  for (const part of PAST) {
-    const last = line[line.length - 1];
-    const step = (last.side + side * part) / 2 + APART;
-    line.push({ x: last.x + step, y: last.y - step, side: side * part });
+  const put = (x: number, side: number): number => line.push({ x, y: BOX - x - side, side });
+  for (let file = 0; file < FILES; file++) put(file * SQUARE, SQUARE);
+  let x = BOARD;
+  for (const side of PAST) {
+    put(x + APART, side);
+    x += APART + side;
   }
   return line;
 }
 
 /**
- * The board's squares of the long diagonal's colour, as path data, but for the long diagonal's
- * own, which the line takes. The squares of the other colour are the night blue under them.
+ * The board's light squares, as path data: every other file, and every other rank, laid across
+ * them. By the even-odd rule what is under one of the two is filled, and what is under both, or
+ * neither, is not.
  */
-function board(): string {
+function lightSquares(): string {
   let d = '';
-  for (let row = 0; row < FILES; row++)
-    for (let file = 0; file < FILES; file++)
-      if ((row + file) % 2 === (FILES - 1) % 2 && row + file !== FILES - 1)
-        d += `M${n(LEFT + file * SQUARE)} ${n(TOP + row * SQUARE)}h${n(SQUARE)}v${n(SQUARE)}h-${n(SQUARE)}Z`;
+  for (let i = 0; i < BOARD; i += 2 * SQUARE)
+    d += `M${i} ${TOP}h${SQUARE}v${BOARD}h-${SQUARE}zM0 ${TOP + SQUARE + i}h${BOARD}v${SQUARE}h-${BOARD}z`;
   return d;
 }
 
 /**
- * The board under the line, and the line's squares, each a rect of its own and in the order the
- * line climbs, so that the stylesheet can bring them in one after another.
+ * The board, and over it the line's squares, each a rect of its own and in the order the line
+ * climbs, so that the stylesheet can bring them in one after another.
  */
-function svg(tile: boolean, attributes: string): string {
-  const line = diagonal().map(
-    ({ x, y, side }) =>
-      `<rect x="${n(x - side / 2)}" y="${n(y - side / 2)}" width="${n(side)}" height="${n(side)}" rx="${n(side * ROUND)}"/>`,
-  );
+function svg(attributes: string, line: Step[]): string {
+  const { gold, light, dark } = LOGO_COLOURS;
+  const squares = line.map(({ x, y, side }) => `<rect x="${x}" y="${y}" width="${side}" height="${side}"/>`);
   return (
-    `<svg ${attributes}viewBox="0 0 64 64">` +
-    (tile ? `<rect width="64" height="64" rx="15" fill="${NIGHT}"/>` : '') +
-    `<path fill="${BOARD}" d="${board()}"/><g fill="${GOLD}">${line.join('')}</g></svg>`
+    `<svg ${attributes}><path fill="${dark}" d="M0 ${TOP}h${BOARD}v${BOARD}h-${BOARD}z"/>` +
+    `<path fill="${light}" fill-rule="evenodd" d="${lightSquares()}"/><g fill="${gold}">${squares.join('')}</g></svg>`
   );
 }
 
 /**
- * The logo for the page, on the hero's night blue, which is its tile. Its size is written in, as
- * the stylesheet sets it, so that a page whose stylesheet did not arrive does not draw it as wide
- * as the hero. Screen readers pass it by: the name beside it says it.
+ * The logo for the page. Its size is written in, as the stylesheet sets it, so that a page whose
+ * stylesheet did not arrive does not draw it as wide as the hero. Screen readers pass it by: the
+ * name beside it says it.
  */
 export function logoHtml(): string {
-  return svg(false, 'class="logo" width="44" height="44" aria-hidden="true" ');
+  return svg(
+    `class="logo" width="${BOX}" height="${BOX}" aria-hidden="true" viewBox="0 0 ${BOX} ${BOX}"`,
+    diagonal(),
+  );
 }
 
-/** The browser's icon: the logo on its night-blue tile, as an address. */
+/**
+ * The browser's icon, as an address: the logo's board alone, from edge to edge, with the line
+ * from corner to corner. A browser's tab draws it 16 pixels a side, which gives each of the 64
+ * squares two whole pixels. Beside the rest of the line they would have less, and be a blur.
+ */
 export function iconHref(): string {
-  const xml = svg(true, `xmlns="http://www.w3.org/2000/svg" `);
+  const xml = svg(
+    `xmlns="http://www.w3.org/2000/svg" viewBox="0 ${TOP} ${BOARD} ${BOARD}"`,
+    diagonal().slice(0, FILES),
+  );
   return 'data:image/svg+xml,' + xml.replace(/"/g, "'").replace(/[<>#]/g, (ch) => encodeURIComponent(ch));
 }

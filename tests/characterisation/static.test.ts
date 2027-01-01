@@ -221,16 +221,36 @@ describe('the stylesheet', () => {
     expect(contrast('#5b6180', '#fff')).toBeGreaterThanOrEqual(4.5);
     expect(styles).toMatch(/\n\.go button\{[^}]*background:var\(--gold\);color:#141a3a;/);
     expect(contrast('#141a3a', light.gold)).toBeGreaterThanOrEqual(4.5);
-    // The logo, which the build draws, in the same night blue and gold, on a board of a blue of
-    // its own: seen on the night blue but quiet, from 1.4:1 to 2:1, so that the gold line is what
-    // stands out, and the gold 3:1 or more against both.
-    expect([LOGO_COLOURS.night, LOGO_COLOURS.gold]).toEqual([light.brand, light.gold]);
-    expect(contrast(LOGO_COLOURS.board, night)).toBeGreaterThan(1.4);
-    expect(contrast(LOGO_COLOURS.board, night)).toBeLessThan(2);
-    for (const ground of [night, LOGO_COLOURS.board])
-      expect(contrast(LOGO_COLOURS.gold, ground)).toBeGreaterThanOrEqual(3);
-    // The board in the hero's picture, which the page draws, is the same blue.
-    expect(hero.board).toBe(LOGO_COLOURS.board);
+  });
+
+  it("draws the chessboard of the logo and of the hero's picture so that its 64 squares can be told apart, and the gold line stands out from them", () => {
+    const night = light.brand;
+    // The logo, which the build draws, and the picture, which the page draws: the same gold, on a
+    // board of the same two blues.
+    const { gold, light: pale, dark: deep } = LOGO_COLOURS;
+    expect([gold, pale, deep]).toEqual([light.gold, hero.light, hero.dark]);
+    // In the logo, where a square is four pixels wide, a light one and a dark one are 2:1 or more
+    // apart. The gold is 3:1 or more against both and against the hero, and further from each of
+    // them than they are from each other.
+    expect(contrast(pale, deep)).toBeGreaterThanOrEqual(2);
+    for (const ground of [night, pale, deep]) {
+      expect(contrast(gold, ground)).toBeGreaterThanOrEqual(3);
+      expect(contrast(gold, ground)).toBeGreaterThan(contrast(pale, deep));
+    }
+    // In the picture the squares are drawn fainter, the more so the further away, and the hero shows
+    // through them. At the far corner a light one and a dark one are still 1.5:1 or more apart.
+    const faint = (colour: string, strength: number): string =>
+      '#' +
+      [1, 3, 5]
+        .map((i) => [colour, night].map((c) => parseInt(c.slice(i, i + 2), 16)))
+        .map(([c, under]) => Math.round(c * strength + under * (1 - strength)))
+        .map((c) => c.toString(16).padStart(2, '0'))
+        .join('');
+    const tiles = longDiagonal(madeUpCareer(GAMES), 100);
+    const [farLight, farDark] = (['light', 'dark'] as const).map((name) =>
+      faint(LOGO_COLOURS[name], tiles.filter((t) => t.colour === name).at(-1)!.strength),
+    );
+    expect(contrast(farLight, farDark)).toBeGreaterThanOrEqual(1.5);
   });
 
   it("gives the career section the report's colours for a win, a draw and a loss, and its offer the hero's night blue and gold", () => {
@@ -460,10 +480,12 @@ describe('the stylesheet', () => {
     for (let i = 1; i < waits.length; i++) expect(waits[i]).toBeGreaterThan(waits[i - 1]);
     // All of it within a second.
     expect(waits.at(-1)! + 0.5).toBeLessThanOrEqual(1);
-    // And nothing outside that block moves the logo, or gives it a look of its own but its size.
+    // And nothing outside that block moves the logo, or gives it a look of its own but its size and
+    // its place beside the name. Nor is a square cut off at the edge of the logo's box, which each
+    // of them comes in from outside.
     const outside = styles.replace(motion, '').replace(/\/\*[\s\S]*?\*\//g, '');
     expect(outside.match(/[^{}\n]*\.logo\b[^{}]*\{[^{}]*\}/g)).toEqual([
-      '.brand .logo{width:44px;height:44px;flex:none}',
+      '.brand .logo{width:48px;height:48px;margin-top:-16px;flex:none;overflow:visible}',
     ]);
   });
 
@@ -565,7 +587,7 @@ describe('the head of the page', () => {
     ['chess.com or Lichess', 'chess.com'],
     ['Enter a chess.com username, or read a PGN file, to see', 'Enter a chess.com username to see'],
   ];
-  // Narrowed again by the new look of 21 December 2026, which the owner asked for: the name he
+  // Narrowed again by the new look of 21 December 2026, which the owner asked for: the name they
   // chose (decision A), the line a link to the site is shared with, the colour a phone's browser
   // draws around the page, and the icon, which is the logo. Each is read back as the old page had it.
   const SAID_BY_THE_NEW_LOOK: [string, string][] = [

@@ -96,6 +96,42 @@ test('the home page opens with its own fonts and nothing in the console', async 
   await expect(page.locator('#status')).toBeHidden();
 });
 
+test("the name stands level with the logo's board, and the logo is whole, on the home page and above a report, from a wide screen to a phone", async ({
+  visitor,
+}) => {
+  const { page } = await visitor();
+  for (const width of [1440, 768, 390])
+    for (const address of [NEW, `${NEW}?sample`]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(address);
+      await expect(page.locator('#hero')).toHaveClass(address === NEW ? 'hero' : 'hero compact');
+      const boxes = (): Promise<DOMRect[]> =>
+        page.evaluate(() =>
+          ['#hero', '.brand .logo', '.brand span', '#site'].map((s) =>
+            document.querySelector(s)!.getBoundingClientRect(),
+          ),
+        );
+      const middle = (box: DOMRect): number => box.top + box.height / 2;
+      const [hero, logo, name, form] = await boxes();
+      const where = `${address} at ${width}`;
+      // The hero cuts off what reaches past it, and the ring of the keyboard's focus reaches 5
+      // pixels past the logo.
+      expect(logo.top - hero.top, where).toBeGreaterThanOrEqual(5);
+      // The board is the lower 32 of the logo's 48 pixels. The name is beside it, and close.
+      expect(Math.abs(middle(name) - (logo.bottom - 16)), where).toBeLessThanOrEqual(1);
+      expect(name.left - logo.right, where).toBeGreaterThanOrEqual(0);
+      expect(name.left - logo.right, where).toBeLessThanOrEqual(8);
+      // Above a report the name and the form are on one line, where both fit on it.
+      if (address !== NEW && width > 700)
+        expect(Math.abs(middle(name) - middle(form)), where).toBeLessThanOrEqual(2);
+      // A visitor can have the browser make the text alone larger. Twice as large, the name may
+      // take two lines, and is level with the board still.
+      await page.addStyleTag({ content: '.brand{font-size:42px!important;line-height:64px!important}' });
+      const [, board, large] = await boxes();
+      expect(Math.abs(middle(large) - (board.bottom - 16)), `${where}, large text`).toBeLessThanOrEqual(1);
+    }
+});
+
 test('the sample report opens and Stockfish checks five of its losses', async ({ visitor }, info) => {
   test.setTimeout(420_000);
   const { page, net } = await visitor();
